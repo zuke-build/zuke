@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.10.0](https://github.com/zuke-build/zuke/compare/cli-v2.9.1...cli-v2.10.0) (2026-11-28)
+
+
+### Features
+
+* **core:** relaunch registered Node builds with Node, and drop Deno-only wording from the CLI and review jobs ([#1242](https://github.com/zuke-build/zuke/issues/1242)) ([13a736e](https://github.com/zuke-build/zuke/commit/13a736ed276d90d768a6bb4b941734956d5d7952))
+
 ## [2.9.1](https://github.com/zuke-build/zuke/compare/cli-v2.9.0...cli-v2.9.1) (2026-11-27)
 
 
