@@ -17,7 +17,7 @@
 
 import { defaultDenoHost, type DenoHost, spawnFirst } from "./deno_path.ts";
 import { NODE_PIN } from "./node_pin.ts";
-import { pinnedNodeHome } from "./node_path.ts";
+import { cachedNodeCandidates } from "./node_path.ts";
 
 /**
  * The npm executables to try, in order: the bare name for `PATH`, then the
@@ -25,12 +25,7 @@ import { pinnedNodeHome } from "./node_path.ts";
  * the environment names no absolute directory to find it in.
  */
 export function npmCandidates(host: DenoHost = defaultDenoHost): string[] {
-  const release = pinnedNodeHome(host);
-  if (release === undefined) return ["npm"];
-  return [
-    "npm",
-    host.windows() ? release("npm.cmd").path : release("bin", "npm").path,
-  ];
+  return cachedNodeCandidates("npm", "npm.cmd", host);
 }
 
 /**

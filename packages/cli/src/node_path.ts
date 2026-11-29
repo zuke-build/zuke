@@ -45,16 +45,27 @@ export function pinnedNodeHome(host: DenoHost): AbsolutePath | undefined {
 }
 
 /**
- * The Node executables to try, in order: the bare name for `PATH`, then the
- * pinned Node the launchers cache, where the environment names a place for it.
+ * The executables to try for `name`, in order: the bare name for `PATH`, then
+ * the one in the pinned Node the launchers cache (`bin/<name>`, or
+ * `windowsFile` at the release's root on Windows), where the environment
+ * names a place for it.
  */
-export function nodeCandidates(host: DenoHost = defaultDenoHost): string[] {
+export function cachedNodeCandidates(
+  name: string,
+  windowsFile: string,
+  host: DenoHost,
+): string[] {
   const release = pinnedNodeHome(host);
-  if (release === undefined) return ["node"];
+  if (release === undefined) return [name];
   return [
-    "node",
-    host.windows() ? release("node.exe").path : release("bin", "node").path,
+    name,
+    host.windows() ? release(windowsFile).path : release("bin", name).path,
   ];
+}
+
+/** The Node executables to try: `node` on `PATH`, then the launchers' cached one. */
+export function nodeCandidates(host: DenoHost = defaultDenoHost): string[] {
+  return cachedNodeCandidates("node", "node.exe", host);
 }
 
 /** Thrown when no Node could be found to run a build file on Node with. */
