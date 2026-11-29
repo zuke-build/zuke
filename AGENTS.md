@@ -168,8 +168,8 @@ every SDK, and every change must keep it:
   wrapper. `zuke setup --sdk` writes launchers that download the pinned `zuke`
   release, checksum-verified, never a Deno
   (`packages/cli/src/binary_launcher.ts`).
-- The binary never falls back to Deno for such a build. A pin it cannot serve
-  is refused with how to get a `zuke` that serves it
+- The binary never falls back to Deno for such a build. A pin it cannot serve is
+  refused with how to get a `zuke` that serves it
   (`packages/cli/src/dispatch.ts`).
 - What setup, import and the generated CI write for an SDK project (launchers,
   `.mcp.json`, workflows, docs) names no tool from another stack. Neither does a
