@@ -237,7 +237,10 @@ export function spawnDeno(
 /**
  * Spawn the first of `candidates` that is installed with `args`, each with
  * {@link QUIET_DENO_ENV} and its own directory first on `PATH`; the loop
- * behind {@link spawnDeno}, shared with the Node a build file runs on.
+ * behind {@link spawnDeno}, shared with the Node a build file runs on. Each
+ * candidate is a bare name for the OS to find on `PATH` or an absolute path,
+ * as every candidate list here builds them: {@link pathWithDeno} refuses a
+ * relative one.
  *
  * @throws the error `notFound` builds from every candidate tried, when none
  * is installed.
