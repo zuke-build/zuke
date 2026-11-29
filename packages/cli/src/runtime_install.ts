@@ -35,7 +35,7 @@ import {
 } from "@zuke/core";
 import { defaultDenoHost, type DenoHost, denoInstallDir } from "./deno_path.ts";
 import { DENO_PIN, denoReleaseTag, type DenoTarget } from "./deno_pin.ts";
-import { NODE_PIN, type NodePlatform } from "./node_pin.ts";
+import { NODE_DIST_URL, NODE_PIN, type NodePlatform } from "./node_pin.ts";
 import { nodeHomeRoot } from "./node_path.ts";
 import { output } from "./output.ts";
 
@@ -100,7 +100,7 @@ export function nodeTreeOptions(
     bins: [platform.os === "windows" ? "node.exe" : "bin/node"],
     checksum: NODE_PIN.checksums[dist],
     url: () =>
-      `https://nodejs.org/dist/v${version}/node-v${version}-${dist}.${archive}`,
+      `${NODE_DIST_URL}/v${version}/node-v${version}-${dist}.${archive}`,
   };
 }
 
@@ -145,7 +145,11 @@ export interface RuntimeSetup {
 
 /** The real {@link RuntimeSetup}: the terminal, stderr and core's installers. */
 export const defaultRuntimeSetup: RuntimeSetup = {
-  interactive: () => RuntimeTasks.isTerminal("stdin"),
+  // shortcut: Node has no global confirm, so a CLI on Node installs with a
+  // notice instead of asking; ask there once core exports its line reader.
+  interactive: () =>
+    RuntimeTasks.isTerminal("stdin") &&
+    typeof globalThis.confirm === "function",
   confirm: (question) => confirm(question),
   notice: (line) => output.error(line),
   installNode: async (root) => {
