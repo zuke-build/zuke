@@ -16,8 +16,9 @@
  */
 
 import { FileTasks, RuntimeTasks } from "@zuke/core";
-import { spawnDeno } from "./deno_path.ts";
-import { runNpm } from "./npm_path.ts";
+import { denoCandidates, spawnDeno } from "./deno_path.ts";
+import { npmCandidates, runNpm } from "./npm_path.ts";
+import { provisionDeno, provisionNode } from "./runtime_install.ts";
 import {
   type BuildLocation,
   type BuildProbe,
@@ -69,15 +70,21 @@ export const defaultProjectHost: ProjectHost = {
     await FileTasks.remove(path);
   },
   deno: async (denoArgs, cwd) => {
-    const child = await spawnDeno(denoArgs, {
-      cwd,
-      stdin: "null",
-      stdout: "inherit",
-      stderr: "inherit",
-    });
+    const child = await spawnDeno(
+      denoArgs,
+      {
+        cwd,
+        stdin: "null",
+        stdout: "inherit",
+        stderr: "inherit",
+      },
+      denoCandidates(),
+      provisionDeno(),
+    );
     return (await child.status).code;
   },
-  npm: (npmArgs, cwd) => runNpm(npmArgs, cwd),
+  npm: (npmArgs, cwd) =>
+    runNpm(npmArgs, cwd, npmCandidates(), provisionNode("npm", "npm.cmd")),
   // The cli runs on Deno, so the runtime is the Deno that runs the command.
   denoVersion: () => RuntimeTasks.facts().version,
 };

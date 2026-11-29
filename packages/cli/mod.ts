@@ -12,7 +12,8 @@
  * anywhere inside the project with `zuke <target>`: every command that is not
  * the CLI's own (`setup`, `import`, `doc`, `upgrade`, and the project
  * commands `add`, `remove`, `cache` and `relock`) is forwarded to the
- * nearest `zuke.ts`, exactly as the `./zuke` launcher would run it. Update the
+ * nearest `zuke.ts`, which it runs on Node or Deno, installing either when
+ * the machine has none. Update the
  * installed CLI itself with `zuke upgrade`, and manage a project's
  * dependencies and lock with `zuke add`, `remove`, `cache` and `relock`.
  *
@@ -55,7 +56,6 @@ import {
   defaultBuildProbe,
   defaultBuildRunner,
   DENO_SUPPORT_NOTICE,
-  embeddedEngineNotice,
   locateBuild,
   NO_LOCK_NOTICE,
   owesDenoSupportNotice,
@@ -535,7 +535,7 @@ function buildHelpHeading(
   engine: EmbeddedEngine | undefined,
 ): string {
   const title = `This project's build (${buildLabel(location, engine)}) — ` +
-    `run as \`zuke <target>\` or \`./zuke <target>\`:`;
+    `run as \`zuke <target>\`:`;
   return `\n${paint.muted("─".repeat(72))}\n${paint.heading(title)}\n`;
 }
 
@@ -879,7 +879,7 @@ async function forwardToBuild(
   engine: EmbeddedEngine | undefined,
 ): Promise<number | null> {
   // The CLI's own stderr sink, not `ConsoleTasks`: `ZUKE_LOG_LEVEL` is a knob
-  // for the build's output, and neither a security refusal nor the launchers'
+  // for the build's output, and neither a security refusal nor the
   // unverified-lockfile notice may be silenced by it. The sink neutralises the
   // line on an Actions runner — the root and the error message below carry
   // text from the filesystem and from a failed spawn, not from Zuke.
@@ -888,23 +888,18 @@ async function forwardToBuild(
     const location = await locateBuild(cwd, probe);
     if (location === null) return null;
     // Discovery ran something the caller never named: say which, unless it
-    // is the build right here, where `./zuke` would have been the same act.
+    // is the build right here, which the caller did name by standing in it.
     if (location.root !== absolutePath(cwd).path) {
       output.error(runningNotice(location, engine));
     }
-    const fallback = embeddedEngineNotice(location, engine);
-    if (fallback !== undefined) output.error(fallback);
-    // A launcher prints its own notices; the CLI says where a Deno build
-    // stands only when the launcher it goes through does not.
-    if (await owesDenoSupportNotice(location, probe)) {
+    if (owesDenoSupportNotice(location)) {
       output.error(DENO_SUPPORT_NOTICE);
     }
-    // Only the bare `deno run` a launcher stands in for is this notice's.
     // A hosted build has no Deno config for Deno to write a lock into, and a
     // Node build never writes a deno.lock, so neither is told.
     if (
-      location.launcher === null && !location.frozen &&
-      location.engine === null && location.runtime === "deno"
+      !location.frozen && location.engine === null &&
+      location.runtime === "deno"
     ) {
       output.error(NO_LOCK_NOTICE);
     }

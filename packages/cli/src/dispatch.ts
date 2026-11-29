@@ -4,19 +4,16 @@
 /**
  * Forwarding a build command from the global `zuke` to the project's build.
  *
- * The global command (`deno install -A -g -n zuke jsr:@zuke/cli`) owns only
- * `setup`, `import`, `doc` and `upgrade`. Everything else — `zuke ci`, `zuke --list`,
- * `zuke graph`, `zuke mcp` — belongs to the build in the current project, so
- * `main` forwards it: it walks up from the working directory to the nearest
- * `zuke.json` (the repository-root marker `zuke setup` writes), then runs the
- * executable `./zuke` launcher beside it, from the root, stdio inherited.
- * That is the delegation a global `gradle` makes to a checkout's wrapper: one
- * global word, the project's own launcher, build and lock deciding what
- * actually runs — a pinned Deno, an exported environment variable, a lock kept
- * somewhere other than `./deno.lock` all apply to `zuke` exactly as to
- * `./zuke`. A root with no executable launcher (and every root on Windows,
- * whose files report no mode) gets the launcher's own invocation instead:
- * `deno run -A zuke.ts`, with `--frozen` once a `deno.lock` exists.
+ * The global command owns only `setup`, `import`, `doc` and `upgrade`.
+ * Everything else — `zuke ci`, `zuke --list`, `zuke graph`, `zuke mcp` —
+ * belongs to the build in the current project, so `main` forwards it: it
+ * walks up from the working directory to the nearest `zuke.json` (the
+ * repository-root marker `zuke setup` writes), then runs the build file it
+ * names from that root, stdio inherited — `node <build>` for a build on Node,
+ * `deno run -A <build>` (with `--frozen` once a `deno.lock` exists) for one on
+ * Deno. The runtime is found on `PATH`, or where `zuke` installs its pinned
+ * release, and installed there when it is missing (`runtime_install.ts`), so
+ * `zuke` needs nothing else in the project to run it.
  *
  * Discovery has a trust gate, because it runs code the caller never named:
  * a `zuke.json` planted in a shared parent (`/tmp`, a shared checkout tree)
@@ -27,17 +24,16 @@
  * own — it discovers `deno.json` and `package.json` in the root's ancestors,
  * and an import map planted there rewrites what `zuke.ts` imports — so the
  * gate also refuses any such ancestor config file owned by another user. The
- * error names what was refused and the two ways forward: run that project's
- * own `./zuke` launcher — an explicit act on a file the caller names — or fix
- * the ownership. Where the platform has no file ownership to compare
- * (Windows), the gate is inert. A hosted build's launcher starts `zuke` in
- * the root it sits in, so that root, named in {@link LAUNCHER_ROOT_ENV}, is
- * not judged either: running the launcher was the explicit act.
+ * error names what was refused and how to go on: fix the ownership. Where the
+ * platform has no file ownership to compare (Windows), the gate is inert. A
+ * root named in {@link LAUNCHER_ROOT_ENV}, by the script that started this
+ * `zuke` from inside it, is not judged: starting it there was the explicit
+ * act.
  *
  * A build another SDK hosts (a `zuke.json` and no `zuke.ts`) needs nothing
  * from Deno's stack. The standalone binary runs it on its built-in engine,
- * or, for a pin that engine cannot serve, through the project's launcher,
- * which downloads the `zuke` release it pins; it never falls back to Deno.
+ * and refuses a pin that engine cannot serve, saying how to get a `zuke` that
+ * serves it; it never falls back to Deno.
  *
  * Locating and planning are pure given a probe, so the routing is
  * unit-testable; the spawn goes through the injectable {@link BuildRunner}.
@@ -62,12 +58,19 @@ import { BINARY_INSTALL_DOCS } from "./binary_pin.ts";
 import { BUILD_FILE, buildFileNamed } from "./build_file.ts";
 import { type ProjectRuntime, runtimeNamed } from "./runtime_field.ts";
 import {
+  denoCandidates,
   type DenoSpawnOptions,
   QUIET_DENO_ENV,
   spawnDeno,
   spawnFirst,
 } from "./deno_path.ts";
 import { nodeCandidates, NodeNotFoundError } from "./node_path.ts";
+import {
+  defaultRuntimeSetup,
+  provisionDeno,
+  provisionNode,
+  type RuntimeSetup,
+} from "./runtime_install.ts";
 import { EMBEDDED_ENGINE_ENV, type EmbeddedEngine } from "./embedded_engine.ts";
 
 /**
@@ -79,19 +82,19 @@ export const DENO_CONFIG_FILES = ["deno.json", "deno.jsonc"] as const;
 /** The lockfile whose presence turns on `--frozen`, as in the launchers. */
 export const LOCK_FILE = "deno.lock";
 
-/** The POSIX launcher a forwarded command runs, beside {@link CONFIG_FILE}. */
+/** The POSIX launcher `zuke setup` writes beside {@link CONFIG_FILE}. */
 export const LAUNCHER_FILE = "zuke";
 
 /**
- * Set to `1` in a launcher's environment, so a launcher that itself calls the
- * global `zuke` gets the bare `deno run` instead of itself again, endlessly.
+ * Set to `1` by the launchers `zuke setup` writes, in the environment of what
+ * they start; this command does not read it.
  */
 export const FORWARDED_ENV = "ZUKE_FORWARDED";
 
 /**
- * Set by a hosted build's launcher to its own directory, so the `zuke` it
- * starts does not refuse that root at the trust gate: the caller named the
- * project by running the launcher inside it.
+ * Set to a project root by a script that starts `zuke` from inside it (a
+ * hosted build's download launcher does), so this `zuke` does not refuse that
+ * root at the trust gate: the caller named the project by running it there.
  */
 export const LAUNCHER_ROOT_ENV = "ZUKE_LAUNCHER_ROOT";
 
@@ -101,12 +104,6 @@ export interface BuildLocation {
   root: string;
   /** Whether a `deno.lock` sits at the root, so the run passes `--frozen`. */
   frozen: boolean;
-  /**
-   * The absolute path of the executable `zuke` launcher at the root, run in
-   * place of `deno run` — or `null` when there is none, or the platform
-   * reports no file mode to tell (Windows).
-   */
-  launcher: string | null;
   /**
    * The build file's name: the one the root's `zuke.json` names in its
    * `build` field, `zuke.ts` when it names none.
@@ -215,12 +212,12 @@ export class UntrustedBuildError extends Error {
    */
   constructor(root: string, reason: string) {
     // Prose only — never a rendered shell line to paste, since `root` is
-    // whatever the filesystem says and the launcher there belongs to whoever
-    // owns it.
+    // whatever the filesystem says.
     super(
       `zuke: refusing to run the build at ${root}: ${reason}, so the files ` +
-        `there could have been planted by someone else. If you trust it, run ` +
-        `its own launcher from that directory (./zuke), or fix the ownership.`,
+        `there could have been planted by someone else. If you trust it, ` +
+        `make them yours (or stop them being writable by everyone) and run ` +
+        `zuke again.`,
     );
     this.root = root;
     this.reason = reason;
@@ -235,80 +232,20 @@ const ANCESTOR_CONFIG_FILES = [...DENO_CONFIG_FILES, "package.json"];
 
 /**
  * The files in the root itself that decide what runs: the marker, the default
- * build file, the launcher, the lockfile, and the root's own config. A build
- * file the marker names is judged on top of these, never in place of
- * `zuke.ts`: a launcher written before the marker named one still runs it. Owning the directory
- * is not owning these — a `chown` of the directory alone leaves them as they
- * were. The probe follows links, so a symlinked launcher is judged by the
- * file it points at.
+ * build file, the lockfile, and the root's own config. A build file the
+ * marker names is judged on top of these. Owning the directory is not owning
+ * these — a `chown` of the directory alone leaves them as they were. The
+ * probe follows links, so a symlinked file is judged by the file it points at.
  */
 const ROOT_FILES = [
   CONFIG_FILE,
   BUILD_FILE,
-  LAUNCHER_FILE,
   LOCK_FILE,
   ...ANCESTOR_CONFIG_FILES,
 ];
 
 /** The world-writable permission bit. */
 const WORLD_WRITABLE = 0o002;
-
-/** The file-type bits of a mode, and the value that marks a regular file. */
-const FILE_TYPE = 0o170000;
-const REGULAR_FILE = 0o100000;
-
-/** Any of the execute permission bits. */
-const EXECUTABLE = 0o111;
-
-/**
- * The root's launcher, resolved through any link, when it is an executable
- * regular file, else `null`. Where the gate is inert (no user id: Windows)
- * there is no launcher either, so nothing runs that the gate did not judge.
- * The file itself was judged with the root's files; a link's target
- * directory is judged here, since whoever can write there can swap the file.
- *
- * @throws {UntrustedBuildError} when the target's directory fails the gate.
- */
-async function launcherAt(
-  root: AbsolutePath,
-  probe: BuildProbe,
-): Promise<string | null> {
-  const uid = probe.uid();
-  if (uid === null) return null;
-  const path = root(LAUNCHER_FILE).path;
-  const mode = (await probe.ownership(path))?.mode ?? null;
-  if (mode === null) return null;
-  const runnable = (mode & FILE_TYPE) === REGULAR_FILE &&
-    (mode & EXECUTABLE) !== 0;
-  if (!runnable) return null;
-  // Only the target's own directory, not its ancestors — the root's
-  // ancestors are not judged as directories either.
-  const real = await probe.realPath(path);
-  const home = absolutePath(real).parent();
-  assertEntry(await probe.ownership(home.path), home.path, uid, root);
-  // Run it by its path under the root, not the resolved one. A launcher finds
-  // the project it builds from the path it was called by (`dirname "$0"`), so
-  // a `zuke` symlinked to a launcher shared across repos, called by its
-  // resolved path, would build the shared launcher's own directory instead.
-  const link = await probe.readLink(path);
-  if (link === null) return path;
-  // Running the link re-resolves it, so it is only the file that was judged
-  // if the link is one hop straight to it: re-pointing that hop needs write
-  // access to the root, which the gate refuses to anyone but you. A chain
-  // through another directory could be re-pointed by whoever writes there,
-  // after the check. Rather than judge every hop, a chain gets the launcher's
-  // own `deno run` — the right project, and only files the gate judged.
-  //
-  // A relative link is read against the root's real path, not the root as
-  // written: the root's own ancestors are not judged (macOS's `/var` is a link
-  // to `/private/var`, so every temp directory is reached through one), while
-  // any link inside the target — the hops that matter — still leaves the
-  // lexical path short of the real one, and falls back.
-  const target = link.startsWith("/")
-    ? absolutePath(link)
-    : absolutePath(await probe.realPath(root.path))(link);
-  return target.path === real ? path : null;
-}
 
 /**
  * Refuse an entry owned by someone other than `uid`, or writable by everyone;
@@ -339,9 +276,9 @@ function assertEntry(
 /**
  * Walk up from `cwd` to the nearest directory holding {@link CONFIG_FILE},
  * asking `probe`. Returns `null` when no ancestor has one — the caller is not
- * inside a Zuke project. A root equal to `vouched`, the directory of the
- * launcher that started this process ({@link LAUNCHER_ROOT_ENV}), is not
- * held to the trust gate.
+ * inside a Zuke project. A root equal to `vouched`, the directory the script
+ * that started this process named ({@link LAUNCHER_ROOT_ENV}), is not held to
+ * the trust gate.
  *
  * @throws {UntrustedBuildError} when the root found fails the trust gate (see
  *   the module docs).
@@ -354,8 +291,7 @@ export async function locateBuild(
   let dir = absolutePath(cwd);
   while (true) {
     if (await probe.exists(dir(CONFIG_FILE).path)) {
-      // The root a launcher started this from was named by running it, and
-      // that launcher is the one running, so it is neither judged nor rerun.
+      // The root a script started this from was named by running it there.
       const named = vouched !== undefined && dir.path === vouched;
       if (!named) await assertTrusted(dir, probe);
       // Read only once the marker passed the gate, and then hold the file it
@@ -372,7 +308,6 @@ export async function locateBuild(
         build,
         runtime,
         frozen: await probe.exists(dir(LOCK_FILE).path),
-        launcher: named ? null : await launcherAt(dir, probe),
         engine: await probe.exists(dir(build).path)
           ? null
           : await hostedEngine(dir, build, probe),
@@ -550,23 +485,16 @@ export function servingEngine(
     : undefined;
 }
 
-/** Whether a forwarded command goes to the root's launcher rather than running here. */
-function viaLauncher(location: BuildLocation): boolean {
-  return location.launcher !== null && EnvTasks.get(FORWARDED_ENV) !== "1";
-}
-
 /**
  * Run a forwarded command through `runner`. A hosted build whose pin the
  * binary's own `engine` serves runs on it: the binary again, in engine mode,
- * with `args` as they are, launcher or not. Otherwise the root's launcher with
- * `args` when it has one and this is not already a launcher's own `zuke` call
- * (see {@link FORWARDED_ENV}), else Deno with {@link buildRunArgs} — except a
- * hosted build in the binary or on Node, which never falls back to Deno: a
- * project another SDK hosts needs nothing from Deno's stack. `runtime` is the
- * one this CLI runs on.
+ * with `args` as they are. A build file on Node runs as `node <build>`, and
+ * anything else on Deno with {@link buildRunArgs} — except a hosted build in
+ * the binary or on Node, which never falls back to Deno: a project another SDK
+ * hosts needs nothing from Deno's stack. `runtime` is the one this CLI runs
+ * on.
  * @throws {Error} for a hosted build the binary cannot serve, or a CLI on
- * Node cannot run, when no launcher can run it either, naming how to get a
- * zuke that does.
+ * Node cannot run, naming how to get a zuke that does.
  */
 export function runBuild(
   runner: BuildRunner,
@@ -583,26 +511,21 @@ export function runBuild(
       [EMBEDDED_ENGINE_ENV]: "1",
     });
   }
-  if (location.launcher !== null && viaLauncher(location)) {
-    return runner(location.root, args, location.launcher, env);
-  }
   if (location.engine !== null && runtime !== "deno") {
     // Installed from npm and run by Node: the Deno route would make a project
     // another SDK hosts need Deno, which it never does.
     throw new Error(
       `zuke: this zuke runs on Node and has no @zuke/engine to run ` +
-        `${CONFIG_FILE}'s ${location.engine}. Run the project's download ` +
-        "launcher (./zuke, or .\\zuke.ps1 on Windows), which fetches the " +
-        `release it pins, or install the zuke binary (${BINARY_INSTALL_DOCS}).`,
+        `${CONFIG_FILE}'s ${location.engine}. Install the zuke binary ` +
+        `(${BINARY_INSTALL_DOCS}).`,
     );
   }
   if (engine !== undefined && location.engine !== null) {
     throw new Error(
       `zuke: this zuke's built-in @zuke/engine ${engine.version} cannot run ` +
         `${CONFIG_FILE}'s ${location.engine}. Install a zuke release that ` +
-        `carries it (${BINARY_INSTALL_DOCS}), run the project's download ` +
-        "launcher (./zuke, or .\\zuke.ps1 on Windows), which fetches the " +
-        "release it pins, or move the project with `zuke upgrade --engine`.",
+        `carries it (${BINARY_INSTALL_DOCS}; brew upgrade zuke for ` +
+        "Homebrew), or move the project with `zuke upgrade --engine`.",
     );
   }
   // A build file on Node runs as `node <build>`: Node strips the types of a
@@ -613,49 +536,19 @@ export function runBuild(
   return runner(location.root, buildRunArgs(location, args), undefined, env);
 }
 
-/** The program a build file on Node runs with: the `node` on `PATH`, else the launchers' cached one. */
+/** The program a build file on Node runs with: the `node` on `PATH`, else the pinned one `zuke` installs. */
 export const NODE = "node";
-
-/**
- * The stderr line for a hosted build the binary's own `engine` cannot serve,
- * which then goes to the project's launcher; `undefined` when there is
- * nothing to say: no engine compiled in, a `zuke.ts` build, a pin it serves,
- * or no launcher to go to, which {@link runBuild} refuses instead.
- */
-export function embeddedEngineNotice(
-  location: BuildLocation,
-  engine: EmbeddedEngine | undefined,
-): string | undefined {
-  if (
-    engine === undefined || location.engine === null ||
-    servingEngine(location, engine) !== undefined || !viaLauncher(location)
-  ) {
-    return undefined;
-  }
-  return `zuke: this zuke's built-in @zuke/engine ${engine.version} cannot ` +
-    `run ${CONFIG_FILE}'s ${location.engine}, so the project's launcher ` +
-    "runs it";
-}
 
 /** The launchers' notice for a build on Deno, verbatim. */
 export const DENO_SUPPORT_NOTICE: string = denoSupportNotice("—");
 
 /**
  * Whether `zuke` prints {@link DENO_SUPPORT_NOTICE} before running the build
- * at `location`: a build on Deno that no launcher runs, or whose launcher
- * was written before the launchers printed it themselves. A custom launcher
- * that does not print it and calls `zuke` itself hears it twice. A build on Node,
- * or one another SDK hosts, is told nothing.
+ * at `location`: a build file on Deno. A build on Node, or one another SDK
+ * hosts, is told nothing.
  */
-export async function owesDenoSupportNotice(
-  location: BuildLocation,
-  probe: BuildProbe,
-): Promise<boolean> {
-  if (location.engine !== null || location.runtime !== "deno") return false;
-  // runBuild skips the launcher when this is a launcher's own call, or one
-  // inherited from a build a launcher started: then nothing else says it.
-  return location.launcher === null || !viaLauncher(location) ||
-    !(await probe.readText(location.launcher)).includes(DENO_SUPPORT_NOTICE);
+export function owesDenoSupportNotice(location: BuildLocation): boolean {
+  return location.engine === null && location.runtime === "deno";
 }
 
 /** The launchers' notice for a run without a lockfile, verbatim. */
@@ -682,9 +575,9 @@ export function runningNotice(
 }
 
 /**
- * Runs `program <args>` from `root` — Deno when `program` is omitted, else the
- * project's launcher at that path, or {@link NODE} for a build file on Node —
- * and resolves to its exit code: the
+ * Runs `program <args>` from `root` — Deno when `program` is omitted,
+ * {@link NODE} for a build file on Node, else the program at that path (this
+ * binary, to run its built-in engine) — and resolves to its exit code: the
  * injectable subprocess seam, so the forwarding is testable without a build.
  * `env` adds variables to the environment the child inherits.
  */
@@ -701,8 +594,7 @@ type PlannedSignal = "SIGINT" | "SIGTERM" | "SIGBREAK";
 /**
  * The signals the forwarding parent handles while the build runs, and how.
  *
- * The launcher `exec`s Deno, so there the shell waits on the build itself. A
- * forwarding parent cannot exec, so it must not die first: a Ctrl-C reaches
+ * A forwarding parent cannot exec into the build, so it must not die first: a Ctrl-C reaches
  * the whole foreground group, and the build's own handler cancels it
  * gracefully (a second Ctrl-C force-exits), so the parent only **ignores**
  * SIGINT — forwarding it would deliver that second signal — and stays to
@@ -727,44 +619,55 @@ function signalPlan(
 }
 
 /**
- * The default {@link BuildRunner}: spawn the launcher as-is, since choosing a
- * Deno is its job, or else Deno — {@link spawnDeno} finds it, and puts it
- * first on the child's `PATH` as the launchers do. {@link NODE} is looked
- * for the same way, on `PATH` and then where the launchers cache the pinned
- * Node, and a {@link NodeNotFoundError} says how to install one. Stdio is inherited, because
+ * A {@link BuildRunner} that installs a missing Node or Deno through `setup`
+ * (see `runtime_install.ts`). Deno is found by {@link spawnDeno}, which puts
+ * it first on the child's `PATH`; {@link NODE} the same way, on `PATH` and
+ * then where `zuke` installs the pinned Node. Stdio is inherited, because
  * `zuke mcp` speaks JSON-RPC over the same stdin/stdout and a build may
  * prompt. For the build's lifetime the parent handles signals as
  * {@link signalPlan} says, so an interrupted build is never orphaned with its
  * exit code lost.
  */
-export const defaultBuildRunner: BuildRunner = async (
-  root,
-  args,
-  program,
-  env,
-): Promise<number> => {
-  const stdio: DenoSpawnOptions = {
-    cwd: root,
-    stdin: "inherit",
-    stdout: "inherit",
-    stderr: "inherit",
+export function buildRunnerWith(setup: RuntimeSetup): BuildRunner {
+  return async (root, args, program, env): Promise<number> => {
+    const options: DenoSpawnOptions = {
+      cwd: root,
+      stdin: "inherit",
+      stdout: "inherit",
+      stderr: "inherit",
+      env: { ...env },
+    };
+    const child = program === undefined
+      ? await spawnDeno(args, options, denoCandidates(), provisionDeno(setup))
+      : program === NODE
+      ? await spawnFirst(
+        args,
+        options,
+        nodeCandidates(),
+        (tried) => new NodeNotFoundError(tried),
+        provisionNode("node", "node.exe", setup),
+      )
+      : ProcessTasks.spawn(program, (s) => {
+        s.args(...args).cwd(root).stdin("inherit").stdout("inherit")
+          .stderr("inherit");
+        for (
+          const [name, value] of Object.entries({ ...env, ...QUIET_DENO_ENV })
+        ) {
+          s.env(name, value);
+        }
+        return s;
+      });
+    return await awaitBuild(child);
   };
-  const child = program === undefined
-    ? await spawnDeno(args, { ...stdio, env })
-    : program === NODE
-    ? await spawnFirst(
-      args,
-      { ...stdio, env: { ...env, [FORWARDED_ENV]: "1" } },
-      nodeCandidates(),
-      (tried) => new NodeNotFoundError(tried),
-    )
-    : ProcessTasks.spawn(program, (s) => {
-      s.args(...args).cwd(root).stdin("inherit").stdout("inherit")
-        .stderr("inherit");
-      const childEnv = { ...env, ...QUIET_DENO_ENV, [FORWARDED_ENV]: "1" };
-      for (const [name, value] of Object.entries(childEnv)) s.env(name, value);
-      return s;
-    });
+}
+
+/** The default {@link BuildRunner}: {@link buildRunnerWith} the real terminal and installers. */
+export const defaultBuildRunner: BuildRunner = buildRunnerWith(
+  defaultRuntimeSetup,
+);
+
+/** The build's exit code, with {@link signalPlan}'s handlers held while it runs. */
+async function awaitBuild(child: ChildProcess): Promise<number> {
   const plan = signalPlan(child);
   for (const [signal, handler] of plan) {
     ProcessTasks.addSignalListener(signal, handler);
@@ -777,4 +680,4 @@ export const defaultBuildRunner: BuildRunner = async (
       ProcessTasks.removeSignalListener(signal, handler);
     }
   }
-};
+}

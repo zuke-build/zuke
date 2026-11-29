@@ -4,14 +4,11 @@
 /**
  * Finding the Node a build file on Node runs with.
  *
- * A project whose `zuke.json` says `"runtime": "node"` and has no launcher for
- * `zuke` to hand the run to (none written, or Windows, where files carry no
- * mode) runs as `node <build>`. The order follows the launchers, without
- * their version check: whatever `PATH` resolves first, then the pinned Node
- * they download into
- * `ZUKE_NODE_HOME` (`~/.zuke/node` by default), so a machine whose only Node
- * is the one `./zuke` fetched still runs the build. When neither is there the
- * run stops with how to get one, instead of a bare spawn failure.
+ * A project whose `zuke.json` says `"runtime": "node"` runs as
+ * `node <build>`. The `node` is whatever `PATH` resolves first, then the
+ * pinned Node `zuke` installs into `ZUKE_NODE_HOME` (`~/.zuke/node` by
+ * default; see `runtime_install.ts`), so a machine whose only Node is the one
+ * `zuke` fetched still runs the build.
  *
  * @module
  */
@@ -24,29 +21,25 @@ import { NODE_PIN } from "./node_pin.ts";
 export const NODE_INSTALL_DOCS = "https://nodejs.org/en/download";
 
 /**
- * The directory the launchers unpack the pinned Node into:
- * `ZUKE_NODE_HOME/v<pin>`, or `~/.zuke/node/v<pin>`. `undefined` when the
- * environment names no absolute directory to find it in.
+ * The directory pinned Node releases live in, one `v<version>` directory
+ * each: `ZUKE_NODE_HOME`, or `~/.zuke/node`. `undefined` when the environment
+ * names no absolute directory for it.
  */
-export function pinnedNodeHome(host: DenoHost): AbsolutePath | undefined {
+export function nodeHomeRoot(host: DenoHost): AbsolutePath | undefined {
   const explicit = firstSet(host, "ZUKE_NODE_HOME");
   const home = firstSet(host, "HOME", "USERPROFILE");
   try {
-    const root = explicit !== undefined
-      ? absolutePath(explicit)
-      : home !== undefined
-      ? absolutePath(home)(".zuke", "node")
-      : undefined;
-    return root?.(`v${NODE_PIN.version}`);
+    if (explicit !== undefined) return absolutePath(explicit);
+    if (home !== undefined) return absolutePath(home)(".zuke", "node");
   } catch {
     // A relative ZUKE_NODE_HOME or HOME names no place to look.
-    return undefined;
   }
+  return undefined;
 }
 
 /**
  * The executables to try for `name`, in order: the bare name for `PATH`, then
- * the one in the pinned Node the launchers cache (`bin/<name>`, or
+ * the one in the pinned Node `zuke` installs (`bin/<name>`, or
  * `windowsFile` at the release's root on Windows), where the environment
  * names a place for it.
  */
@@ -55,7 +48,7 @@ export function cachedNodeCandidates(
   windowsFile: string,
   host: DenoHost,
 ): string[] {
-  const release = pinnedNodeHome(host);
+  const release = nodeHomeRoot(host)?.(`v${NODE_PIN.version}`);
   if (release === undefined) return [name];
   return [
     name,
@@ -63,7 +56,7 @@ export function cachedNodeCandidates(
   ];
 }
 
-/** The Node executables to try: `node` on `PATH`, then the launchers' cached one. */
+/** The Node executables to try: `node` on `PATH`, then the pinned one `zuke` installs. */
 export function nodeCandidates(host: DenoHost = defaultDenoHost): string[] {
   return cachedNodeCandidates("node", "node.exe", host);
 }
@@ -86,9 +79,8 @@ export class NodeNotFoundError extends Error {
     super(
       `zuke: this build runs on Node (zuke.json's "runtime"), and none was ` +
         `found — tried ${tried.join(", ")}. Install Node ${major} or newer ` +
-        `and put it on PATH (${NODE_INSTALL_DOCS}), or run the build through ` +
-        `the project's launcher (./zuke, or .\\zuke.ps1 on Windows), which ` +
-        `installs a pinned Node itself.`,
+        `and put it on PATH (${NODE_INSTALL_DOCS}), or run zuke again and let ` +
+        `it install Node ${NODE_PIN.version}.`,
     );
     this.tried = tried;
   }

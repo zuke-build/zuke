@@ -43,6 +43,7 @@ import {
   RuntimeTasks,
 } from "@zuke/core";
 import { DENO_INSTALL_DOCS } from "./launcher.ts";
+import { DENO_PIN } from "./deno_pin.ts";
 
 /**
  * The environment questions Deno resolution asks, injectable so the ordering
@@ -77,14 +78,15 @@ export function firstSet(
 }
 
 /**
- * The launchers' bootstrap directory: `DENO_INSTALL`, or `~/.deno`. `HOME` is
- * what the bash launcher reads; `USERPROFILE` is its Windows equivalent, where
- * `HOME` is often unset outside PowerShell. `undefined` when the environment
+ * Deno's install directory: `DENO_INSTALL`, or `~/.deno`, where Deno's own
+ * installer puts it and where `zuke` installs the pinned Deno (in `bin`).
+ * `USERPROFILE` stands in for `HOME` on Windows, where `HOME` is often unset
+ * outside PowerShell. `undefined` when the environment
  * names no directory the candidate can be built from — none of the three set,
  * or a value that is not an absolute path — which leaves `PATH` as the only
  * candidate rather than a crash on the way to spawning anything.
  */
-function installDir(host: DenoHost): AbsolutePath | undefined {
+export function denoInstallDir(host: DenoHost): AbsolutePath | undefined {
   const explicit = firstSet(host, "DENO_INSTALL");
   const home = firstSet(host, "HOME", "USERPROFILE");
   try {
@@ -101,13 +103,15 @@ function installDir(host: DenoHost): AbsolutePath | undefined {
  * The Deno executables to try, in order. The first is whatever
  * {@link denoExecutable} says Deno is here — the running executable under
  * `deno run`, the bare name for the OS to resolve on `PATH` when compiled —
- * and the rest is this package's own: the launchers' bootstrap directory, for
- * the compiled case where `PATH` may have no Deno at all.
+ * and the rest is this package's own: Deno's install directory, for a `zuke`
+ * that is not Deno itself (compiled, or on Node), where `PATH` may have no
+ * Deno at all.
  */
 export function denoCandidates(host: DenoHost = defaultDenoHost): string[] {
   const candidates = [denoExecutable(host.standalone())];
-  if (!host.standalone()) return candidates;
-  const install = installDir(host);
+  // Under `deno run` the first candidate is the running Deno itself.
+  if (candidates[0] !== "deno") return candidates;
+  const install = denoInstallDir(host);
   if (install !== undefined) {
     candidates.push(install("bin", host.windows() ? "deno.exe" : "deno").path);
   }
@@ -169,8 +173,8 @@ export class DenoNotFoundError extends Error {
       `zuke: this needs Deno, and none was found — tried ` +
         `${
           tried.join(", ")
-        }. Install Deno (${DENO_INSTALL_DOCS}); a Deno project's own ./zuke ` +
-        `launcher installs a pinned Deno itself.`,
+        }. Install Deno (${DENO_INSTALL_DOCS}) and put it on PATH, or run ` +
+        `zuke again and let it install Deno ${DENO_PIN.version}.`,
     );
     this.tried = tried;
   }
@@ -219,20 +223,33 @@ function cwdUsable(cwd: string | undefined): boolean {
  * is pure and takes a {@link DenoHost} instead, so each layer is injected at
  * the level it decides something.
  *
- * @throws {DenoNotFoundError} when every candidate is missing.
+ * With `provision`, a Deno that none of the candidates is gets installed (see
+ * `runtime_install.ts`) and run.
+ *
+ * @throws {DenoNotFoundError} when every candidate is missing and none was
+ * installed.
  */
 export function spawnDeno(
   args: string[],
   options: DenoSpawnOptions = {},
   candidates: readonly string[] = denoCandidates(),
+  provision?: Provision,
 ): Promise<ChildProcess> {
   return spawnFirst(
     args,
     options,
     candidates,
     (tried) => new DenoNotFoundError(tried),
+    provision,
   );
 }
+
+/**
+ * Install the runtime none of the candidates was and return its executable,
+ * or throw `notFound` — the error the caller would otherwise see — when it
+ * may not be installed.
+ */
+export type Provision = (notFound: Error) => Promise<string>;
 
 /**
  * Spawn the first of `candidates` that is installed with `args`, each with
@@ -242,14 +259,18 @@ export function spawnDeno(
  * as every candidate list here builds them: {@link pathWithDeno} refuses a
  * relative one.
  *
+ * When none is installed, `provision` (if given) installs one, which is then
+ * spawned.
+ *
  * @throws the error `notFound` builds from every candidate tried, when none
- * is installed.
+ * is installed and none was provisioned.
  */
 export async function spawnFirst(
   args: string[],
   options: DenoSpawnOptions,
   candidates: readonly string[],
   notFound: (tried: readonly string[]) => Error,
+  provision?: Provision,
 ): Promise<ChildProcess> {
   const tried: string[] = [];
   for (const command of candidates) {
@@ -288,5 +309,7 @@ export async function spawnFirst(
       if (!cwdUsable(options.cwd)) throw error;
     }
   }
-  throw notFound(tried);
+  const missing = notFound(tried);
+  if (provision === undefined) throw missing;
+  return spawnFirst(args, options, [await provision(missing)], notFound);
 }

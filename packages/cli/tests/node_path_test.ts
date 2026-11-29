@@ -8,8 +8,8 @@ import { NODE_PIN } from "../src/node_pin.ts";
 import {
   NODE_INSTALL_DOCS,
   nodeCandidates,
+  nodeHomeRoot,
   NodeNotFoundError,
-  pinnedNodeHome,
 } from "../src/node_path.ts";
 
 /** A {@link DenoHost} over `env`, on Windows when `windows`. */
@@ -23,7 +23,7 @@ function hostOf(env: Record<string, string>, windows = false): DenoHost {
 
 const release = `v${NODE_PIN.version}`;
 
-test("nodeCandidates tries PATH, then the pinned Node the launchers cache", () => {
+test("nodeCandidates tries PATH, then the pinned Node zuke installs", () => {
   assertEquals(nodeCandidates(hostOf({ HOME: "/home/u" })), [
     "node",
     `/home/u/.zuke/node/${release}/bin/node`,
@@ -45,7 +45,7 @@ test("nodeCandidates is PATH alone when the environment names no absolute home",
   assertEquals(nodeCandidates(hostOf({ ZUKE_NODE_HOME: "relative" })), [
     "node",
   ]);
-  assertEquals(pinnedNodeHome(hostOf({ HOME: "relative" })), undefined);
+  assertEquals(nodeHomeRoot(hostOf({ HOME: "relative" })), undefined);
 });
 
 test("NodeNotFoundError names what it tried and how to get a Node", () => {
@@ -58,5 +58,6 @@ test("NodeNotFoundError names what it tried and how to get a Node", () => {
     `Install Node ${NODE_PIN.version.split(".")[0]} or newer`,
   );
   assertStringIncludes(error.message, NODE_INSTALL_DOCS);
-  assertStringIncludes(error.message, "./zuke");
+  assertStringIncludes(error.message, "let it install Node");
+  assertEquals(error.message.includes("./zuke"), false);
 });

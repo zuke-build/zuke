@@ -26828,7 +26828,8 @@ scaffold Zuke into any project with `zuke setup`, then run its build from
 anywhere inside the project with `zuke <target>`: every command that is not
 the CLI's own (`setup`, `import`, `doc`, `upgrade`, and the project
 commands `add`, `remove`, `cache` and `relock`) is forwarded to the
-nearest `zuke.ts`, exactly as the `./zuke` launcher would run it. Update the
+nearest `zuke.ts`, which it runs on Node or Deno, installing either when
+the machine has none. Update the
 installed CLI itself with `zuke upgrade`, and manage a project's
 dependencies and lock with `zuke add`, `remove`, `cache` and `relock`.
 @module
@@ -26856,8 +26857,8 @@ const EMBEDDED_ENGINE_ENV: "ZUKE_EMBEDDED_ENGINE"
   and removes it, so nothing the build starts inherits it.
 
 const FORWARDED_ENV: "ZUKE_FORWARDED"
-  Set to `1` in a launcher's environment, so a launcher that itself calls the
-  global `zuke` gets the bare `deno run` instead of itself again, endlessly.
+  Set to `1` by the launchers `zuke setup` writes, in the environment of what
+  they start; this command does not read it.
 
 const defaultPrompter: Prompter
   The real {@link Prompter}, backed by Deno's `prompt`/`confirm`.
@@ -26879,10 +26880,6 @@ interface BuildLocation
     The absolute repository root: the directory holding `zuke.json`.
   frozen: boolean
     Whether a `deno.lock` sits at the root, so the run passes `--frozen`.
-  launcher: string | null
-    The absolute path of the executable `zuke` launcher at the root, run in
-    place of `deno run` — or `null` when there is none, or the platform
-    reports no file mode to tell (Windows).
   build: string
     The build file's name: the one the root's `zuke.json` names in its
     `build` field, `zuke.ts` when it names none.
@@ -27125,9 +27122,9 @@ type BinaryTarget = "aarch64-apple-darwin" | "x86_64-apple-darwin" | "aarch64-un
   A platform a `zuke` release ships a binary for, as its archive names it.
 
 type BuildRunner = (root: string, args: string[], program?: string, env?: Readonly<Record<string, string>>) => Promise<number>
-  Runs `program <args>` from `root` — Deno when `program` is omitted, else the
-  project's launcher at that path, or {@link NODE} for a build file on Node —
-  and resolves to its exit code: the
+  Runs `program <args>` from `root` — Deno when `program` is omitted,
+  {@link NODE} for a build file on Node, else the program at that path (this
+  binary, to run its built-in engine) — and resolves to its exit code: the
   injectable subprocess seam, so the forwarding is testable without a build.
   `env` adds variables to the environment the child inherits.
 

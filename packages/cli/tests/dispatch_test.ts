@@ -13,12 +13,9 @@ import {
   type BuildLocation,
   type BuildProbe,
   buildRunArgs,
+  buildRunnerWith,
   defaultBuildProbe,
   defaultBuildRunner,
-  DENO_SUPPORT_NOTICE,
-  embeddedEngineNotice,
-  FORWARDED_ENV,
-  LAUNCHER_FILE,
   locateBuild,
   LOCK_FILE,
   NO_LOCK_NOTICE,
@@ -32,7 +29,14 @@ import {
 import { EMBEDDED_ENGINE_ENV } from "../src/embedded_engine.ts";
 import { NODE_PIN } from "../src/node_pin.ts";
 import { NODE_INSTALL_DOCS, NodeNotFoundError } from "../src/node_path.ts";
-import { CONFIG_FILE, EnvTasks, FileTasks, RuntimeTasks } from "@zuke/core";
+import {
+  type AbsolutePath,
+  absolutePath,
+  EnvTasks,
+  FileTasks,
+  RuntimeTasks,
+} from "@zuke/core";
+import type { RuntimeSetup } from "../src/runtime_install.ts";
 import { withTemp } from "../../../tests/_temp.ts";
 import { withEnv } from "../../../tests/_env.ts";
 
@@ -118,7 +122,6 @@ test("locateBuild finds zuke.json in the cwd itself", async () => {
     frozen: false,
     build: BUILD_FILE,
     runtime: "deno",
-    launcher: null,
     engine: null,
   });
 });
@@ -157,7 +160,6 @@ test("locateBuild reports a lockfile beside the config as frozen", async () => {
     frozen: true,
     build: BUILD_FILE,
     runtime: "deno",
-    launcher: null,
     engine: null,
   });
   // A lockfile elsewhere on the walk does not count: only the root's does.
@@ -210,7 +212,6 @@ test("the trust gate accepts a root the current user owns", async () => {
     frozen: false,
     build: BUILD_FILE,
     runtime: "deno",
-    launcher: null,
     engine: null,
   });
 });
@@ -233,7 +234,6 @@ test("the trust gate does not judge the root a launcher started zuke in, and onl
     frozen: false,
     build: BUILD_FILE,
     runtime: "deno",
-    launcher: null,
     engine: "1.3.0",
   });
   // Another root, or none named, is judged as ever.
@@ -269,7 +269,9 @@ test("the trust gate refuses a root owned by another user", async () => {
   // The advice is prose: never a rendered shell line built from a path the
   // filesystem chose, and never the forwarded arguments.
   assertEquals(error.message.includes("cd "), false);
-  assertEquals(error.message.includes("./zuke"), true);
+  // Nor does it send the person to a launcher: the global command never runs one.
+  assertEquals(error.message.includes("./zuke"), false);
+  assertEquals(error.message.includes("run zuke again"), true);
 });
 
 test("the trust gate refuses a world-writable root even when the user owns it", async () => {
@@ -327,12 +329,11 @@ test("the trust gate accepts ancestor config files the user owns, and asks only 
   assertEquals(found?.root, "/home/me/mono/app");
   // The root is judged first, then the files in it that decide what runs,
   // then the config files of every ancestor up to the filesystem root —
-  // never the subdirectories walked through — and last the launcher's mode.
+  // never the subdirectories walked through — and and no launcher is asked about.
   assertEquals(fake.asked, [
     "/home/me/mono/app",
     "/home/me/mono/app/zuke.json",
     "/home/me/mono/app/zuke.ts",
-    "/home/me/mono/app/zuke",
     "/home/me/mono/app/deno.lock",
     "/home/me/mono/app/deno.json",
     "/home/me/mono/app/deno.jsonc",
@@ -349,7 +350,6 @@ test("the trust gate accepts ancestor config files the user owns, and asks only 
     "/deno.json",
     "/deno.jsonc",
     "/package.json",
-    "/home/me/mono/app/zuke",
   ]);
 });
 
@@ -357,7 +357,7 @@ test("the trust gate refuses a build file in the root that another user owns", a
   // A `chown` of the directory alone passes the directory check; the files
   // that decide what runs must be the user's too.
   for (
-    const name of ["zuke.json", "zuke.ts", "zuke", "deno.lock", "deno.json"]
+    const name of ["zuke.json", "zuke.ts", "deno.lock", "deno.json"]
   ) {
     const error = await refused("/home/me/app", {
       present: ["/home/me/app/zuke.json"],
@@ -375,8 +375,7 @@ test("the trust gate refuses a build file in the root that another user owns", a
 });
 
 test("the trust gate is inert where ownership cannot be compared", async () => {
-  // Windows: no user id at all — nothing is ever asked about ownership, and
-  // there is no launcher to ask about either.
+  // Windows: no user id at all — nothing is ever asked about ownership.
   const noUid = probe({
     present: ["/repo/zuke.json"],
     owned: { "/repo": ownedBy(7) },
@@ -397,7 +396,7 @@ test("the trust gate is inert where ownership cannot be compared", async () => {
   assertEquals((await locateBuild("/repo", noOwner))?.root, "/repo");
 });
 
-test("buildRunArgs mirrors the launcher: --frozen only with a lockfile", () => {
+test("buildRunArgs: --frozen only with a lockfile", () => {
   assertEquals(
     buildRunArgs(
       {
@@ -405,7 +404,6 @@ test("buildRunArgs mirrors the launcher: --frozen only with a lockfile", () => {
         frozen: true,
         build: BUILD_FILE,
         runtime: "deno",
-        launcher: null,
         engine: null,
       },
       [
@@ -422,7 +420,6 @@ test("buildRunArgs mirrors the launcher: --frozen only with a lockfile", () => {
         frozen: false,
         build: BUILD_FILE,
         runtime: "deno",
-        launcher: null,
         engine: null,
       },
       [
@@ -441,7 +438,6 @@ test("buildRunArgs mirrors the launcher: --frozen only with a lockfile", () => {
         frozen: false,
         build: BUILD_FILE,
         runtime: "deno",
-        launcher: null,
         engine: null,
       },
       [],
@@ -455,165 +451,31 @@ function fileMode(permissions: number): number {
   return 0o100000 | permissions;
 }
 
-test("locateBuild reports an executable launcher at the root", async () => {
-  const found = await locateBuild(
-    "/repo/src",
-    probe({
-      present: ["/repo/zuke.json"],
-      owned: { "/repo/zuke": ownedBy(1000, fileMode(0o755)) },
-      uid: 1000,
-    }),
-  );
-  assertEquals(found, {
-    root: "/repo",
-    frozen: false,
-    build: BUILD_FILE,
-    runtime: "deno",
-    launcher: "/repo/zuke",
-    engine: null,
-  });
-});
-
-test("locateBuild resolves a symlinked launcher and judges its directory", async () => {
-  const fixture = (shared: Ownership): Fixture => ({
-    present: ["/w/app/zuke.json"],
-    owned: {
-      "/w/app/zuke": ownedBy(1000, fileMode(0o755)),
-      "/w/shared": shared,
-    },
-    uid: 1000,
-    links: { "/w/app/zuke": "/w/shared/zuke" },
-  });
-  // It runs by its path under the root, so a launcher that finds its project
-  // from the path it was called by builds this one; the gate still judges the
-  // directory the link resolves into.
-  const found = await locateBuild("/w/app", probe(fixture(ownedBy(1000))));
-  assertEquals(found?.launcher, "/w/app/zuke");
-  // Whoever can write the target's directory can swap the file under it.
-  const open = await refused("/w/app", fixture(ownedBy(1000, 0o777)));
-  assertEquals(open.reason, "/w/shared is writable by everyone");
-  const theirs = await refused("/w/app", fixture(ownedBy(0)));
-  assertEquals(theirs.reason, "/w/shared is owned by user 0, not you (1000)");
-});
-
-test("a symlinked launcher runs by its root path only as one hop to the judged file", async () => {
-  const fixture = (written: string): Fixture => ({
-    present: ["/w/app/zuke.json"],
-    owned: {
-      "/w/app/zuke": ownedBy(1000, fileMode(0o755)),
-      "/w/shared": ownedBy(1000),
-    },
-    uid: 1000,
-    links: { "/w/app/zuke": "/w/shared/zuke" },
-    written: { "/w/app/zuke": written },
-  });
-  // Written relative to the root, the usual shape of a shared-launcher link.
-  const relative = await locateBuild(
-    "/w/app",
-    probe(fixture("../shared/zuke")),
-  );
-  assertEquals(relative?.launcher, "/w/app/zuke");
-  // Reached through a linked ancestor (macOS's /var -> /private/var), a
-  // relative link is read against the root's real path, so it still counts
-  // as one hop.
-  const linkedRoot: Fixture = {
-    present: ["/var/w/app/zuke.json"],
-    owned: {
-      "/var/w/app/zuke": ownedBy(1000, fileMode(0o755)),
-      "/private/var/w/shared": ownedBy(1000),
-    },
-    uid: 1000,
-    links: {
-      "/var/w/app": "/private/var/w/app",
-      "/var/w/app/zuke": "/private/var/w/shared/zuke",
-    },
-    written: { "/var/w/app/zuke": "../shared/zuke" },
-  };
-  const viaLinkedRoot = await locateBuild("/var/w/app", probe(linkedRoot));
-  assertEquals(viaLinkedRoot?.launcher, "/var/w/app/zuke");
-  // A chain through another directory: whoever writes that directory could
-  // re-point its hop after the check, so the run falls back to `deno run`.
-  const chain = await locateBuild("/w/app", probe(fixture("/hop/link")));
-  assertEquals(chain?.launcher, null);
-  assertEquals(chain?.root, "/w/app");
-});
-
 test("the trust gate refuses a root file writable by everyone", async () => {
   const error = await refused("/repo", {
     present: ["/repo/zuke.json"],
-    owned: { "/repo/zuke": ownedBy(1000, fileMode(0o777)) },
+    owned: { "/repo/zuke.ts": ownedBy(1000, fileMode(0o777)) },
     uid: 1000,
   });
-  assertEquals(error.reason, "/repo/zuke is writable by everyone");
+  assertEquals(error.reason, "/repo/zuke.ts is writable by everyone");
 });
 
-test("locateBuild ignores a launcher that is not an executable regular file", async () => {
-  const at = (mode: number | null) =>
-    locateBuild(
-      "/repo",
-      probe({
-        present: ["/repo/zuke.json"],
-        owned: { [`/repo/${LAUNCHER_FILE}`]: { uid: null, mode } },
-        uid: 1000,
-      }),
-    );
-  // Not executable, a directory, and no mode at all (Windows) are all "none",
-  // so the run falls back to the launcher's own `deno run` invocation.
-  assertEquals((await at(fileMode(0o644)))?.launcher, null);
-  assertEquals((await at(0o040755))?.launcher, null);
-  assertEquals((await at(null))?.launcher, null);
-});
-
-test("runBuild runs the launcher with the bare args, else Deno", async () => {
+test("runBuild runs Deno with the build's argv, --frozen only with a lockfile", async () => {
   const calls: Array<[string, string[], string | undefined]> = [];
   const runner = (root: string, args: string[], program?: string) => {
     calls.push([root, args, program]);
     return Promise.resolve(3);
   };
-  assertEquals(
-    await runBuild(
-      runner,
-      {
-        root: "/repo",
-        frozen: true,
-        build: BUILD_FILE,
-        runtime: "deno",
-        launcher: "/repo/zuke",
-        engine: null,
-      },
-      ["ci"],
-    ),
-    3,
-  );
-  await runBuild(
-    runner,
-    {
-      root: "/repo",
-      frozen: true,
-      build: BUILD_FILE,
-      runtime: "deno",
-      launcher: null,
-      engine: null,
-    },
-    ["ci"],
-  );
-  // A launcher's own call to the global `zuke` gets Deno, not itself again.
-  await withEnv({ [FORWARDED_ENV]: "1" }, async () => {
-    await runBuild(
-      runner,
-      {
-        root: "/repo",
-        frozen: false,
-        build: BUILD_FILE,
-        runtime: "deno",
-        launcher: "/repo/zuke",
-        engine: null,
-      },
-      ["ci"],
-    );
-  });
+  const location: BuildLocation = {
+    root: "/repo",
+    frozen: true,
+    build: BUILD_FILE,
+    runtime: "deno",
+    engine: null,
+  };
+  assertEquals(await runBuild(runner, location, ["ci"]), 3);
+  await runBuild(runner, { ...location, frozen: false }, ["ci"]);
   assertEquals(calls, [
-    ["/repo", ["ci"], "/repo/zuke"],
     ["/repo", ["run", "-A", "--frozen", BUILD_FILE, "ci"], undefined],
     ["/repo", ["run", "-A", BUILD_FILE, "ci"], undefined],
   ]);
@@ -626,7 +488,7 @@ const EMBEDDED = {
   serves: (pin: string) => pin.startsWith("1.") && pin <= "1.3.0",
 };
 
-test("runBuild runs a hosted build the binary's engine serves on the binary itself, launcher or not", async () => {
+test("runBuild runs a hosted build the binary's engine serves on the binary itself", async () => {
   const calls: Array<
     [string, string[], string | undefined, Record<string, string> | undefined]
   > = [];
@@ -649,7 +511,6 @@ test("runBuild runs a hosted build the binary's engine serves on the binary itse
     frozen: true,
     build: BUILD_FILE,
     runtime: "deno",
-    launcher: "/py/zuke",
   };
   assertEquals(
     await runBuild(
@@ -661,36 +522,25 @@ test("runBuild runs a hosted build the binary's engine serves on the binary itse
     ),
     4,
   );
-  // A pin it cannot serve, and a zuke.ts build, go the way they always did.
-  await withEnv({ [FORWARDED_ENV]: undefined }, async () => {
-    await runBuild(
-      runner,
-      { ...hosted, engine: "1.4.0" },
-      ["ci"],
-      undefined,
-      EMBEDDED,
-    );
-    await runBuild(
-      runner,
-      {
-        root: "/ts",
-        frozen: false,
-        build: BUILD_FILE,
-        runtime: "deno",
-        launcher: null,
-        engine: null,
-      },
-      ["ci"],
-      undefined,
-      EMBEDDED,
-    );
-  });
+  // A zuke.ts build goes the way it always did.
+  await runBuild(
+    runner,
+    {
+      root: "/ts",
+      frozen: false,
+      build: BUILD_FILE,
+      runtime: "deno",
+      engine: null,
+    },
+    ["ci"],
+    undefined,
+    EMBEDDED,
+  );
   assertEquals(calls, [
     ["/py", ["ci"], "/opt/zuke", {
       ZUKE_PLAIN: "1",
       [EMBEDDED_ENGINE_ENV]: "1",
     }],
-    ["/py", ["ci"], "/py/zuke", undefined],
     ["/ts", ["run", "-A", BUILD_FILE, "ci"], undefined, undefined],
   ]);
 });
@@ -702,55 +552,32 @@ test("the binary never falls back to Deno for a hosted build it cannot serve", a
     frozen: true,
     build: BUILD_FILE,
     runtime: "deno",
-    launcher: null,
     engine: "2.0.0",
   };
   // The binary and a Deno-installed zuke both run on Deno, whatever runs this.
   const refusal = "zuke: this zuke's built-in @zuke/engine 1.3.0 cannot run " +
     "zuke.json's 2.0.0. Install a zuke release that carries it " +
-    "(https://github.com/zuke-build/zuke/blob/master/docs/install.md), run " +
-    "the project's download launcher (./zuke, or .\\zuke.ps1 on Windows), " +
-    "which fetches the release it pins, or move the project with " +
+    "(https://github.com/zuke-build/zuke/blob/master/docs/install.md; brew " +
+    "upgrade zuke for Homebrew), or move the project with " +
     "`zuke upgrade --engine`.";
-  await withEnv({ [FORWARDED_ENV]: undefined }, async () => {
-    // No launcher to go to (every root on Windows).
-    await assertRejects(
-      () => runBuild(runner, unserved, ["ci"], undefined, EMBEDDED, "deno"),
-      Error,
-      refusal,
-    );
-  });
-  // The launcher's own zuke: going back to the launcher would loop.
-  await withEnv({ [FORWARDED_ENV]: "1" }, async () => {
-    await assertRejects(
-      () =>
-        runBuild(
-          runner,
-          { ...unserved, launcher: "/py/zuke" },
-          ["ci"],
-          undefined,
-          EMBEDDED,
-          "deno",
-        ),
-      Error,
-      refusal,
-    );
-  });
+  await assertRejects(
+    () => runBuild(runner, unserved, ["ci"], undefined, EMBEDDED, "deno"),
+    Error,
+    refusal,
+  );
   // A Deno-installed zuke carries no engine, so its user is on Deno already.
   const calls: string[][] = [];
-  await withEnv({ [FORWARDED_ENV]: "1" }, async () => {
-    await runBuild(
-      (_root, args) => {
-        calls.push(args);
-        return Promise.resolve(0);
-      },
-      unserved,
-      ["ci"],
-      undefined,
-      undefined,
-      "deno",
-    );
-  });
+  await runBuild(
+    (_root, args) => {
+      calls.push(args);
+      return Promise.resolve(0);
+    },
+    unserved,
+    ["ci"],
+    undefined,
+    undefined,
+    "deno",
+  );
   assertEquals(calls, [[
     "run",
     "-A",
@@ -761,36 +588,18 @@ test("the binary never falls back to Deno for a hosted build it cannot serve", a
   ]]);
 });
 
-test("the binary's engine is named when it runs the build, and when it cannot", async () => {
+test("the binary's engine is named in the running notice and the build label", () => {
   const hosted: BuildLocation = {
     root: "/home/me/app",
     frozen: false,
     build: BUILD_FILE,
     runtime: "deno",
-    launcher: null,
     engine: "1.2.0",
   };
   assertEquals(
     runningNotice(hosted, EMBEDDED),
     "zuke: running /home/me/app/zuke.json with the built-in @zuke/engine 1.3.0",
   );
-  assertEquals(embeddedEngineNotice(hosted, EMBEDDED), undefined);
-  await withEnv({ [FORWARDED_ENV]: undefined }, () => {
-    assertEquals(
-      embeddedEngineNotice(
-        { ...hosted, engine: "2.0.0", launcher: "/home/me/app/zuke" },
-        EMBEDDED,
-      ),
-      "zuke: this zuke's built-in @zuke/engine 1.3.0 cannot run zuke.json's " +
-        "2.0.0, so the project's launcher runs it",
-    );
-    // With no launcher to go to, runBuild refuses instead: nothing to note.
-    assertEquals(
-      embeddedEngineNotice({ ...hosted, engine: "2.0.0" }, EMBEDDED),
-      undefined,
-    );
-    return Promise.resolve();
-  });
   // The label --version and --help give it says the same.
   assertEquals(
     buildLabel(hosted, EMBEDDED),
@@ -799,12 +608,6 @@ test("the binary's engine is named when it runs the build, and when it cannot", 
   assertEquals(
     buildLabel({ ...hosted, engine: "2.0.0" }, EMBEDDED),
     "/home/me/app/zuke.json, on @zuke/engine 2.0.0",
-  );
-  // Nothing to say without an engine compiled in, or for a zuke.ts build.
-  assertEquals(embeddedEngineNotice(hosted, undefined), undefined);
-  assertEquals(
-    embeddedEngineNotice({ ...hosted, engine: null }, EMBEDDED),
-    undefined,
   );
 });
 
@@ -815,7 +618,6 @@ test("the running notice names the build file at the root, or the engine release
       frozen: false,
       build: BUILD_FILE,
       runtime: "deno",
-      launcher: null,
       engine: null,
     }),
     "zuke: running /home/me/app/zuke.ts",
@@ -826,7 +628,6 @@ test("the running notice names the build file at the root, or the engine release
       frozen: false,
       build: BUILD_FILE,
       runtime: "deno",
-      launcher: null,
       engine: "1.2.3",
     }),
     "zuke: running /home/me/app/zuke.json with jsr:@zuke/engine@1.2.3",
@@ -847,7 +648,6 @@ test("a root without zuke.ts runs the engine release its zuke.json names", async
     frozen: false,
     build: BUILD_FILE,
     runtime: "deno",
-    launcher: null,
     engine: "1.2.3",
   });
   if (location === null) throw new Error("unreachable");
@@ -951,7 +751,7 @@ test({
   name:
     "defaultBuildRunner runs the given deno argv from the root and returns its code",
   denoOnly:
-    "runs a script with deno run, the program defaultBuildRunner starts with no launcher",
+    "runs a script with deno run, the program defaultBuildRunner starts for a Deno build",
   fn: async () => {
     await withTemp(async (dir) => {
       // A self-contained script proves the runner's contract without a build:
@@ -973,58 +773,98 @@ test({
 });
 
 test({
-  name:
-    "defaultBuildRunner runs a launcher program from the root with the args",
+  name: "defaultBuildRunner runs a program from the root with the args",
   ignore: RuntimeTasks.os() === "windows",
   fn: async () => {
     await withTemp(async (dir) => {
       await FileTasks.writeText(
-        `${dir}/${LAUNCHER_FILE}`,
-        `#!/bin/sh\npwd > probe.txt\necho "$${FORWARDED_ENV}" >> probe.txt\n` +
-          `printf '%s\\n' "$@" >> probe.txt\nexit 5\n`,
+        `${dir}/engine`,
+        `#!/bin/sh\npwd > probe.txt\nprintf '%s\\n' "$@" >> probe.txt\nexit 5\n`,
         (s) => s.mode(0o755),
       );
       const code = await defaultBuildRunner(
         dir,
         ["ci", "--parallel"],
-        `${dir}/${LAUNCHER_FILE}`,
+        `${dir}/engine`,
       );
       assertEquals(code, 5);
-      const [cwd, forwarded, ...args] =
-        (await FileTasks.readText(`${dir}/probe.txt`)).trimEnd().split("\n");
+      const [cwd, ...args] = (await FileTasks.readText(`${dir}/probe.txt`))
+        .trimEnd().split("\n");
       assertEquals(
         await FileTasks.realPath(cwd),
         await FileTasks.realPath(dir),
       );
-      assertEquals(forwarded, "1");
       assertEquals(args, ["ci", "--parallel"]);
     }, { prefix: "zuke-dispatch-" });
   },
 });
 
+/** A {@link RuntimeSetup} that records what it was asked and answers as told. */
+function fakeSetup(
+  answers: {
+    interactive?: boolean;
+    yes?: boolean;
+    installNode?: (root: AbsolutePath) => Promise<void>;
+  } = {},
+): RuntimeSetup & {
+  notices: string[];
+  questions: string[];
+  installs: string[];
+} {
+  const record = {
+    notices: [] as string[],
+    questions: [] as string[],
+    installs: [] as string[],
+  };
+  return {
+    ...record,
+    interactive: () => answers.interactive ?? true,
+    confirm: (question) => {
+      record.questions.push(question);
+      return answers.yes ?? true;
+    },
+    notice: (line) => record.notices.push(line),
+    installNode: async (root) => {
+      record.installs.push(root.path);
+      await answers.installNode?.(root);
+    },
+    installDeno: (bin) => {
+      record.installs.push(bin.path);
+      return Promise.resolve();
+    },
+  };
+}
+
+/** Write a `node` stand-in that records its argv and exits 3, into `root/v<pin>/bin`. */
+async function installStandIn(root: AbsolutePath): Promise<void> {
+  const bin = root(`v${NODE_PIN.version}`, "bin");
+  await FileTasks.createDirectory(bin.path);
+  await FileTasks.writeText(
+    bin("node").path,
+    `#!/bin/sh\nprintf '%s\\n' "$@" > probe.txt\nexit 3\n`,
+    (s) => s.mode(0o755),
+  );
+}
+
 test({
   name:
-    "defaultBuildRunner runs a Node build with the pinned Node the launchers cache when PATH has none",
+    "buildRunnerWith installs the pinned Node when PATH has none, then runs the build with it",
   // The stand-in Node is a shell script, which Windows cannot run by path.
   ignore: RuntimeTasks.os() === "windows",
   fn: async () => {
     await withTemp(async (dir) => {
-      const bin = `${dir}/node-home/v${NODE_PIN.version}/bin`;
-      await FileTasks.createDirectory(bin);
-      await FileTasks.writeText(
-        `${bin}/node`,
-        `#!/bin/sh\nprintf '%s\\n' "$@" > probe.txt\nexit 3\n`,
-        (s) => s.mode(0o755),
-      );
+      const setup = fakeSetup({ installNode: installStandIn });
       await withEnv(
         { PATH: `${dir}/empty`, ZUKE_NODE_HOME: `${dir}/node-home` },
         async () => {
           assertEquals(
-            await defaultBuildRunner(dir, [BUILD_FILE, "ci"], NODE),
+            await buildRunnerWith(setup)(dir, [BUILD_FILE, "ci"], NODE),
             3,
           );
         },
       );
+      assertEquals(setup.installs, [`${dir}/node-home`]);
+      assertEquals(setup.questions.length, 1);
       assertEquals(
         (await FileTasks.readText(`${dir}/probe.txt`)).trimEnd().split("\n"),
         [BUILD_FILE, "ci"],
@@ -1033,18 +873,43 @@ test({
   },
 });
 
-test("defaultBuildRunner says how to install Node when a Node build finds none", async () => {
+test({
+  name:
+    "buildRunnerWith runs a Node build with the pinned Node already installed, without asking",
+  ignore: RuntimeTasks.os() === "windows",
+  fn: async () => {
+    await withTemp(async (dir) => {
+      await installStandIn(absolutePath(`${dir}/node-home`));
+      const setup = fakeSetup({ yes: false });
+      await withEnv(
+        { PATH: `${dir}/empty`, ZUKE_NODE_HOME: `${dir}/node-home` },
+        async () => {
+          assertEquals(
+            await buildRunnerWith(setup)(dir, [BUILD_FILE], NODE),
+            3,
+          );
+        },
+      );
+      assertEquals(setup.installs, []);
+      assertEquals(setup.questions, []);
+    }, { prefix: "zuke-dispatch-" });
+  },
+});
+
+test("buildRunnerWith says how to install Node when the person declines the install", async () => {
   await withTemp(async (dir) => {
+    const setup = fakeSetup({ yes: false });
     await withEnv(
       { PATH: `${dir}/empty`, ZUKE_NODE_HOME: `${dir}/node-home` },
       async () => {
         await assertRejects(
-          () => defaultBuildRunner(dir, [BUILD_FILE], NODE),
+          () => buildRunnerWith(setup)(dir, [BUILD_FILE], NODE),
           NodeNotFoundError,
           NODE_INSTALL_DOCS,
         );
       },
     );
+    assertEquals(setup.installs, []);
   }, { prefix: "zuke-dispatch-" });
 });
 
@@ -1052,7 +917,7 @@ test({
   name:
     "defaultBuildRunner gives the child a PATH even when the parent has none",
   denoOnly:
-    "runs a script with deno run, the program defaultBuildRunner starts with no launcher",
+    "runs a script with deno run, the program defaultBuildRunner starts for a Deno build",
   fn: async () => {
     const inherited = EnvTasks.get("PATH");
     try {
@@ -1085,7 +950,7 @@ test({
 test({
   name: "defaultBuildRunner puts the running Deno first on the child's PATH",
   denoOnly:
-    "runs a script with deno run, the program defaultBuildRunner starts with no launcher",
+    "runs a script with deno run, the program defaultBuildRunner starts for a Deno build",
   fn: async () => {
     await withTemp(async (dir) => {
       await FileTasks.writeText(
@@ -1108,135 +973,28 @@ test({
   },
 });
 
-test({
-  name:
-    "a symlinked shared launcher runs by its path under the root, building this repo",
-  // POSIX launchers only: Windows reports no file mode, so it keeps `deno run`.
-  ignore: RuntimeTasks.os() === "windows",
-  fn: async () => {
-    await withTemp(async (dir) => {
-      // repo/zuke -> ../shared/zuke, the launcher several repos share. Like
-      // the real launchers it finds the project from the path it was called
-      // by, so it records that directory.
-      await FileTasks.createDirectory(`${dir}/shared`, { recursive: false });
-      await FileTasks.createDirectory(`${dir}/repo`, { recursive: false });
-      await FileTasks.writeText(
-        `${dir}/shared/${LAUNCHER_FILE}`,
-        `#!/bin/sh\ncd "$(dirname "$0")" && pwd > "$ZUKE_PROBE_OUT"\n`,
-        (s) => s.mode(0o755),
-      );
-      await FileTasks.symlink(
-        `../shared/${LAUNCHER_FILE}`,
-        `${dir}/repo/${LAUNCHER_FILE}`,
-      );
-      await FileTasks.writeText(`${dir}/repo/${CONFIG_FILE}`, "{}\n");
-      await FileTasks.writeText(`${dir}/repo/${BUILD_FILE}`, "");
-
-      const found = await locateBuild(`${dir}/repo`, defaultBuildProbe);
-      const root = await FileTasks.realPath(`${dir}/repo`);
-      assertEquals(found?.launcher, `${found?.root}/${LAUNCHER_FILE}`);
-      assertEquals(await FileTasks.realPath(found?.root ?? ""), root);
-
-      const out = `${dir}/probe.txt`;
-      await withEnv({ ZUKE_PROBE_OUT: out }, async () => {
-        if (found === null) throw new Error("no build found");
-        assertEquals(await runBuild(defaultBuildRunner, found, ["ci"]), 0);
-      });
-      // The launcher saw the repo, not the shared directory it lives in.
-      const seen = (await FileTasks.readText(out)).trim();
-      assertEquals(await FileTasks.realPath(seen), root);
-    }, { prefix: "zuke-dispatch-" });
-  },
-});
-
-test({
-  name:
-    "a launcher reached through a chain of links falls back to deno run, never the chain",
-  ignore: RuntimeTasks.os() === "windows",
-  fn: async () => {
-    await withTemp(async (dir) => {
-      // repo/zuke -> hop/link -> mine/zuke. The gate judges mine/, but running
-      // the chain re-resolves hop/link, which someone else could re-point.
-      for (const sub of ["repo", "hop", "mine"]) {
-        await FileTasks.createDirectory(`${dir}/${sub}`, { recursive: false });
-      }
-      await FileTasks.writeText(
-        `${dir}/mine/${LAUNCHER_FILE}`,
-        "#!/bin/sh\n",
-        (s) => s.mode(0o755),
-      );
-      await FileTasks.symlink(
-        `${dir}/mine/${LAUNCHER_FILE}`,
-        `${dir}/hop/link`,
-      );
-      await FileTasks.symlink(
-        `${dir}/hop/link`,
-        `${dir}/repo/${LAUNCHER_FILE}`,
-      );
-      await FileTasks.writeText(`${dir}/repo/${CONFIG_FILE}`, "{}\n");
-      await FileTasks.writeText(`${dir}/repo/${BUILD_FILE}`, "");
-      const found = await locateBuild(`${dir}/repo`, defaultBuildProbe);
-      assertEquals(found?.launcher, null);
-      // A plain file is no link at all.
-      assertEquals(
-        await defaultBuildProbe.readLink(`${dir}/repo/${CONFIG_FILE}`),
-        null,
-      );
-    }, { prefix: "zuke-dispatch-" });
-  },
-});
-
-test("runBuild hands an env to the runner on both the launcher and the Deno path", async () => {
-  const seen: Array<
-    [string | undefined, Readonly<Record<string, string>> | undefined]
-  > = [];
+test("runBuild hands an env to the runner on the Deno path", async () => {
+  const seen: Array<Readonly<Record<string, string>> | undefined> = [];
   const runner = (
     _root: string,
     _args: string[],
-    program?: string,
+    _program?: string,
     env?: Readonly<Record<string, string>>,
   ) => {
-    seen.push([program, env]);
+    seen.push(env);
     return Promise.resolve(0);
   };
   const env = { ZUKE_PLAIN: "1" };
-  await withEnv({ [FORWARDED_ENV]: undefined }, async () => {
-    await runBuild(runner, {
-      root: "/r",
-      frozen: false,
-      build: BUILD_FILE,
-      runtime: "deno",
-      launcher: "/r/zuke",
-      engine: null,
-    }, [
-      "--help",
-    ], env);
-    await runBuild(runner, {
-      root: "/r",
-      frozen: false,
-      build: BUILD_FILE,
-      runtime: "deno",
-      launcher: null,
-      engine: null,
-    }, [
-      "--help",
-    ], env);
-    await runBuild(runner, {
-      root: "/r",
-      frozen: false,
-      build: BUILD_FILE,
-      runtime: "deno",
-      launcher: null,
-      engine: null,
-    }, [
-      "--help",
-    ]);
-  });
-  assertEquals(seen, [
-    ["/r/zuke", env],
-    [undefined, env],
-    [undefined, undefined],
-  ]);
+  const location: BuildLocation = {
+    root: "/r",
+    frozen: false,
+    build: BUILD_FILE,
+    runtime: "deno",
+    engine: null,
+  };
+  await runBuild(runner, location, ["--help"], env);
+  await runBuild(runner, location, ["--help"]);
+  assertEquals(seen, [env, undefined]);
 });
 
 test("a root whose zuke.json names its build file runs that file", async () => {
@@ -1302,22 +1060,21 @@ test("the trust gate judges the build file zuke.json names", async () => {
     error.reason,
     "/home/me/app/build.ts is owned by user 0, not you (1000)",
   );
-  // A launcher written before zuke.json named a build file still runs
-  // zuke.ts, so a zuke.ts someone else owns is refused as it always was.
+  // zuke.ts is judged beside the named file, so one someone else owns is
+  // refused as it always was.
   const stale = await refused("/home/me/app", {
     ...fixture,
     owned: {
       "/home/me/app": ownedBy(1000),
       "/home/me/app/build.ts": ownedBy(1000, 0o644),
       "/home/me/app/zuke.ts": ownedBy(0, 0o644),
-      "/home/me/app/zuke": ownedBy(1000, 0o100755),
     },
   });
   assertEquals(
     stale.reason,
     "/home/me/app/zuke.ts is owned by user 0, not you (1000)",
   );
-  // The root a launcher vouched for is not judged, its build file included.
+  // The root a script vouched for is not judged, its build file included.
   const fake = probe({
     ...fixture,
     owned: { "/home/me/app/build.ts": ownedBy(0, 0o644) },
@@ -1342,7 +1099,7 @@ test("a root missing the build file it names, with no engine, says which file", 
   );
 });
 
-test("runBuild on Node refuses a hosted build no launcher can run, rather than ask for Deno", async () => {
+test("runBuild on Node refuses a hosted build, rather than ask for Deno", async () => {
   const calls: string[][] = [];
   const runner = (_root: string, args: string[], program?: string) => {
     calls.push(program === undefined ? args : [program, ...args]);
@@ -1353,23 +1110,15 @@ test("runBuild on Node refuses a hosted build no launcher can run, rather than a
     frozen: true,
     build: BUILD_FILE,
     runtime: "deno",
-    launcher: null,
     engine: "1.2.0",
   };
   const err = await assertRejects(() =>
     runBuild(runner, hosted, ["ci"], undefined, undefined, "node")
   );
   assertStringIncludes(err.message, "runs on Node");
-  assertStringIncludes(err.message, "download launcher");
-  // With a launcher it goes there, and a build file still runs as before.
-  await runBuild(
-    runner,
-    { ...hosted, launcher: "/repo/zuke" },
-    ["ci"],
-    undefined,
-    undefined,
-    "node",
-  );
+  assertStringIncludes(err.message, "Install the zuke binary");
+  assertEquals(err.message.includes("./zuke"), false);
+  // A build file still runs as before.
   await runBuild(
     runner,
     { ...hosted, engine: null },
@@ -1378,13 +1127,10 @@ test("runBuild on Node refuses a hosted build no launcher can run, rather than a
     undefined,
     "node",
   );
-  assertEquals(calls, [
-    ["/repo/zuke", "ci"],
-    ["run", "-A", "--frozen", BUILD_FILE, "ci"],
-  ]);
+  assertEquals(calls, [["run", "-A", "--frozen", BUILD_FILE, "ci"]]);
 });
 
-test("runBuild runs a build file on Node as node <build>, unless a launcher or an engine runs it", async () => {
+test("runBuild runs a build file on Node as node <build>, unless an engine runs it", async () => {
   const calls: Array<[string[], string | undefined]> = [];
   const runner = (_root: string, args: string[], program?: string) => {
     calls.push([args, program]);
@@ -1395,52 +1141,29 @@ test("runBuild runs a build file on Node as node <build>, unless a launcher or a
     frozen: true,
     build: "build.ts",
     runtime: "node",
-    launcher: null,
     engine: null,
   };
-  await withEnv({ [FORWARDED_ENV]: undefined }, async () => {
-    await runBuild(runner, node, ["ci"]);
-    // The project's launcher still runs it: picking a runtime is its job.
-    await runBuild(runner, { ...node, launcher: "/n/zuke" }, ["ci"]);
-    // A build another SDK hosts is the engine's, whatever the field says.
-    await runBuild(runner, { ...node, engine: "1.2.0" }, ["ci"], undefined, {
-      ...EMBEDDED,
-      serves: () => true,
-    });
+  await runBuild(runner, node, ["ci"]);
+  // A build another SDK hosts is the engine's, whatever the field says.
+  await runBuild(runner, { ...node, engine: "1.2.0" }, ["ci"], undefined, {
+    ...EMBEDDED,
+    serves: () => true,
   });
   assertEquals(calls, [
     [["build.ts", "ci"], "node"],
-    [["ci"], "/n/zuke"],
     [["ci"], "/opt/zuke"],
   ]);
 });
 
-test("owesDenoSupportNotice: a Deno build its launcher does not tell, and nothing else", async () => {
-  await withEnv({ [FORWARDED_ENV]: undefined }, () => owesCases());
-});
-
-async function owesCases(): Promise<void> {
-  const texts = {
-    "/d/zuke": `#!/usr/bin/env bash\necho "${DENO_SUPPORT_NOTICE}" >&2\n`,
-    "/old/zuke": "#!/usr/bin/env bash\nexec deno run -A zuke.ts\n",
-  };
+test("owesDenoSupportNotice: a build file on Deno, and nothing else", () => {
   const deno: BuildLocation = {
     root: "/d",
     frozen: true,
     build: "zuke.ts",
     runtime: "deno",
-    launcher: null,
     engine: null,
   };
-  const owes = (location: BuildLocation) =>
-    owesDenoSupportNotice(location, probe({ texts }));
-  assertEquals(await owes(deno), true);
-  assertEquals(await owes({ ...deno, launcher: "/d/zuke" }), false);
-  // A forwarded call runs Deno bare, so its launcher says nothing.
-  await withEnv({ [FORWARDED_ENV]: "1" }, async () => {
-    assertEquals(await owes({ ...deno, launcher: "/d/zuke" }), true);
-  });
-  assertEquals(await owes({ ...deno, launcher: "/old/zuke" }), true);
-  assertEquals(await owes({ ...deno, runtime: "node" }), false);
-  assertEquals(await owes({ ...deno, engine: "1.0.0" }), false);
-}
+  assertEquals(owesDenoSupportNotice(deno), true);
+  assertEquals(owesDenoSupportNotice({ ...deno, runtime: "node" }), false);
+  assertEquals(owesDenoSupportNotice({ ...deno, engine: "1.0.0" }), false);
+});

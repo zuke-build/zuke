@@ -11,7 +11,13 @@
  * code coming back.
  */
 
-import { EnvTasks, FileTasks, NetTasks, RuntimeTasks } from "@zuke/core";
+import {
+  type AbsolutePath,
+  EnvTasks,
+  FileTasks,
+  NetTasks,
+  RuntimeTasks,
+} from "@zuke/core";
 import { test } from "../_testing.ts";
 import { assertEquals } from "../_assert.ts";
 import { CONFIG_FILE } from "../../packages/core/src/config.ts";
@@ -22,11 +28,13 @@ import {
 } from "../../packages/cli/mod.ts";
 import {
   type BuildRunner,
+  buildRunnerWith,
   defaultBuildProbe,
   DENO_SUPPORT_NOTICE,
 } from "../../packages/cli/src/dispatch.ts";
-import { launcherBash } from "../../packages/cli/src/launcher.ts";
 import { NODE_INSTALL_DOCS } from "../../packages/cli/src/node_path.ts";
+import { NODE_PIN } from "../../packages/cli/src/node_pin.ts";
+import type { RuntimeSetup } from "../../packages/cli/src/runtime_install.ts";
 import {
   denoCandidates,
   type DenoHost,
@@ -127,84 +135,6 @@ test({
         await FileTasks.realPath(dir),
       );
       assertEquals(host.logs, []);
-    }, { prefix: "zuke-global-cli-" });
-  },
-});
-
-test({
-  name: "zuke <target> runs the project's own ./zuke launcher when it has one",
-  denoOnly:
-    "runs the build with a real deno, as the zuke command does for a zuke.ts build",
-  // POSIX launchers only: Windows reports no file mode, so it keeps `deno run`.
-  ignore: RuntimeTasks.os() === "windows",
-  fn: async () => {
-    await withTemp(async (dir) => {
-      await FileTasks.writeText(
-        `${dir}/${CONFIG_FILE}`,
-        '{ "name": "Scratch" }\n',
-      );
-      await FileTasks.writeText(`${dir}/zuke.ts`, scratchBuild());
-      // A launcher that does something `deno run` alone would not — record
-      // its argv — then runs the build as a real one does.
-      await FileTasks.writeText(
-        `${dir}/zuke`,
-        `#!/bin/sh\nprintf '%s\\n' "$@" > launched.txt\n` +
-          `exec "${RuntimeTasks.execPath()}" run -A zuke.ts "$@"\n`,
-        (s) => s.mode(0o755),
-      );
-      await FileTasks.createDirectory(`${dir}/src`, { recursive: false });
-      const host = recordingHost();
-      await inDir(`${dir}/src`, async () => {
-        assertEquals(await main(["hello"], host), 0);
-      });
-      assertEquals(await FileTasks.readText(`${dir}/launched.txt`), "hello\n");
-      const cwd = await FileTasks.readText(`${dir}/ran.txt`);
-      assertEquals(
-        await FileTasks.realPath(cwd),
-        await FileTasks.realPath(dir),
-      );
-      assertEquals(host.logs, []);
-    }, { prefix: "zuke-global-cli-" });
-  },
-});
-
-test({
-  name:
-    "zuke <target> builds this repo when ./zuke is a symlink to a shared launcher",
-  denoOnly:
-    "runs the build with a real deno, as the zuke command does for a zuke.ts build",
-  // POSIX launchers only: Windows reports no file mode, so it keeps `deno run`.
-  ignore: RuntimeTasks.os() === "windows",
-  fn: async () => {
-    await withTemp(async (dir) => {
-      // Two repos: the consumer, whose `zuke` links to the shared one's. Each
-      // has its own build; the shared launcher, like the real ones, finds the
-      // project from the path it was called by.
-      for (const repo of ["app", "infra"]) {
-        await FileTasks.createDirectory(`${dir}/${repo}`, { recursive: false });
-        await FileTasks.writeText(
-          `${dir}/${repo}/${CONFIG_FILE}`,
-          '{ "name": "Scratch" }\n',
-        );
-        await FileTasks.writeText(`${dir}/${repo}/zuke.ts`, scratchBuild());
-      }
-      await FileTasks.writeText(
-        `${dir}/infra/zuke`,
-        `#!/bin/sh\ncd "$(dirname "$0")" || exit 1\n` +
-          `exec "${RuntimeTasks.execPath()}" run -A zuke.ts "$@"\n`,
-        (s) => s.mode(0o755),
-      );
-      await FileTasks.symlink("../infra/zuke", `${dir}/app/zuke`);
-      await inDir(`${dir}/app`, async () => {
-        assertEquals(await main(["hello"], recordingHost()), 0);
-      });
-      // The consumer's build ran; the shared repo's did not.
-      const cwd = await FileTasks.readText(`${dir}/app/ran.txt`);
-      assertEquals(
-        await FileTasks.realPath(cwd),
-        await FileTasks.realPath(`${dir}/app`),
-      );
-      assertEquals(await exists(`${dir}/infra/ran.txt`), false);
     }, { prefix: "zuke-global-cli-" });
   },
 });
@@ -584,27 +514,6 @@ test("zuke --version in a real project reads its core from deno.lock and runs no
     assertEquals(host.logs.includes("1.42.0"), true, host.logs.join("\n"));
     assertEquals(await exists(`${dir}/ran.txt`), false);
   }, { prefix: "zuke-global-cli-" });
-});
-
-test({
-  name: "a forwarded launcher runs with Deno's update check off",
-  // POSIX launchers only: Windows reports no file mode, so it keeps `deno run`.
-  ignore: RuntimeTasks.os() === "windows",
-  fn: async () => {
-    await withTemp(async (dir) => {
-      await FileTasks.writeText(`${dir}/${CONFIG_FILE}`, '{ "name": "S" }\n');
-      await FileTasks.writeText(`${dir}/zuke.ts`, scratchBuild());
-      await FileTasks.writeText(
-        `${dir}/zuke`,
-        '#!/bin/sh\nprintf "%s" "$DENO_NO_UPDATE_CHECK" > env.txt\n',
-        (s) => s.mode(0o755),
-      );
-      await inDir(dir, async () => {
-        assertEquals(await main(["hello"], recordingHost()), 0);
-      });
-      assertEquals(await FileTasks.readText(`${dir}/env.txt`), "1");
-    }, { prefix: "zuke-global-cli-" });
-  },
 });
 
 test("zuke --version reads the lockfile a real project's deno.json names", async () => {
@@ -1102,50 +1011,102 @@ test("zuke tells a Deno build where Deno support stands once, whichever prints i
       });
       return lines.filter((l) => l.includes(DENO_SUPPORT_NOTICE)).length;
     };
-    // No launcher: the CLI runs Deno itself, so it says it.
+    // The CLI runs Deno itself, so it says it, once.
     assertEquals(await says(), 1);
-    // Windows reports no file mode, so a launcher is never run there.
-    if (RuntimeTasks.os() === "windows") return;
-    // A launcher from before the notice: the CLI says it for it.
-    await FileTasks.writeText(
-      `${dir}/zuke`,
-      "#!/bin/sh\nexec deno run -A zuke.ts\n",
-      (s) => s.mode(0o755),
-    );
-    assertEquals(await says(), 1);
-    // Today's launcher says it itself, so the CLI does not.
-    await FileTasks.writeText(
-      `${dir}/zuke`,
-      launcherBash({ bootstrapDeno: false }),
-      (s) => s.mode(0o755),
-    );
-    assertEquals(await says(), 0);
-    // A call a build inherited ZUKE_FORWARDED from runs Deno bare, past the
-    // launcher, so the CLI says it.
-    await withEnv({ ZUKE_FORWARDED: "1" }, async () => {
-      assertEquals(await says(), 1);
-    });
   }, { prefix: "zuke-global-cli-" });
 });
 
-test("zuke <target> in a Node project with no node anywhere says how to install one", async () => {
+/** A setup that never installs: the person declines, or `installNode` is the stand-in writer. */
+function nodeSetup(
+  installNode: (root: AbsolutePath) => Promise<void>,
+  yes: boolean,
+): RuntimeSetup {
+  return {
+    interactive: () => true,
+    confirm: () => yes,
+    notice: () => {},
+    installNode,
+    installDeno: () => Promise.reject(new Error("no Deno here")),
+  };
+}
+
+/** A Node project at `dir` whose build file is never run by a real node. */
+async function nodeProject(dir: string): Promise<void> {
+  await FileTasks.writeText(
+    `${dir}/${CONFIG_FILE}`,
+    '{ "name": "N", "build": "build.ts", "runtime": "node" }\n',
+  );
+  await FileTasks.writeText(`${dir}/build.ts`, "\n");
+}
+
+test("zuke <target> in a Node project with no node anywhere says how to install one when the install is declined", async () => {
   await withTemp(async (dir) => {
-    await FileTasks.writeText(
-      `${dir}/${CONFIG_FILE}`,
-      '{ "name": "N", "build": "build.ts", "runtime": "node" }\n',
-    );
-    await FileTasks.writeText(`${dir}/build.ts`, "\n");
+    await nodeProject(dir);
+    const runner = buildRunnerWith(nodeSetup(() => Promise.resolve(), false));
     await withEnv(
       { PATH: `${dir}/empty`, ZUKE_NODE_HOME: `${dir}/node-home` },
       async () => {
         await inDir(dir, async () => {
-          const { code, err } = await capture(() => main(["hello"]));
+          const { code, err } = await capture(() =>
+            main(
+              ["hello"],
+              defaultHost,
+              undefined,
+              undefined,
+              undefined,
+              runner,
+            )
+          );
           assertEquals(code, 1);
           const said = err.join("\n");
           assertEquals(said.includes("this build runs on Node"), true, said);
           assertEquals(said.includes(NODE_INSTALL_DOCS), true, said);
+          assertEquals(said.includes("./zuke"), false, said);
         });
       },
     );
   }, { prefix: "zuke-global-cli-" });
+});
+
+test({
+  name:
+    "zuke <target> in a Node project with no node installs the pinned one and runs the build with it",
+  // The stand-in Node is a shell script, which Windows cannot run by path.
+  ignore: RuntimeTasks.os() === "windows",
+  fn: async () => {
+    await withTemp(async (dir) => {
+      await nodeProject(dir);
+      const runner = buildRunnerWith(nodeSetup(async (root) => {
+        const bin = root(`v${NODE_PIN.version}`, "bin");
+        await FileTasks.createDirectory(bin.path);
+        await FileTasks.writeText(
+          bin("node").path,
+          `#!/bin/sh\nprintf '%s\\n' "$@" > ran.txt\n`,
+          (s) => s.mode(0o755),
+        );
+      }, true));
+      await withEnv(
+        { PATH: `${dir}/empty`, ZUKE_NODE_HOME: `${dir}/node-home` },
+        async () => {
+          await inDir(dir, async () => {
+            const { code } = await capture(() =>
+              main(
+                ["hello"],
+                defaultHost,
+                undefined,
+                undefined,
+                undefined,
+                runner,
+              )
+            );
+            assertEquals(code, 0);
+          });
+        },
+      );
+      assertEquals(
+        await FileTasks.readText(`${dir}/ran.txt`),
+        "build.ts\nhello\n",
+      );
+    }, { prefix: "zuke-global-cli-" });
+  },
 });
