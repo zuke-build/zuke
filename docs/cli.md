@@ -42,7 +42,10 @@ A `runtime` field picks what runs the build file: `"node"` (`{ "build":
 project) or `"deno"`, the default when the field is absent so that older Deno
 projects keep working. A root with no launcher then gets `node build.ts
 <command>` instead of `deno run`: Node runs the TypeScript file itself and
-resolves its `@zuke/*` imports from `node_modules`, installed from npm. A root
+resolves its `@zuke/*` imports from `node_modules`, installed from npm. That
+`node` is the one on `PATH`, else the pinned Node the launchers cache in
+`ZUKE_NODE_HOME` (`~/.zuke/node`); with neither, the run stops and says to
+install Node or run the project's launcher once, which installs one. A root
 with a launcher still runs the launcher, and a build another SDK hosts (below)
 ignores the field. Any other value is refused, naming the field.
 

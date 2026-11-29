@@ -61,7 +61,13 @@ import { denoSupportNotice, noLockNotice } from "./launcher.ts";
 import { BINARY_INSTALL_DOCS } from "./binary_pin.ts";
 import { BUILD_FILE, buildFileNamed } from "./build_file.ts";
 import { type ProjectRuntime, runtimeNamed } from "./runtime_field.ts";
-import { QUIET_DENO_ENV, spawnDeno } from "./deno_path.ts";
+import {
+  type DenoSpawnOptions,
+  QUIET_DENO_ENV,
+  spawnDeno,
+  spawnFirst,
+} from "./deno_path.ts";
+import { nodeCandidates, NodeNotFoundError } from "./node_path.ts";
 import { EMBEDDED_ENGINE_ENV, type EmbeddedEngine } from "./embedded_engine.ts";
 
 /**
@@ -723,7 +729,9 @@ function signalPlan(
 /**
  * The default {@link BuildRunner}: spawn the launcher as-is, since choosing a
  * Deno is its job, or else Deno — {@link spawnDeno} finds it, and puts it
- * first on the child's `PATH` as the launchers do. Stdio is inherited, because
+ * first on the child's `PATH` as the launchers do. {@link NODE} is looked
+ * for the same way, on `PATH` and then where the launchers cache the pinned
+ * Node, and a {@link NodeNotFoundError} says how to install one. Stdio is inherited, because
  * `zuke mcp` speaks JSON-RPC over the same stdin/stdout and a build may
  * prompt. For the build's lifetime the parent handles signals as
  * {@link signalPlan} says, so an interrupted build is never orphaned with its
@@ -735,14 +743,21 @@ export const defaultBuildRunner: BuildRunner = async (
   program,
   env,
 ): Promise<number> => {
+  const stdio: DenoSpawnOptions = {
+    cwd: root,
+    stdin: "inherit",
+    stdout: "inherit",
+    stderr: "inherit",
+  };
   const child = program === undefined
-    ? await spawnDeno(args, {
-      cwd: root,
-      stdin: "inherit",
-      stdout: "inherit",
-      stderr: "inherit",
-      env,
-    })
+    ? await spawnDeno(args, { ...stdio, env })
+    : program === NODE
+    ? await spawnFirst(
+      args,
+      { ...stdio, env: { ...env, [FORWARDED_ENV]: "1" } },
+      nodeCandidates(),
+      (tried) => new NodeNotFoundError(tried),
+    )
     : ProcessTasks.spawn(program, (s) => {
       s.args(...args).cwd(root).stdin("inherit").stdout("inherit")
         .stderr("inherit");

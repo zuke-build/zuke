@@ -221,14 +221,40 @@ function cwdUsable(cwd: string | undefined): boolean {
  *
  * @throws {DenoNotFoundError} when every candidate is missing.
  */
-export async function spawnDeno(
+export function spawnDeno(
   args: string[],
   options: DenoSpawnOptions = {},
   candidates: readonly string[] = denoCandidates(),
 ): Promise<ChildProcess> {
+  return spawnFirst(
+    args,
+    options,
+    candidates,
+    (tried) => new DenoNotFoundError(tried),
+  );
+}
+
+/**
+ * Spawn the first of `candidates` that is installed with `args`, each with
+ * {@link QUIET_DENO_ENV} and its own directory first on `PATH`; the loop
+ * behind {@link spawnDeno}, shared with the Node a build file runs on.
+ *
+ * @throws the error `notFound` builds from every candidate tried, when none
+ * is installed.
+ */
+export async function spawnFirst(
+  args: string[],
+  options: DenoSpawnOptions,
+  candidates: readonly string[],
+  notFound: (tried: readonly string[]) => Error,
+): Promise<ChildProcess> {
   const tried: string[] = [];
   for (const command of candidates) {
     tried.push(command);
+    // A path that is not there is skipped before spawning: Windows reports
+    // spawning one as an error that is not a plain "not found".
+    const isPath = command.includes("/") || command.includes("\\");
+    if (isPath && !(await FileTasks.exists(command))) continue;
     try {
       const child = ProcessTasks.spawn(command, (s) => {
         s.args(...args);
@@ -252,12 +278,12 @@ export async function spawnDeno(
       // Not installed here; the next candidate may be. Anything else — a
       // permission denial, a directory where the binary should be — is the
       // caller's to see rather than a reason to keep looking. `spawn` reports
-      // a `cwd` that is gone as `NotFound` as well, and no other Deno would
-      // fix that: telling the user to install one they already have would send
-      // them somewhere the problem is not.
+      // a `cwd` that is gone as `NotFound` as well, and no other runtime would
+      // fix that: telling the user to install one they already have would
+      // send them somewhere the problem is not.
       if (!FileTasks.isNotFound(error)) throw error;
       if (!cwdUsable(options.cwd)) throw error;
     }
   }
-  throw new DenoNotFoundError(tried);
+  throw notFound(tried);
 }

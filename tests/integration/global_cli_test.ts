@@ -26,6 +26,7 @@ import {
   DENO_SUPPORT_NOTICE,
 } from "../../packages/cli/src/dispatch.ts";
 import { launcherBash } from "../../packages/cli/src/launcher.ts";
+import { NODE_INSTALL_DOCS } from "../../packages/cli/src/node_path.ts";
 import {
   denoCandidates,
   type DenoHost,
@@ -1124,5 +1125,27 @@ test("zuke tells a Deno build where Deno support stands once, whichever prints i
     await withEnv({ ZUKE_FORWARDED: "1" }, async () => {
       assertEquals(await says(), 1);
     });
+  }, { prefix: "zuke-global-cli-" });
+});
+
+test("zuke <target> in a Node project with no node anywhere says how to install one", async () => {
+  await withTemp(async (dir) => {
+    await FileTasks.writeText(
+      `${dir}/${CONFIG_FILE}`,
+      '{ "name": "N", "build": "build.ts", "runtime": "node" }\n',
+    );
+    await FileTasks.writeText(`${dir}/build.ts`, "\n");
+    await withEnv(
+      { PATH: `${dir}/empty`, ZUKE_NODE_HOME: `${dir}/node-home` },
+      async () => {
+        await inDir(dir, async () => {
+          const { code, err } = await capture(() => main(["hello"]));
+          assertEquals(code, 1);
+          const said = err.join("\n");
+          assertEquals(said.includes("this build runs on Node"), true, said);
+          assertEquals(said.includes(NODE_INSTALL_DOCS), true, said);
+        });
+      },
+    );
   }, { prefix: "zuke-global-cli-" });
 });

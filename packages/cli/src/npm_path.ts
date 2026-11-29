@@ -15,14 +15,10 @@
  * @module
  */
 
-import { absolutePath, FileTasks, ProcessTasks } from "@zuke/core";
-import {
-  defaultDenoHost,
-  type DenoHost,
-  firstSet,
-  pathWithDeno,
-} from "./deno_path.ts";
+import { FileTasks, ProcessTasks } from "@zuke/core";
+import { defaultDenoHost, type DenoHost, pathWithDeno } from "./deno_path.ts";
 import { NODE_PIN } from "./node_pin.ts";
+import { pinnedNodeHome } from "./node_path.ts";
 
 /**
  * The npm executables to try, in order: the bare name for `PATH`, then the
@@ -30,25 +26,12 @@ import { NODE_PIN } from "./node_pin.ts";
  * the environment names no absolute directory to find it in.
  */
 export function npmCandidates(host: DenoHost = defaultDenoHost): string[] {
-  const candidates = ["npm"];
-  const explicit = firstSet(host, "ZUKE_NODE_HOME");
-  const home = firstSet(host, "HOME", "USERPROFILE");
-  try {
-    const root = explicit !== undefined
-      ? absolutePath(explicit)
-      : home !== undefined
-      ? absolutePath(home)(".zuke", "node")
-      : undefined;
-    if (root !== undefined) {
-      const release = root(`v${NODE_PIN.version}`);
-      candidates.push(
-        host.windows() ? release("npm.cmd").path : release("bin", "npm").path,
-      );
-    }
-  } catch {
-    // A relative ZUKE_NODE_HOME or HOME names no place to look.
-  }
-  return candidates;
+  const release = pinnedNodeHome(host);
+  if (release === undefined) return ["npm"];
+  return [
+    "npm",
+    host.windows() ? release("npm.cmd").path : release("bin", "npm").path,
+  ];
 }
 
 /**

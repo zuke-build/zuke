@@ -22,6 +22,7 @@ import {
   locateBuild,
   LOCK_FILE,
   NO_LOCK_NOTICE,
+  NODE,
   owesDenoSupportNotice,
   type Ownership,
   runBuild,
@@ -29,6 +30,8 @@ import {
   UntrustedBuildError,
 } from "../src/dispatch.ts";
 import { EMBEDDED_ENGINE_ENV } from "../src/embedded_engine.ts";
+import { NODE_PIN } from "../src/node_pin.ts";
+import { NODE_INSTALL_DOCS, NodeNotFoundError } from "../src/node_path.ts";
 import { CONFIG_FILE, EnvTasks, FileTasks, RuntimeTasks } from "@zuke/core";
 import { withTemp } from "../../../tests/_temp.ts";
 import { withEnv } from "../../../tests/_env.ts";
@@ -997,6 +1000,52 @@ test({
       assertEquals(args, ["ci", "--parallel"]);
     }, { prefix: "zuke-dispatch-" });
   },
+});
+
+test({
+  name:
+    "defaultBuildRunner runs a Node build with the pinned Node the launchers cache when PATH has none",
+  // The stand-in Node is a shell script, which Windows cannot run by path.
+  ignore: RuntimeTasks.os() === "windows",
+  fn: async () => {
+    await withTemp(async (dir) => {
+      const bin = `${dir}/node-home/v${NODE_PIN.version}/bin`;
+      await FileTasks.createDirectory(bin);
+      await FileTasks.writeText(
+        `${bin}/node`,
+        `#!/bin/sh\nprintf '%s\\n' "$@" > probe.txt\nexit 3\n`,
+        (s) => s.mode(0o755),
+      );
+      await withEnv(
+        { PATH: `${dir}/empty`, ZUKE_NODE_HOME: `${dir}/node-home` },
+        async () => {
+          assertEquals(
+            await defaultBuildRunner(dir, [BUILD_FILE, "ci"], NODE),
+            3,
+          );
+        },
+      );
+      assertEquals(
+        (await FileTasks.readText(`${dir}/probe.txt`)).trimEnd().split("\n"),
+        [BUILD_FILE, "ci"],
+      );
+    }, { prefix: "zuke-dispatch-" });
+  },
+});
+
+test("defaultBuildRunner says how to install Node when a Node build finds none", async () => {
+  await withTemp(async (dir) => {
+    await withEnv(
+      { PATH: `${dir}/empty`, ZUKE_NODE_HOME: `${dir}/node-home` },
+      async () => {
+        await assertRejects(
+          () => defaultBuildRunner(dir, [BUILD_FILE], NODE),
+          NodeNotFoundError,
+          NODE_INSTALL_DOCS,
+        );
+      },
+    );
+  }, { prefix: "zuke-dispatch-" });
 });
 
 test({

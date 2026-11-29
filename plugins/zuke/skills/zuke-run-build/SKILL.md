@@ -45,7 +45,8 @@ It walks up to the `zuke.json` that marks the repository root and runs the
 executable `./zuke <args>` launcher there, so a project's customised launcher
 (pinned Deno, exported env, a lock outside the repo) applies to `zuke` too. With
 no executable launcher (and on Windows) it runs `node build.ts <args>` for a
-Node project, and `deno run -A build.ts <args>` for a Deno one, with `--frozen`
+Node project (the `node` on `PATH`, else the pinned one `./zuke` cached in
+`~/.zuke/node`; with neither it stops and says how to install Node), and `deno run -A build.ts <args>` for a Deno one, with `--frozen`
 once a `deno.lock` exists. Outside a project, `zuke <target>` reports the
 unknown command and the missing `zuke.json`, and a bare `zuke` prints the usage.
 The forwarding refuses a project whose root directory is owned by another user
