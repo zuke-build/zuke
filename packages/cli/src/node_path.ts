@@ -13,8 +13,8 @@
  * @module
  */
 
-import { type AbsolutePath, absolutePath } from "@zuke/core";
-import { defaultDenoHost, type DenoHost, firstSet } from "./deno_path.ts";
+import type { AbsolutePath } from "@zuke/core";
+import { defaultDenoHost, type DenoHost, installDirFrom } from "./deno_path.ts";
 import { NODE_PIN } from "./node_pin.ts";
 
 /** Where to download Node from, named when none is found. */
@@ -26,15 +26,7 @@ export const NODE_INSTALL_DOCS = "https://nodejs.org/en/download";
  * names no absolute directory for it.
  */
 export function nodeHomeRoot(host: DenoHost): AbsolutePath | undefined {
-  const explicit = firstSet(host, "ZUKE_NODE_HOME");
-  const home = firstSet(host, "HOME", "USERPROFILE");
-  try {
-    if (explicit !== undefined) return absolutePath(explicit);
-    if (home !== undefined) return absolutePath(home)(".zuke", "node");
-  } catch {
-    // A relative ZUKE_NODE_HOME or HOME names no place to look.
-  }
-  return undefined;
+  return installDirFrom(host, "ZUKE_NODE_HOME", ".zuke", "node");
 }
 
 /**

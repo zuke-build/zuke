@@ -87,14 +87,27 @@ export function firstSet(
  * candidate rather than a crash on the way to spawning anything.
  */
 export function denoInstallDir(host: DenoHost): AbsolutePath | undefined {
-  const explicit = firstSet(host, "DENO_INSTALL");
-  const home = firstSet(host, "HOME", "USERPROFILE");
+  return installDirFrom(host, "DENO_INSTALL", ".deno");
+}
+
+/**
+ * The directory `variable` names, else `home` under the user's home
+ * (`HOME`, or `USERPROFILE` on Windows). `undefined` when neither is set, or
+ * the value is not an absolute path.
+ */
+export function installDirFrom(
+  host: DenoHost,
+  variable: string,
+  ...home: string[]
+): AbsolutePath | undefined {
+  const explicit = firstSet(host, variable);
+  const user = firstSet(host, "HOME", "USERPROFILE");
   try {
     if (explicit !== undefined) return absolutePath(explicit);
-    if (home !== undefined) return absolutePath(home)(".deno");
+    if (user !== undefined) return absolutePath(user)(...home);
   } catch {
-    // A relative `DENO_INSTALL` or `HOME` resolves against nothing meaningful
-    // here, and `absolutePath` refuses it rather than guessing a base.
+    // A relative value resolves against nothing meaningful here, and
+    // `absolutePath` refuses it rather than guessing a base.
   }
   return undefined;
 }
