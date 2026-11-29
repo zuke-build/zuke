@@ -15,8 +15,7 @@
  * @module
  */
 
-import { FileTasks, ProcessTasks } from "@zuke/core";
-import { defaultDenoHost, type DenoHost, pathWithDeno } from "./deno_path.ts";
+import { defaultDenoHost, type DenoHost, spawnFirst } from "./deno_path.ts";
 import { NODE_PIN } from "./node_pin.ts";
 import { pinnedNodeHome } from "./node_path.ts";
 
@@ -38,7 +37,7 @@ export function npmCandidates(host: DenoHost = defaultDenoHost): string[] {
  * Run `npm <args>` in `cwd` with the terminal's output, trying each candidate
  * in order and skipping the ones that are not installed, and return its exit
  * code. The cached npm runs with its Node first on `PATH`, which its script
- * needs to start.
+ * needs to start ({@link spawnFirst} does both).
  *
  * @throws {Error} naming every candidate tried when none is installed.
  */
@@ -47,30 +46,18 @@ export async function runNpm(
   cwd: string,
   candidates: readonly string[] = npmCandidates(),
 ): Promise<number> {
-  for (const command of candidates) {
-    // A path that is not there is skipped before spawning: Windows reports
-    // spawning one as an error that is not a plain "not found".
-    const isPath = command.includes("/") || command.includes("\\");
-    if (isPath && !(await FileTasks.exists(command))) continue;
-    try {
-      const out = await ProcessTasks.run(command, (s) => {
-        s.args(...args).cwd(cwd).stdin("null").stdout("inherit")
-          .stderr("inherit");
-        for (const [name, value] of Object.entries(pathWithDeno(command))) {
-          s.env(name, value);
-        }
-        return s;
-      });
-      return out.code;
-    } catch (error) {
-      if (!FileTasks.isNotFound(error)) throw error;
-    }
-  }
-  throw new Error(
-    `zuke: this is a Node project, and no npm was found — tried ` +
-      `${candidates.join(", ")}. Run the project's ./zuke once, which ` +
-      `installs a pinned Node, or put Node ${
-        NODE_PIN.version.split(".")[0]
-      } or newer on PATH.`,
+  const child = await spawnFirst(
+    args,
+    { cwd, stdin: "null", stdout: "inherit", stderr: "inherit" },
+    candidates,
+    (tried) =>
+      new Error(
+        `zuke: this is a Node project, and no npm was found — tried ` +
+          `${tried.join(", ")}. Run the project's ./zuke once, which ` +
+          `installs a pinned Node, or put Node ${
+            NODE_PIN.version.split(".")[0]
+          } or newer on PATH.`,
+      ),
   );
+  return (await child.status).code;
 }

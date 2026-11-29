@@ -45,9 +45,9 @@ projects keep working. A root with no launcher then gets `node build.ts
 resolves its `@zuke/*` imports from `node_modules`, installed from npm. That
 `node` is the one on `PATH`, else the pinned Node the launchers cache in
 `ZUKE_NODE_HOME` (`~/.zuke/node`); with neither, the run stops and says to
-install Node or run the project's launcher once, which installs one. A root
-with a launcher still runs the launcher, and a build another SDK hosts (below)
-ignores the field. Any other value is refused, naming the field.
+install Node or run the build through the project's launcher, which installs
+one. A root with a launcher still runs the launcher, and a build another SDK
+hosts (below) ignores the field. Any other value is refused, naming the field.
 
 A root with no TypeScript build file holds a build another SDK hosts, a Python
 build say: its `zuke.json` names the worker to start under `sdk` (`{ "command":

@@ -156,13 +156,13 @@ export class DenoNotFoundError extends Error {
   /** The error's name, as reported by `String(error)` and stack traces. */
   override name = "DenoNotFoundError";
 
-  /** The executables that were spawned and not found, in the order tried. */
+  /** The executables that were looked for and not found, in the order tried. */
   readonly tried: readonly string[];
 
   /**
    * Build the failure from the candidates that were tried, in order.
    *
-   * @param tried The executables that were spawned and not found.
+   * @param tried The executables that were looked for and not found.
    */
   constructor(tried: readonly string[]) {
     super(

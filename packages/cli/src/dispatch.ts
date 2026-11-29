@@ -613,7 +613,7 @@ export function runBuild(
   return runner(location.root, buildRunArgs(location, args), undefined, env);
 }
 
-/** The program a build file on Node runs with, found on `PATH`. */
+/** The program a build file on Node runs with: the `node` on `PATH`, else the launchers' cached one. */
 export const NODE = "node";
 
 /**
