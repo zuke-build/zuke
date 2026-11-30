@@ -21,7 +21,7 @@ import {
   type RuntimeSetup,
   uvReleaseOptions,
 } from "../src/runtime_install.ts";
-import { UV_PIN } from "../src/uv_pin.ts";
+import { UV_PIN, type UvPlatform } from "../src/uv_pin.ts";
 import { absolutePath } from "@zuke/core";
 
 /** A {@link Platform} for `os` and `arch`, as core builds one. */
@@ -281,6 +281,14 @@ test("uvReleaseOptions takes the pinned PyPI wheel and the uv binary inside it",
   assertEquals(windows.checksum, UV_PIN.wheels["windows-aarch64"].sha256);
   const mac = uvReleaseOptions(home, platform("macos", "aarch64"));
   assertEquals(mac.checksum, UV_PIN.wheels["macos-aarch64"].sha256);
+});
+
+test("the Linux uv pins are the wheels whose binary is static, so musl runs them too", () => {
+  // musllinux wheels carry uv's static build; manylinux-only ones need glibc.
+  const linuxes: UvPlatform[] = ["linux-x86_64", "linux-aarch64"];
+  for (const linux of linuxes) {
+    assertStringIncludes(UV_PIN.wheels[linux].url, "musllinux_1_1_");
+  }
 });
 
 test("every pinned uv wheel is a PyPI wheel of the pinned version with a SHA-256", () => {

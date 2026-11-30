@@ -15,7 +15,7 @@ import { operatingSystem } from "../src/host.ts";
 import { sha256Hex } from "../src/internal.ts";
 import { createTarGzip } from "../src/compression.ts";
 import { makeZip, STORED } from "../../../tests/_zip.ts";
-import { withTemp } from "../../../tests/_temp.ts";
+import { entryNames, withTemp } from "../../../tests/_temp.ts";
 import { fixture, FLUTTER_TAR_XZ } from "../../../tests/_xz.ts";
 
 /**
@@ -643,5 +643,65 @@ test("installRelease reports a clear error when a resolver has no checksum for t
     );
     assertEquals(err.message.includes("invalid checksum"), true);
     assertEquals(err.message.includes("linux/x86_64"), true); // names the platform
+  });
+});
+
+/** The names in a directory, sorted. */
+test("installRelease (raw) leaves nothing behind when the download is interrupted", async () => {
+  await withTemp(async (dir) => {
+    await assertRejects(() =>
+      installRelease({
+        name: "cut",
+        destDir: dir,
+        url: () => "https://example.com/cut",
+        download: async (_url, dest) => {
+          await FileTasks.writeBytes(String(dest), new Uint8Array(3));
+          throw new Error("connection reset");
+        },
+      })
+    );
+    assertEquals(await entryNames(dir), []);
+  });
+});
+
+test("installRelease (tar.gz) leaves nothing behind when extraction is interrupted", async () => {
+  await withTemp(async (dir) => {
+    await assertRejects(() =>
+      installRelease({
+        name: "cut",
+        destDir: dir,
+        archive: "tar.gz",
+        url: () => "https://example.com/cut.tar.gz",
+        download: fakeDownload("not a gzip stream"),
+      })
+    );
+    assertEquals(await entryNames(dir), []);
+  });
+});
+
+test("installRelease keeps a valid install that appears before the rename", async () => {
+  await withTemp(async (dir) => {
+    const body = "#!/bin/sh\necho hi\n";
+    const checksum = await sha256Hex(body);
+    const bin = await installRelease({
+      name: "raced",
+      destDir: dir,
+      url: () => "https://example.com/raced",
+      checksum,
+      download: async (_url, dest) => {
+        await FileTasks.writeText(String(dest), body);
+        // Another process finishes the same install while this one downloads.
+        await FileTasks.writeText(`${dir}/raced${EXE}`, body);
+        await FileTasks.writeText(
+          `${dir}/raced${EXE}.install.json`,
+          JSON.stringify({ checksum, binary: checksum }),
+        );
+      },
+    });
+    assertEquals(await FileTasks.readText(String(bin)), body);
+    assertEquals(await entryNames(dir), [
+      `raced${EXE}`,
+      `raced${EXE}.install.json`,
+    ]);
   });
 });

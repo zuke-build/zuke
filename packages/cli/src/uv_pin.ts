@@ -11,6 +11,12 @@
  * both from `https://pypi.org/pypi/uv/<version>/json`. Bump the version, the
  * URLs and the checksums together.
  *
+ * On Linux the pin is a wheel whose `uv` is statically linked, so the one
+ * binary runs on glibc and musl (Alpine) alike: the `musllinux` wheel for
+ * x86_64, and for aarch64 the one wheel uv publishes, tagged both ways. The
+ * `manylinux` x86_64 wheel's binary needs glibc's loader. Check with `file`
+ * when bumping: it must say `static`.
+ *
  * @module
  */
 
@@ -50,9 +56,9 @@ export const UV_PIN: UvPin = {
   wheels: {
     "linux-x86_64": {
       url:
-        `${FILES}/8b/99/fad906311e48fce22e4db71ee4c3df29bdb17b29eb36878f52b8dcd79237/uv-0.13.10-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl`,
+        `${FILES}/84/23/e5cef4e193cc203afaa4e034a6537cc1d63c3a4fdceb17986da0704aabb7/uv-0.13.10-py3-none-musllinux_1_1_x86_64.whl`,
       sha256:
-        "7cc9c41b43d583e34c781fd3446405b06e9c5fa2db468ce2a534d353db6429e5",
+        "ee403b6bbcfda1bc7db269be5c40c1624df27b3b838d3f8a416648e00e2de5d4",
     },
     "linux-aarch64": {
       url:

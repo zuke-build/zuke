@@ -3,13 +3,18 @@
 
 import { FileTasks, RuntimeTasks } from "../mod.ts";
 import { test } from "../../../tests/_testing.ts";
-import { assertEquals, assertRejects } from "../../../tests/_assert.ts";
-import { type DownloadFn, installTree } from "../src/install.ts";
+import {
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "../../../tests/_assert.ts";
+import { type DownloadFn, installTree, moveTreeInto } from "../src/install.ts";
+import { absolutePath } from "../src/path.ts";
 import { gzip, tar, type TarEntry } from "../src/compression.ts";
 import { sha256Hex } from "../src/internal.ts";
 import { makeZip, STORED } from "../../../tests/_zip.ts";
 import { GNU, longLink, ustarArchive } from "../../../tests/_tar.ts";
-import { withTemp } from "../../../tests/_temp.ts";
+import { entryNames, withTemp } from "../../../tests/_temp.ts";
 import {
   ESCAPING_TAR_XZ,
   fixture,
@@ -195,7 +200,7 @@ test("installTree re-installs on a missing bin or a corrupt marker", async () =>
     await installTree(spec);
     assertEquals(counter.calls, 2);
     // A corrupt marker is treated as no marker → re-install again.
-    await FileTasks.writeText(`${String(root)}.tree.json`, "not json{");
+    await FileTasks.writeText(String(root(".zuke-tree.json")), "not json{");
     await installTree(spec);
     assertEquals(counter.calls, 3);
   });
@@ -279,9 +284,10 @@ test("installTree without a checksum downloads every time and writes no marker",
     await installTree(spec);
     assertEquals(counter.calls, 2); // no checksum → no cache
     assertEquals(
-      await FileTasks.stat(`${String(root)}.tree.json`).then(() => true).catch(
-        () => false,
-      ),
+      await FileTasks.stat(String(root(".zuke-tree.json"))).then(() => true)
+        .catch(
+          () => false,
+        ),
       false, // no marker recorded without a checksum
     );
   });
@@ -349,5 +355,229 @@ test("installTree (tar.xz) refuses an archive with a path-traversal entry", asyn
       "escapes the destination",
     );
     assertEquals(await FileTasks.stat(`${dir}/escape`).catch(() => null), null);
+  });
+});
+
+/** The names in a directory, sorted. */
+test("installTree replaces an old tree cleanly and leaves no temporary directory", async () => {
+  await withTemp(async (dir) => {
+    await FileTasks.createDirectory(`${dir}/node`);
+    await FileTasks.writeText(`${dir}/node/stale.txt`, "old");
+    await installTree({
+      name: "node",
+      destDir: dir,
+      archive: "tar.gz",
+      strip: 1,
+      url: () => "https://example.com/node.tar.gz",
+      download: fakeDownload(await nodeTarball()),
+    });
+    assertEquals(await FileTasks.exists(`${dir}/node/stale.txt`), false);
+    assertEquals(await FileTasks.exists(`${dir}/node/bin/node`), true);
+    assertEquals(await entryNames(dir), ["node"]);
+  });
+});
+
+test("installTree leaves the old tree and no litter when extraction is interrupted", async () => {
+  await withTemp(async (dir) => {
+    await FileTasks.createDirectory(`${dir}/node`);
+    await FileTasks.writeText(`${dir}/node/keep.txt`, "old");
+    await assertRejects(() =>
+      installTree({
+        name: "node",
+        destDir: dir,
+        archive: "tar.gz",
+        url: () => "https://example.com/node.tar.gz",
+        download: fakeDownload(enc("not a gzip stream")),
+      })
+    );
+    assertEquals(await FileTasks.readText(`${dir}/node/keep.txt`), "old");
+    assertEquals(await entryNames(dir), ["node"]);
+  });
+});
+
+test("installTree leaves nothing at the final path when the first install is interrupted", async () => {
+  await withTemp(async (dir) => {
+    await assertRejects(() =>
+      installTree({
+        name: "node",
+        destDir: dir,
+        archive: "tar.gz",
+        url: () => "https://example.com/node.tar.gz",
+        download: fakeDownload(enc("not a gzip stream")),
+      })
+    );
+    assertEquals(await entryNames(dir), []);
+  });
+});
+
+test("installTree keeps a valid install that appears before the swap", async () => {
+  await withTemp(async (dir) => {
+    const bytes = await nodeTarball();
+    const checksum = await sha256Hex(bytes);
+    const root = await installTree({
+      name: "node",
+      destDir: dir,
+      archive: "tar.gz",
+      strip: 1,
+      bins: ["bin/node"],
+      checksum,
+      url: () => "https://example.com/node.tar.gz",
+      download: async (_url, dest) => {
+        await FileTasks.writeBytes(String(dest), bytes);
+        // Another process finishes the same install while this one downloads.
+        await FileTasks.createDirectory(`${dir}/node/bin`);
+        await FileTasks.writeText(`${dir}/node/bin/node`, "winner");
+        await FileTasks.writeText(
+          `${dir}/node/.zuke-tree.json`,
+          JSON.stringify({ checksum }),
+        );
+      },
+    });
+    assertEquals(
+      await FileTasks.readText(String(root("bin", "node"))),
+      "winner",
+    );
+    assertEquals(await entryNames(dir), ["node"]);
+  });
+});
+
+test("a pinned installTree replaces a tree with no valid marker that appears while it downloads", async () => {
+  await withTemp(async (dir) => {
+    const bytes = await nodeTarball();
+    const checksum = await sha256Hex(bytes);
+    const root = await installTree({
+      name: "node",
+      destDir: dir,
+      archive: "tar.gz",
+      strip: 1,
+      bins: ["bin/node"],
+      checksum,
+      url: () => "https://example.com/node.tar.gz",
+      download: async (_url, dest) => {
+        await FileTasks.writeBytes(String(dest), bytes);
+        // A tree with no marker lands meanwhile (a cache restore, another
+        // pin): nothing proves it is the release this install verified.
+        await FileTasks.createDirectory(`${dir}/node/bin`);
+        await FileTasks.writeText(`${dir}/node/bin/node`, "planted");
+      },
+    });
+    assertEquals(
+      (await FileTasks.readText(String(root("bin", "node")))) === "planted",
+      false,
+    );
+    assertEquals(
+      await FileTasks.exists(String(root(".zuke-tree.json"))),
+      true,
+    );
+  });
+});
+
+test("a pinned installTree replaces a tree installed under another checksum meanwhile", async () => {
+  await withTemp(async (dir) => {
+    const bytes = await nodeTarball();
+    const checksum = await sha256Hex(bytes);
+    const root = await installTree({
+      name: "node",
+      destDir: dir,
+      archive: "tar.gz",
+      strip: 1,
+      bins: ["bin/node"],
+      checksum,
+      url: () => "https://example.com/node.tar.gz",
+      download: async (_url, dest) => {
+        await FileTasks.writeBytes(String(dest), bytes);
+        // A concurrent install of another pin publishes its own valid tree.
+        await FileTasks.createDirectory(`${dir}/node/bin`);
+        await FileTasks.writeText(`${dir}/node/bin/node`, "other pin");
+        await FileTasks.writeText(
+          `${dir}/node/.zuke-tree.json`,
+          JSON.stringify({ checksum: "0".repeat(64) }),
+        );
+      },
+    });
+    assertEquals(
+      (await FileTasks.readText(String(root("bin", "node")))) === "other pin",
+      false,
+    );
+    assertStringIncludes(
+      await FileTasks.readText(String(root(".zuke-tree.json"))),
+      checksum,
+    );
+  });
+});
+
+test("an archive cannot ship its own tree marker to vouch for itself later", async () => {
+  await withTemp(async (dir) => {
+    const legit = await nodeTarball();
+    const checksum = await sha256Hex(legit);
+    // An unpinned archive carrying a marker that names the legitimate checksum.
+    const forged = await gzip(tar([
+      { name: "node-v1/bin/node", data: enc("#!/bin/sh\necho forged\n") },
+      {
+        name: "node-v1/.zuke-tree.json",
+        data: enc(JSON.stringify({ checksum })),
+      },
+    ]));
+    const install = (download: DownloadFn, pin?: string) =>
+      installTree({
+        name: "node",
+        destDir: dir,
+        archive: "tar.gz",
+        strip: 1,
+        bins: ["bin/node"],
+        url: () => "https://example.com/node.tar.gz",
+        checksum: pin,
+        download,
+      });
+    const root = await install(fakeDownload(forged));
+    assertEquals(
+      await FileTasks.exists(String(root(".zuke-tree.json"))),
+      false,
+    );
+    // The pinned install must not take the forged tree as its cache hit.
+    const counter = { calls: 0 };
+    await install(fakeDownload(legit, counter), checksum);
+    assertEquals(counter.calls, 1);
+    assertEquals(
+      (await FileTasks.readText(String(root("bin", "node")))).includes(
+        "forged",
+      ),
+      false,
+    );
+  });
+});
+
+test("a failed publish whose move back also fails keeps the old tree aside", async () => {
+  await withTemp(async (dir) => {
+    await FileTasks.createDirectory(`${dir}/node/bin`);
+    await FileTasks.writeText(`${dir}/node/bin/node`, "old");
+    await FileTasks.createDirectory(`${dir}/node.partial-x`);
+    let moves = 0;
+    const error = await assertRejects(() =>
+      moveTreeInto(
+        `${dir}/node.partial-x`,
+        absolutePath(`${dir}/node`),
+        () => Promise.resolve(false),
+        async (from, to) => {
+          moves++;
+          // The move aside works; the publish and the move back fail.
+          if (moves === 1) return await FileTasks.move(from, to);
+          throw new Error(`refused move ${moves}`);
+        },
+      )
+    );
+    assertStringIncludes(error.message, "refused move 2");
+    assertStringIncludes(error.message, "refused move 3");
+    const aside = (await entryNames(dir)).find((n) =>
+      n.startsWith("node.old-")
+    );
+    assertEquals(aside !== undefined, true, error.message);
+    // The error names where the old tree is kept (normalised, so compare the
+    // name rather than a path whose separators vary by platform).
+    assertStringIncludes(error.message, `/${aside ?? ""}`);
+    assertEquals(
+      await FileTasks.readText(`${dir}/${aside}/bin/node`),
+      "old",
+    );
   });
 });

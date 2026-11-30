@@ -4,7 +4,7 @@
 import { test } from "../../../tests/_testing.ts";
 import { assertEquals } from "../../../tests/_assert.ts";
 import { EnvTasks } from "../src/env.ts";
-import { RuntimeTasks } from "../src/runtime_tasks.ts";
+import { confirmWith, isYes, RuntimeTasks } from "../src/runtime_tasks.ts";
 import { FileTasks, ProcessTasks } from "../mod.ts";
 import { withTempCwd } from "../../../tests/_temp.ts";
 import { EVAL } from "../../../tests/_eval.ts";
@@ -73,4 +73,45 @@ test({
   fn: () => {
     assertEquals(EnvTasks.get("PATH"), undefined);
   },
+});
+
+test("isYes accepts y and yes in any case, trimmed, and nothing else", () => {
+  for (const yes of ["y", "Y", "yes", " YES \n"]) {
+    assertEquals(isYes(yes), true);
+  }
+  for (const no of ["", "n", "no", "yep", "ye", null]) {
+    assertEquals(isYes(no), false);
+  }
+});
+
+test("confirmWith asks the question with a [y/N] hint and parses the answer", () => {
+  const asked: string[] = [];
+  const answering = (answer: string | null) => (message: string) => {
+    asked.push(message);
+    return answer;
+  };
+  assertEquals(confirmWith(true, answering("y"), "Install?"), true);
+  assertEquals(confirmWith(true, answering(""), "Install?"), false);
+  assertEquals(confirmWith(true, answering(null), "Install?"), false);
+  assertEquals(asked, ["Install? [y/N]", "Install? [y/N]", "Install? [y/N]"]);
+});
+
+test("confirmWith says no without asking when stdin is not a terminal", () => {
+  let asked = 0;
+  // A piped "y" would be read as consent on Node; without a terminal it never is.
+  assertEquals(
+    confirmWith(false, () => {
+      asked++;
+      return "y";
+    }, "Install?"),
+    false,
+  );
+  assertEquals(asked, 0);
+});
+
+test("RuntimeTasks.confirm says no when stdin is not a terminal", () => {
+  // The suite runs with stdin that is not a terminal (piped or closed), so
+  // this neither blocks nor reads anything.
+  if (RuntimeTasks.isTerminal("stdin")) return;
+  assertEquals(RuntimeTasks.confirm("Install?"), false);
 });

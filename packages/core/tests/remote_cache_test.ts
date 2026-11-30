@@ -1393,6 +1393,8 @@ test("restoreOutputs refuses an install marker riding in an artifact", async () 
     const name of [
       ".zuke/tools/helm.install.json",
       "bin/sdk.tree.json",
+      ".zuke/tools/node/.zuke-tree.json",
+      ".zuke/tools/node/.ZUKE-TREE.json.",
       ".zuke/tools/node/.zuke-npm-tool.json",
       // Windows resolves a trailing dot and any case to the same file.
       ".zuke/tools/HELM.Install.json.",

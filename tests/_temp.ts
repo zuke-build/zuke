@@ -81,3 +81,8 @@ export async function withTempCwd(
     await discard(dir);
   }
 }
+
+/** The names of `dir`'s entries, sorted: what a test asserts is left behind. */
+export async function entryNames(dir: string): Promise<string[]> {
+  return (await FileTasks.readDirectory(dir)).map((e) => e.name).sort();
+}

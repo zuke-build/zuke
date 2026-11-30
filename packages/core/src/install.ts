@@ -41,17 +41,31 @@ import {
   mkdirRecursive,
   readFile,
   remove,
+  rename,
   writeFile,
 } from "./fs.ts";
 import { httpDownload } from "./http.ts";
+import { defaultStateHost } from "./state/store.ts";
+import { withFileMutex } from "./state/mutex.ts";
 import {
   type ExtractOptions,
   extractTarGzip,
   extractTarXz,
   extractZip,
 } from "./compression.ts";
-import { type AbsolutePath, type PathLike, resolveDir } from "./path.ts";
-import { readFileOrNull, sha256Hex, statOrNull } from "./internal.ts";
+import {
+  type AbsolutePath,
+  absolutePath,
+  type PathLike,
+  resolveDir,
+} from "./path.ts";
+import {
+  isNotFound,
+  messageOf,
+  readFileOrNull,
+  sha256Hex,
+  statOrNull,
+} from "./internal.ts";
 import {
   type Architecture,
   hostArch,
@@ -303,6 +317,92 @@ async function verifyChecksum(
   }
 }
 
+/** A sibling path of `path` for building its replacement, unique per call. */
+function partialPath(path: string): string {
+  return `${path}.partial-${crypto.randomUUID()}`;
+}
+
+/**
+ * Move the finished binary `partial` onto `final`. A rename replaces a file
+ * atomically, so a reader sees the old binary or the new one, never a
+ * partial. If a valid copy is already there (another process won the race) it
+ * is kept and `partial` is left for the caller to discard; a failed move
+ * (Windows refuses to replace a running exe) is forgiven only in that case,
+ * and rethrown otherwise.
+ */
+async function moveFileInto(
+  partial: string,
+  final: string,
+  valid: () => Promise<boolean>,
+): Promise<void> {
+  if (await valid()) return;
+  try {
+    await rename(partial, final);
+  } catch (error) {
+    if (!await valid()) throw error;
+  }
+}
+
+/**
+ * Move the finished tree `partial`, marker included, onto `final`, holding
+ * `<final>.lock` so no other installer of the same tree checks or moves it in
+ * between. The tree already there is kept when `keep`, asked inside the lock,
+ * says so (a valid pinned tree, or one another installer published during an
+ * unpinned install). Otherwise the old tree is renamed aside, not
+ * removed in place, the new one renamed in, and only then the old one
+ * removed; a failed rename puts the old one back. An old tree that cannot be
+ * moved aside (Windows, a running binary in it) fails the install. If both
+ * the publish and the move back fail, the old tree is kept aside and the error
+ * names where. `move` is the rename, injectable for tests. With no
+ * checksum nothing vouches for an existing tree, so a later install replaces
+ * it, and a process reading that tree can miss it for the instant between the
+ * two renames; a pinned tree is never replaced while valid.
+ */
+export function moveTreeInto(
+  partial: string,
+  final: AbsolutePath,
+  keep: () => Promise<boolean>,
+  move: (from: string, to: string) => Promise<void> = rename,
+): Promise<void> {
+  const mutex = {
+    host: defaultStateHost,
+    marker: `${final.path}.lock`,
+    scope: "install",
+    subject: `the tree ${final.path}`,
+  };
+  return withFileMutex(mutex, async () => {
+    if (await keep()) return;
+    const aside = `${final.path}.old-${crypto.randomUUID()}`;
+    let movedAside = false;
+    try {
+      await move(final.path, aside);
+      movedAside = true;
+    } catch (error) {
+      if (!isNotFound(error)) throw error;
+    }
+    try {
+      await move(partial, final.path);
+    } catch (error) {
+      if (movedAside) {
+        try {
+          await move(aside, final.path);
+        } catch (restore) {
+          // The old tree is the last good install: keep it, and say where.
+          throw new Error(
+            `install: could not publish ${final.path} (${
+              messageOf(error)
+            }), nor move the old tree back (${messageOf(restore)}); ` +
+              `it is kept at ${aside}`,
+          );
+        }
+      }
+      throw error;
+    }
+    // Only once the new tree is in place is the old one gone for good.
+    if (movedAside) await remove(aside, true).catch(() => {});
+  });
+}
+
 /**
  * Download and install a release binary, returning its {@link AbsolutePath}.
  * The path is ready to hand to a wrapper's `.toolPath(...)` (or `CmdTasks`).
@@ -340,55 +440,62 @@ export async function installRelease(
   const url = options.url(platform);
   await mkdirRecursive(String(dir));
 
-  if (archive !== "raw") {
-    const scratch = await makeTempDir();
-    try {
-      const archivePath = `${scratch}/download.${archive}`;
-      await download(url, archivePath);
-      if (checksum !== undefined) {
-        await verifyChecksum(
-          options.name,
-          await readFile(archivePath),
-          checksum,
-        );
-      }
-      const unpacked = `${scratch}/unpacked`;
-      await EXTRACTORS[archive](archivePath, unpacked);
-      const inArchive = forPlatform(
-        options.binaryPath ?? options.name,
-        platform,
-      );
-      await copyFile(`${unpacked}/${inArchive}`, String(target));
-    } finally {
-      await remove(scratch, true);
-    }
-  } else {
-    await download(url, target);
-    if (checksum !== undefined) {
+  // Build the binary beside the target and rename it in, so an interrupted
+  // install never leaves a partial file at the final path.
+  const partial = partialPath(String(target));
+  try {
+    if (archive !== "raw") {
+      const scratch = await makeTempDir();
       try {
-        await verifyChecksum(
-          options.name,
-          await readFile(String(target)),
-          checksum,
+        const archivePath = `${scratch}/download.${archive}`;
+        await download(url, archivePath);
+        if (checksum !== undefined) {
+          await verifyChecksum(
+            options.name,
+            await readFile(archivePath),
+            checksum,
+          );
+        }
+        const unpacked = `${scratch}/unpacked`;
+        await EXTRACTORS[archive](archivePath, unpacked);
+        const inArchive = forPlatform(
+          options.binaryPath ?? options.name,
+          platform,
         );
-      } catch (error) {
-        // Don't leave an unverified binary on disk to be picked up later.
-        await remove(String(target), false).catch(() => {});
-        throw error;
+        await copyFile(`${unpacked}/${inArchive}`, partial);
+      } finally {
+        await remove(scratch, true);
+      }
+    } else {
+      await download(url, partial);
+      if (checksum !== undefined) {
+        await verifyChecksum(options.name, await readFile(partial), checksum);
       }
     }
+    if (!onWindows) await chmod(partial, 0o755);
+    await moveFileInto(
+      partial,
+      String(target),
+      async () =>
+        checksum !== undefined &&
+        await cachedInstall(target, checksum, archive === "raw"),
+    );
+  } finally {
+    await remove(partial, true).catch(() => {});
   }
-
-  if (!onWindows) await chmod(String(target), 0o755);
   // Record the checksum and the installed binary's own hash, so a later run can
   // skip the download only when the binary on disk still matches.
   if (checksum !== undefined) await writeMarker(target, checksum);
   return target;
 }
 
-/** The marker file recording the checksum an installed tree satisfied. */
+/**
+ * The marker file recording the checksum an installed tree satisfied. It lives
+ * inside the tree, so a tree and its marker land, move aside and disappear in
+ * one rename: a tree is never seen without the marker it was installed with.
+ */
 function treeMarkerPath(treeRoot: AbsolutePath): string {
-  return `${String(treeRoot)}.tree.json`;
+  return String(treeRoot(".zuke-tree.json"));
 }
 
 /**
@@ -500,9 +607,16 @@ export async function installTree(
     return treeRoot;
   }
 
+  // With no checksum, a tree that appears while this one downloads was
+  // published by another installer and is kept. A pinned install keeps only a
+  // tree its checksum validates: anything else (a cache restore, another pin)
+  // is not proven to be what was asked for.
+  const fresh = checksum === undefined &&
+    await statOrNull(treeRoot.path) === null;
   const url = options.url(platform);
   const archive = forPlatform(options.archive, platform);
   const scratch = await makeTempDir();
+  const partial = partialPath(String(treeRoot));
   try {
     const archivePath = `${scratch}/download.${archive}`;
     await download(url, archivePath);
@@ -513,28 +627,44 @@ export async function installTree(
         checksum,
       );
     }
-    // Clear any stale or partial prior tree before unpacking a fresh one, so a
-    // re-install never collides with leftover files (or symlinks).
-    await remove(String(treeRoot), true).catch(() => {});
-    await mkdirRecursive(String(treeRoot));
-    await EXTRACTORS[archive](archivePath, treeRoot, { strip: options.strip });
+    // Unpack beside the final tree and swap it in, so an interrupted install
+    // never leaves a partial tree at the final path.
+    await mkdirRecursive(partial);
+    await EXTRACTORS[archive](archivePath, partial, { strip: options.strip });
+    // Extraction keeps the archive's mode bits; the declared bins are a
+    // fallback for an archive that ships them without the executable bit,
+    // skipped for a Windows target, whose `.exe`/`.cmd` bins need no POSIX mode
+    // (mirrors installRelease, and keeps the skip branch testable via `platform`).
+    if (platform.os !== "windows") {
+      for (const bin of bins) {
+        await chmod(`${partial}/${bin}`, 0o755);
+      }
+    }
+    // A marker only ever comes from this install, after its checksum passed:
+    // one shipped inside the archive is removed, or an unpinned archive could
+    // vouch for itself to a later pinned install of a known checksum.
+    const marker = treeMarkerPath(absolutePath(partial));
+    await remove(marker, false).catch((error: unknown) => {
+      if (!isNotFound(error)) throw error;
+    });
+    // The marker goes in with the tree, so the tree is valid the moment it
+    // lands and no other installer mistakes it for a stale one.
+    if (checksum !== undefined) {
+      await writeFile(marker, `${JSON.stringify({ checksum })}\n`);
+    }
+    await moveTreeInto(
+      partial,
+      treeRoot,
+      async () =>
+        checksum === undefined
+          // Unpinned: a tree that appeared since this install began was
+          // published by another installer meanwhile.
+          ? fresh && await statOrNull(treeRoot.path) !== null
+          : await cachedTree(treeRoot, checksum, bins),
+    );
   } finally {
     await remove(scratch, true);
-  }
-
-  // Extraction keeps the archive's mode bits; the declared bins are a fallback
-  // for an archive that ships them without the executable bit — skipped for a Windows target, whose `.exe`/`.cmd` bins need no POSIX mode
-  // (mirrors installRelease, and keeps the skip branch testable via `platform`).
-  if (platform.os !== "windows") {
-    for (const bin of bins) {
-      await chmod(String(treeRoot(...bin.split("/"))), 0o755);
-    }
-  }
-  if (checksum !== undefined) {
-    await writeFile(
-      treeMarkerPath(treeRoot),
-      `${JSON.stringify({ checksum })}\n`,
-    );
+    await remove(partial, true).catch(() => {});
   }
   return treeRoot;
 }
