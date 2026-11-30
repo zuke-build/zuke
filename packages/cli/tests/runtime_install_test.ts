@@ -283,6 +283,13 @@ test("uvReleaseOptions takes the pinned PyPI wheel and the uv binary inside it",
   assertEquals(mac.checksum, UV_PIN.wheels["macos-aarch64"].sha256);
 });
 
+test("the Linux uv pins are the wheels whose binary is static, so musl runs them too", () => {
+  // musllinux wheels carry uv's static build; manylinux-only ones need glibc.
+  for (const linux of ["linux-x86_64", "linux-aarch64"] as const) {
+    assertStringIncludes(UV_PIN.wheels[linux].url, "musllinux_1_1_");
+  }
+});
+
 test("every pinned uv wheel is a PyPI wheel of the pinned version with a SHA-256", () => {
   for (const [name, wheel] of Object.entries(UV_PIN.wheels)) {
     assertEquals(
