@@ -77,9 +77,13 @@ test({
           });
         },
       };
+      const env: Record<string, string> = {
+        ZUKE_UV_HOME: `${dir}/uv-home`,
+        HOME: dir,
+      };
       const host: DenoHost = {
         standalone: () => true,
-        env: (name) => ({ ZUKE_UV_HOME: `${dir}/uv-home`, HOME: dir })[name],
+        env: (name) => env[name],
         windows: () => false,
       };
       const machine = {
