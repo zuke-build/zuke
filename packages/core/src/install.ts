@@ -629,13 +629,17 @@ export async function installTree(
         await chmod(`${partial}/${bin}`, 0o755);
       }
     }
+    // A marker only ever comes from this install, after its checksum passed:
+    // one shipped inside the archive is removed, or an unpinned archive could
+    // vouch for itself to a later pinned install of a known checksum.
+    const marker = treeMarkerPath(absolutePath(partial));
+    await remove(marker, false).catch((error: unknown) => {
+      if (!isNotFound(error)) throw error;
+    });
     // The marker goes in with the tree, so the tree is valid the moment it
     // lands and no other installer mistakes it for a stale one.
     if (checksum !== undefined) {
-      await writeFile(
-        treeMarkerPath(absolutePath(partial)),
-        `${JSON.stringify({ checksum })}\n`,
-      );
+      await writeFile(marker, `${JSON.stringify({ checksum })}\n`);
     }
     await moveTreeInto(
       partial,

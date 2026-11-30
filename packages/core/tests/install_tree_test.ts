@@ -504,3 +504,44 @@ test("a pinned installTree replaces a tree installed under another checksum mean
     );
   });
 });
+
+test("an archive cannot ship its own tree marker to vouch for itself later", async () => {
+  await withTemp(async (dir) => {
+    const legit = await nodeTarball();
+    const checksum = await sha256Hex(legit);
+    // An unpinned archive carrying a marker that names the legitimate checksum.
+    const forged = await gzip(tar([
+      { name: "node-v1/bin/node", data: enc("#!/bin/sh\necho forged\n") },
+      {
+        name: "node-v1/.zuke-tree.json",
+        data: enc(JSON.stringify({ checksum })),
+      },
+    ]));
+    const install = (download: DownloadFn, pin?: string) =>
+      installTree({
+        name: "node",
+        destDir: dir,
+        archive: "tar.gz",
+        strip: 1,
+        bins: ["bin/node"],
+        url: () => "https://example.com/node.tar.gz",
+        checksum: pin,
+        download,
+      });
+    const root = await install(fakeDownload(forged));
+    assertEquals(
+      await FileTasks.exists(String(root(".zuke-tree.json"))),
+      false,
+    );
+    // The pinned install must not take the forged tree as its cache hit.
+    const counter = { calls: 0 };
+    await install(fakeDownload(legit, counter), checksum);
+    assertEquals(counter.calls, 1);
+    assertEquals(
+      (await FileTasks.readText(String(root("bin", "node")))).includes(
+        "forged",
+      ),
+      false,
+    );
+  });
+});
