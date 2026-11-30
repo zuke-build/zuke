@@ -3,6 +3,8 @@
   "language": "en,en-GB",
   "useGitignore": true,
   "words": [
+    "manylinux",
+    "musllinux",
     "AADSTS",
     "ACCESSTOKEN",
     "actionlint",
