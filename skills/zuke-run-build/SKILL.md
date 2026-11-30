@@ -41,19 +41,20 @@ command that is not the CLI's own (`setup`, `import`, `doc`) is forwarded to the
 nearest `build.ts`. `--help` and `--version` show both surfaces, the CLI's and
 then the build's, each labelled; `zuke -- --help` is the build's own usage
 alone, and `zuke -- <target>` reaches a target that shares one of those names.
-It walks up to the `zuke.json` that marks the repository root and runs the
-executable `./zuke <args>` launcher there, so a project's customised launcher
-(pinned Deno, exported env, a lock outside the repo) applies to `zuke` too. With
-no executable launcher (and on Windows) it runs `node build.ts <args>` for a
-Node project, and `deno run -A build.ts <args>` for a Deno one, with `--frozen`
-once a `deno.lock` exists. Outside a project, `zuke <target>` reports the
-unknown command and the missing `zuke.json`, and a bare `zuke` prints the usage.
-The forwarding refuses a project whose root directory is owned by another user
-or is world-writable, and one where an ancestor `deno.json`, `deno.jsonc` or
-`package.json` Deno would read is owned by another user (the `safe.directory`
-rule git applies, since discovery runs code the caller never named); the error
-names what was refused and the fix — run that project's own `./zuke` there, or
-fix the ownership. On Windows the gate is inert.
+It walks up to the `zuke.json` that marks the repository root and runs the build
+file there itself — `node build.ts <args>` for a Node project, `deno run -A
+build.ts <args>` for a Deno one, with `--frozen` once a `deno.lock` exists — and
+never the project's `./zuke` launcher. The runtime is the one on `PATH`, else
+the pinned release `zuke` installs (`~/.zuke/node`, `~/.deno/bin`); when neither
+is there it offers to install that release, checksum-verified, asking first on a
+terminal and installing with a stderr notice without one (CI, an MCP client).
+exists. Outside a project, `zuke <target>` reports the unknown command and the
+missing `zuke.json`, and a bare `zuke` prints the usage. The forwarding refuses
+a project whose root directory is owned by another user or is world-writable,
+and one where an ancestor `deno.json`, `deno.jsonc` or `package.json` Deno would
+read is owned by another user (the `safe.directory` rule git applies, since
+discovery runs code the caller never named); the error names what was refused
+and the fix — make the files yours. On Windows the gate is inert.
 
 The CLI is self-describing: `zuke --help` prints the usage grammar plus the
 build's live targets and parameters, so an agent discovers the real command

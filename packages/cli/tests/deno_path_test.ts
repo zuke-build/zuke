@@ -15,6 +15,7 @@ import {
   pathWithDeno,
   QUIET_DENO_ENV,
   spawnDeno,
+  spawnFirst,
 } from "../src/deno_path.ts";
 import { launcherBash, launcherPwsh } from "../src/launcher.ts";
 import { denoExecutable, EnvTasks, FileTasks, RuntimeTasks } from "@zuke/core";
@@ -145,6 +146,41 @@ test({
   },
 });
 
+test("spawnFirst spawns what provision installs when every candidate is missing, once", async () => {
+  const seen: Error[] = [];
+  const child = await spawnFirst(
+    ["--version"],
+    { stdout: "piped", stderr: "null" },
+    [MISSING],
+    (tried) => new Error(`tried ${tried.join()}`),
+    (notFound) => {
+      seen.push(notFound);
+      return Promise.resolve(RuntimeTasks.execPath());
+    },
+  );
+  const [{ code }] = await Promise.all([
+    child.status,
+    new Response(child.stdout).text(),
+  ]);
+  assertEquals(code, 0);
+  // The step is handed the error the caller would otherwise see.
+  assertEquals(seen.map((e) => e.message), [`tried ${MISSING}`]);
+});
+
+test("spawnFirst surfaces the error a provision throws", async () => {
+  const declined = new Error("declined");
+  const error = await assertRejects(() =>
+    spawnFirst(
+      ["--version"],
+      {},
+      [MISSING],
+      () => new Error("not found"),
+      () => Promise.reject(declined),
+    )
+  );
+  assertEquals(error, declined);
+});
+
 test("spawnDeno reports every candidate it tried when none is installed", async () => {
   const error = await assertRejects(
     () => spawnDeno(["--version"], {}, [MISSING, `${MISSING}-2`]),
@@ -155,7 +191,8 @@ test("spawnDeno reports every candidate it tried when none is installed", async 
     [MISSING, `${MISSING}-2`],
   );
   assertStringIncludes(error.message, MISSING);
-  assertStringIncludes(error.message, "./zuke launcher");
+  assertStringIncludes(error.message, "let it install Deno");
+  assertEquals(error.message.includes("./zuke"), false);
 });
 
 test({

@@ -19,7 +19,8 @@
  */
 
 import { FileTasks } from "@zuke/core";
-import { spawnDeno } from "./deno_path.ts";
+import { denoCandidates, spawnDeno } from "./deno_path.ts";
+import { provisionDeno } from "./runtime_install.ts";
 import { output } from "./output.ts";
 
 /**
@@ -50,12 +51,17 @@ export async function runDenoIsolated(
   const cwd = await FileTasks.makeTempDirectory((s) => s.prefix(prefix));
   try {
     await FileTasks.writeText(`${cwd}/deno.json`, ISOLATED_DENO_CONFIG);
-    const child = await spawnDeno(denoArgs, {
-      cwd,
-      stdin: "null",
-      stdout: "piped",
-      stderr: "piped",
-    });
+    const child = await spawnDeno(
+      denoArgs,
+      {
+        cwd,
+        stdin: "null",
+        stdout: "piped",
+        stderr: "piped",
+      },
+      denoCandidates(),
+      provisionDeno(),
+    );
     const [{ code }, stdout, stderr] = await Promise.all([
       child.status,
       new Response(child.stdout).text(),

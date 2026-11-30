@@ -24,7 +24,7 @@ function hostOf(env: Record<string, string>, windows = false): DenoHost {
 
 const release = `v${NODE_PIN.version}`;
 
-test("npmCandidates tries PATH, then the pinned Node the launchers cache", () => {
+test("npmCandidates tries PATH, then the pinned Node zuke installs", () => {
   assertEquals(npmCandidates(hostOf({ HOME: "/home/u" })), [
     "npm",
     `/home/u/.zuke/node/${release}/bin/npm`,
@@ -55,7 +55,8 @@ test("runNpm skips a candidate that is not installed, and names every one when n
     assertEquals(code, 3);
     const error = await assertRejects(() => runNpm(["-v"], dir, [missing]));
     assertStringIncludes(String(error), missing);
-    assertStringIncludes(String(error), "./zuke once");
+    assertStringIncludes(String(error), "let it install Node");
+    assertEquals(String(error).includes("./zuke"), false);
   } finally {
     await FileTasks.remove(dir, { recursive: true });
   }

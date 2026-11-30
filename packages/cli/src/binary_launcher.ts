@@ -18,8 +18,8 @@
  * - **plain** — require `zuke` on `PATH`, and when it is missing print where
  *   to get it and exit 1, for a project that must not download its tools.
  *
- * Both set `ZUKE_FORWARDED`, so the `zuke` they start runs the build itself
- * rather than this launcher again, and `ZUKE_LAUNCHER_ROOT` to the
+ * Both set `ZUKE_FORWARDED`, which an older `zuke` read so as not to run this
+ * launcher again (today's never runs a launcher), and `ZUKE_LAUNCHER_ROOT` to the
  * launcher's directory: running a launcher is an explicit act on the
  * project it sits in, so the discovery trust gate does not judge that root.
  *

@@ -168,9 +168,9 @@ every SDK, and every change must keep it:
   wrapper. `zuke setup --sdk` writes launchers that download the pinned `zuke`
   release, checksum-verified, never a Deno
   (`packages/cli/src/binary_launcher.ts`).
-- The binary never falls back to Deno for such a build. A pin it cannot serve
-  goes to the project's launcher, or is refused with how to get a `zuke` that
-  serves it (`packages/cli/src/dispatch.ts`).
+- The binary never falls back to Deno for such a build. A pin it cannot serve is
+  refused with how to get a `zuke` that serves it
+  (`packages/cli/src/dispatch.ts`).
 - What setup, import and the generated CI write for an SDK project (launchers,
   `.mcp.json`, workflows, docs) names no tool from another stack. Neither does a
   message the user sees. `packages/cli/tests/binary_launcher_test.ts` and the
@@ -559,9 +559,10 @@ gemini-extension.json     # Gemini CLI extension manifest (serves skills/)
 - **The global `zuke` command forwards to the project's build.** `@zuke/cli`
   keeps `setup`, `import`, `doc`, `upgrade`, `--help` and `--version` for itself
   and forwards everything else to the nearest `zuke.json` above the working
-  directory, running the build file beside it exactly as `./zuke` would. The
-  walk-up discovery is the accepted design (#578) — it is how npm, Deno and git
-  find their roots — bounded by a trust gate modelled on git's `safe.directory`
+  directory, running the build file beside it on Node or Deno (installing the
+  pinned runtime when missing; it never runs the `./zuke` launcher). The walk-up
+  discovery is the accepted design (#578) — it is how npm, Deno and git find
+  their roots — bounded by a trust gate modelled on git's `safe.directory`
   (`packages/cli/src/dispatch.ts`). Review the gate's implementation; the
   forwarding itself is not a finding.
 - **Tool wrappers** (`@zuke/deno`, `@zuke/npm`, `@zuke/cmd`) follow a

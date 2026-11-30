@@ -1,0 +1,250 @@
+// Copyright (c) 2026 the Zuke contributors
+// SPDX-License-Identifier: MIT
+
+import { test } from "../../../tests/_testing.ts";
+import {
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+  assertThrows,
+} from "../../../tests/_assert.ts";
+import type { Architecture, OperatingSystem, Platform } from "@zuke/core";
+import type { DenoHost } from "../src/deno_path.ts";
+import { DENO_PIN, denoReleaseTag, type DenoTarget } from "../src/deno_pin.ts";
+import { NODE_PIN } from "../src/node_pin.ts";
+import {
+  denoReleaseOptions,
+  nodeTreeOptions,
+  provisionDeno,
+  provisionNode,
+  type RuntimeSetup,
+} from "../src/runtime_install.ts";
+import { absolutePath } from "@zuke/core";
+
+/** A {@link Platform} for `os` and `arch`, as core builds one. */
+function platform(os: OperatingSystem, arch: Architecture): Platform {
+  return {
+    os,
+    arch,
+    osLabel: (aliases) => aliases?.[os] ?? os,
+    archLabel: (aliases) => aliases?.[arch] ?? arch,
+  };
+}
+
+/** A {@link DenoHost} over `env`, on Windows when `windows`. */
+function hostOf(env: Record<string, string>, windows = false): DenoHost {
+  return {
+    standalone: () => true,
+    env: (name) => env[name],
+    windows: () => windows,
+  };
+}
+
+/** What a fake {@link RuntimeSetup} was asked, and how it answers. */
+interface FakeSetup extends RuntimeSetup {
+  questions: string[];
+  notices: string[];
+  nodeInstalls: string[];
+  denoInstalls: string[];
+}
+
+function fakeSetup(interactive: boolean, yes: boolean): FakeSetup {
+  const fake: FakeSetup = {
+    questions: [],
+    notices: [],
+    nodeInstalls: [],
+    denoInstalls: [],
+    interactive: () => interactive,
+    confirm: (question) => {
+      fake.questions.push(question);
+      return yes;
+    },
+    notice: (line) => void fake.notices.push(line),
+    installNode: (root) => {
+      fake.nodeInstalls.push(root.path);
+      return Promise.resolve();
+    },
+    installDeno: (bin) => {
+      fake.denoInstalls.push(bin.path);
+      return Promise.resolve();
+    },
+  };
+  return fake;
+}
+
+const NODE_CASES: Array<
+  [
+    OperatingSystem,
+    Architecture,
+    keyof typeof NODE_PIN.checksums,
+    "tar.gz" | "zip",
+  ]
+> = [
+  ["linux", "x86_64", "linux-x64", "tar.gz"],
+  ["macos", "aarch64", "darwin-arm64", "tar.gz"],
+  ["windows", "x86_64", "win-x64", "zip"],
+];
+
+test("nodeTreeOptions downloads the pinned nodejs.org archive and checks the pin's digest", () => {
+  const root = absolutePath("/n/node");
+  for (const [os, arch, dist, archive] of NODE_CASES) {
+    const p = platform(os, arch);
+    const options = nodeTreeOptions(root, p);
+    assertEquals(options.name, `v${NODE_PIN.version}`);
+    assertEquals(options.destDir, "/n/node");
+    assertEquals(options.archive, archive);
+    assertEquals(options.strip, 1);
+    assertEquals(options.bins, [os === "windows" ? "node.exe" : "bin/node"]);
+    assertEquals(options.checksum, NODE_PIN.checksums[dist]);
+    assertEquals(
+      options.url(p),
+      `https://nodejs.org/dist/v${NODE_PIN.version}/node-v${NODE_PIN.version}-${dist}.${archive}`,
+    );
+  }
+});
+
+const DENO_CASES: Array<[OperatingSystem, Architecture, DenoTarget]> = [
+  ["linux", "x86_64", "x86_64-unknown-linux-gnu"],
+  ["macos", "aarch64", "aarch64-apple-darwin"],
+  ["windows", "x86_64", "x86_64-pc-windows-msvc"],
+];
+
+test("denoReleaseOptions downloads the pinned release zip and checks the pin's digest", () => {
+  const bin = absolutePath("/d/.deno/bin");
+  for (const [os, arch, target] of DENO_CASES) {
+    const p = platform(os, arch);
+    const options = denoReleaseOptions(bin, p);
+    assertEquals(options.name, "deno");
+    assertEquals(options.destDir, "/d/.deno/bin");
+    assertEquals(options.archive, "zip");
+    assertEquals(options.binaryPath, os === "windows" ? "deno.exe" : "deno");
+    assertEquals(options.checksum, DENO_PIN.checksums[target]);
+    assertEquals(
+      options.url(p),
+      `https://github.com/denoland/deno/releases/download/${
+        denoReleaseTag(DENO_PIN)
+      }/deno-${target}.zip`,
+    );
+  }
+});
+
+test("a platform with no pinned release is refused, naming it", () => {
+  // @ts-expect-error: an architecture core does not name, to reach the guard
+  const odd = platform("linux", "mips64");
+  assertThrows(
+    () => nodeTreeOptions(absolutePath("/n"), odd),
+    Error,
+    "no pinned Node release for linux-mips64",
+  );
+  assertThrows(
+    () => denoReleaseOptions(absolutePath("/d"), odd),
+    Error,
+    "no pinned Deno release for linux-mips64",
+  );
+});
+
+const NOT_FOUND = new Error("not found");
+
+test("provisionNode asks on a terminal, installs on yes and returns the pinned node", async () => {
+  const setup = fakeSetup(true, true);
+  const path = await provisionNode(
+    "node",
+    "node.exe",
+    setup,
+    hostOf({ ZUKE_NODE_HOME: "/opt/node" }),
+  )(NOT_FOUND);
+  assertEquals(path, `/opt/node/v${NODE_PIN.version}/bin/node`);
+  assertEquals(setup.nodeInstalls, ["/opt/node"]);
+  assertEquals(setup.questions.length, 1);
+  assertStringIncludes(setup.questions[0], `Node ${NODE_PIN.version}`);
+  assertEquals(setup.notices, []);
+  // npm lives beside it, and the Windows file is at the release's root.
+  assertEquals(
+    await provisionNode("npm", "npm.cmd", setup, hostOf({ HOME: "/home/u" }))(
+      NOT_FOUND,
+    ),
+    `/home/u/.zuke/node/v${NODE_PIN.version}/bin/npm`,
+  );
+  assertEquals(
+    await provisionNode(
+      "node",
+      "node.exe",
+      setup,
+      hostOf({ ZUKE_NODE_HOME: "C:/n" }, true),
+    )(NOT_FOUND),
+    `C:/n/v${NODE_PIN.version}/node.exe`,
+  );
+});
+
+test("provisionNode throws the not-found error, installing nothing, when declined", async () => {
+  const setup = fakeSetup(true, false);
+  const error = await assertRejects(() =>
+    provisionNode("node", "node.exe", setup, hostOf({ HOME: "/home/u" }))(
+      NOT_FOUND,
+    )
+  );
+  assertEquals(error, NOT_FOUND);
+  assertEquals(setup.nodeInstalls, []);
+});
+
+test("provisionNode without a terminal says so on stderr, then installs", async () => {
+  const setup = fakeSetup(false, false);
+  const path = await provisionNode(
+    "node",
+    "node.exe",
+    setup,
+    hostOf({ HOME: "/home/u" }),
+  )(NOT_FOUND);
+  assertEquals(path, `/home/u/.zuke/node/v${NODE_PIN.version}/bin/node`);
+  assertEquals(setup.questions, []);
+  assertEquals(setup.notices.length, 1);
+  assertStringIncludes(setup.notices[0], `Node ${NODE_PIN.version}`);
+  assertEquals(setup.nodeInstalls, ["/home/u/.zuke/node"]);
+});
+
+test("provisionNode and provisionDeno throw the not-found error when there is no home to install into", async () => {
+  const setup = fakeSetup(false, true);
+  assertEquals(
+    await assertRejects(() =>
+      provisionNode("node", "node.exe", setup, hostOf({}))(NOT_FOUND)
+    ),
+    NOT_FOUND,
+  );
+  assertEquals(
+    await assertRejects(() => provisionDeno(setup, hostOf({}))(NOT_FOUND)),
+    NOT_FOUND,
+  );
+  assertEquals([...setup.nodeInstalls, ...setup.denoInstalls], []);
+});
+
+test("provisionDeno installs into DENO_INSTALL/bin and returns the deno there", async () => {
+  const setup = fakeSetup(true, true);
+  assertEquals(
+    await provisionDeno(setup, hostOf({ HOME: "/home/u" }))(NOT_FOUND),
+    "/home/u/.deno/bin/deno",
+  );
+  assertEquals(setup.denoInstalls, ["/home/u/.deno/bin"]);
+  assertStringIncludes(setup.questions[0], `Deno ${DENO_PIN.version}`);
+  assertEquals(
+    await provisionDeno(setup, hostOf({ DENO_INSTALL: "D:/dn" }, true))(
+      NOT_FOUND,
+    ),
+    "D:/dn/bin/deno.exe",
+  );
+});
+
+test("provisionDeno throws the not-found error when declined, and announces without a terminal", async () => {
+  const declined = fakeSetup(true, false);
+  assertEquals(
+    await assertRejects(() =>
+      provisionDeno(declined, hostOf({ HOME: "/home/u" }))(NOT_FOUND)
+    ),
+    NOT_FOUND,
+  );
+  assertEquals(declined.denoInstalls, []);
+  const quiet = fakeSetup(false, false);
+  await provisionDeno(quiet, hostOf({ HOME: "/home/u" }))(NOT_FOUND);
+  assertEquals(quiet.questions, []);
+  assertEquals(quiet.notices.length, 1);
+  assertEquals(quiet.denoInstalls, ["/home/u/.deno/bin"]);
+});
