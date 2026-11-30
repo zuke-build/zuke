@@ -346,9 +346,9 @@ async function moveFileInto(
 /**
  * Move the finished tree `partial`, marker included, onto `final`, holding
  * `<final>.lock` so no other installer of the same tree checks or moves it in
- * between. A valid tree already there is kept, and so is any tree when
- * `fresh` (an unpinned install that began with no tree there: another
- * installer published it meanwhile). Otherwise the old tree is renamed aside, not
+ * between. The tree already there is kept when `keep`, asked inside the lock,
+ * says so (a valid pinned tree, or one another installer published during an
+ * unpinned install). Otherwise the old tree is renamed aside, not
  * removed in place, the new one renamed in, and only then the old one
  * removed; a failed rename puts the old one back. An old tree that cannot be
  * moved aside (Windows, a running binary in it) fails the install. If both
@@ -361,8 +361,7 @@ async function moveFileInto(
 export function moveTreeInto(
   partial: string,
   final: AbsolutePath,
-  valid: (root: AbsolutePath) => Promise<boolean>,
-  fresh: boolean,
+  keep: () => Promise<boolean>,
   move: (from: string, to: string) => Promise<void> = rename,
 ): Promise<void> {
   const mutex = {
@@ -372,8 +371,7 @@ export function moveTreeInto(
     subject: `the tree ${final.path}`,
   };
   return withFileMutex(mutex, async () => {
-    if (await valid(final)) return;
-    if (fresh && await statOrNull(final.path) !== null) return;
+    if (await keep()) return;
     const aside = `${final.path}.old-${crypto.randomUUID()}`;
     let movedAside = false;
     try {
@@ -657,9 +655,12 @@ export async function installTree(
     await moveTreeInto(
       partial,
       treeRoot,
-      async (root) =>
-        checksum !== undefined && await cachedTree(root, checksum, bins),
-      fresh,
+      async () =>
+        checksum === undefined
+          // Unpinned: a tree that appeared since this install began was
+          // published by another installer meanwhile.
+          ? fresh && await statOrNull(treeRoot.path) !== null
+          : await cachedTree(treeRoot, checksum, bins),
     );
   } finally {
     await remove(scratch, true);

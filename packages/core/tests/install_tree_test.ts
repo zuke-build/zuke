@@ -558,7 +558,6 @@ test("a failed publish whose move back also fails keeps the old tree aside", asy
         `${dir}/node.partial-x`,
         absolutePath(`${dir}/node`),
         () => Promise.resolve(false),
-        false,
         async (from, to) => {
           moves++;
           // The move aside works; the publish and the move back fail.
