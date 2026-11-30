@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.89.0](https://github.com/zuke-build/zuke/compare/core-v1.88.0...core-v1.89.0) (2026-11-30)
+
+
+### Features
+
+* **core:** install atomically and add RuntimeTasks.confirm; run uv's static build on musl ([#1252](https://github.com/zuke-build/zuke/issues/1252)) ([efb8cad](https://github.com/zuke-build/zuke/commit/efb8cadaae124aeff83cfd3c2025395db616917a))
+
 ## [1.88.0](https://github.com/zuke-build/zuke/compare/core-v1.87.0...core-v1.88.0) (2026-11-28)
 
 
