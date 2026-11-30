@@ -48,11 +48,13 @@ The runtime is the `node` (or `deno`) on `PATH`, else the pinned release `zuke`
 installs: Node in `ZUKE_NODE_HOME/v<version>` (`~/.zuke/node`), Deno in
 `DENO_INSTALL/bin` (`~/.deno/bin`). When neither is there, `zuke` offers to
 install the pinned release — the same Node or Deno, at the same SHA-256, that
-the launchers `zuke setup` writes download — and runs the build with it. On a
-terminal it asks first, and a no stops with how to install one yourself. With no
-terminal to ask on (CI, a pipe, an MCP client) it installs and says so on
-stderr. `zuke add`, `remove`, `cache`, `relock` and `doc` install it the same
-way.
+the launchers `zuke setup` writes download — and runs the build with it. A
+`zuke` that runs on Deno (`deno install`) asks first on a terminal, and a no
+stops with how to install one yourself. The standalone binary (Homebrew,
+Chocolatey, the release downloads) and the npm package run on Node, which cannot
+ask yet, so they install and say so on stderr, as every `zuke` does with no
+terminal to ask on (CI, a pipe, an MCP client). `zuke add`, `remove`, `cache`,
+`relock` and `doc` install it the same way.
 
 A root with no TypeScript build file holds a build another SDK hosts, a Python
 build say: its `zuke.json` names the worker to start under `sdk` (`{ "command":
@@ -72,7 +74,14 @@ refused mid-build, naming the fix: a newer `zuke`, which for the project's
 launchers is `zuke upgrade --engine`. A pin the built-in engine cannot serve is
 refused, saying how to get a `zuke` that serves it (`brew upgrade zuke`, the
 release downloads) or to move the project with `zuke upgrade --engine`. It never
-falls back to Deno. `zuke --version` names the built-in engine.
+falls back to Deno. `zuke --version` names the built-in engine. When the worker
+command starts with `uv`, the binary uses the `uv` on `PATH`, else the pinned uv
+it installs into `ZUKE_UV_HOME/v<version>` (`~/.zuke/uv`), installing that one
+first when neither is there: the PyPI wheel Astral publishes for the platform,
+checked against the SHA-256 the CLI pins. The binary runs on Node, so it does
+not ask first: it installs and says so on stderr. uv then provides the Python
+the build's `requires-python` asks for, and the SDK. A worker command that does
+not start with `uv` is started as written.
 
 The project's `./zuke` and `zuke.ps1` launchers pin one `zuke` release, with the
 SHA-256 of each platform's archive from that release's `SHA256SUMS`. On first

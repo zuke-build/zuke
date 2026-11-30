@@ -641,6 +641,45 @@ test({
   },
 });
 
+test("resolveProgram picks the executable for sdk.command's first word before the spawn", async () => {
+  EnvTasks.set(
+    "ZUKE_FAKE_PLAN",
+    JSON.stringify({ name: "Fake", targets: [{ name: "x" }] }),
+  );
+  EnvTasks.delete("ZUKE_FAKE_BAD_TOKEN");
+  const [program, ...rest] = WORKER_COMMAND;
+  const asked: string[] = [];
+  const host = await WorkerHost.start({
+    // A word no machine has: only the resolver makes it one that can start.
+    command: ["zuke-worker-word", ...rest],
+    cwd: RuntimeTasks.cwd(),
+    resolveProgram: (word) => {
+      asked.push(word);
+      return Promise.resolve(program);
+    },
+  });
+  try {
+    const manifest = await host.describe();
+    assertEquals(manifest.name, "Fake");
+    assertEquals(asked, ["zuke-worker-word"]);
+  } finally {
+    await host.finish(0);
+  }
+});
+
+test("a resolveProgram that cannot find the program fails the start with its error", async () => {
+  await assertRejects(
+    () =>
+      WorkerHost.start({
+        command: ["uv", "run", "build.py"],
+        cwd: RuntimeTasks.cwd(),
+        resolveProgram: () => Promise.reject(new Error("no uv for this test")),
+      }),
+    Error,
+    "no uv for this test",
+  );
+});
+
 test("a worker that never connects, exits early, or greets with the wrong token, is reported and killed", async () => {
   await assertRejects(
     () =>

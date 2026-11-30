@@ -71,8 +71,25 @@ const FORWARDED_ENV: "ZUKE_FORWARDED"
   Set to `1` by the launchers `zuke setup` writes, in the environment of what
   they start; this command does not read it.
 
+const WorkerTasks: WorkerTasksApi
+  What starts a hosted build's worker: finding (or installing) its program.
+
 const defaultPrompter: Prompter
   The real {@link Prompter}, backed by Deno's `prompt`/`confirm`.
+
+class UvNotFoundError extends Error
+  Thrown when a build's worker runs uv and none was found or installed.
+
+  constructor(tried: readonly string[])
+    Build the failure from the candidates that were tried, in order.
+
+    @param tried
+        The executables that were looked for and not found.
+
+  override name: string
+    The error's name, as reported by `String(error)` and stack traces.
+  readonly tried: readonly string[]
+    The executables that were looked for and not found, in the order tried.
 
 interface BinaryPin
   The pinned `zuke` release, the engine inside it, and each archive's digest.
@@ -328,6 +345,23 @@ interface UpgradeHost extends InstallHost
     CLI, since `zuke upgrade` only ever runs from a JSR install under Deno.
   readText(path: string): Promise<string>
     Read a text file, rejecting when it cannot be read.
+
+interface WorkerTasksApi
+  The shape of {@link WorkerTasks}.
+
+  resolveProgram(program: string): Promise<string>
+    The executable to start a worker whose `sdk.command` begins with
+    `program`: for `uv`, the one on `PATH`, else the pinned uv `zuke`
+    installed, else that uv installed now (see `runtime_install.ts` for when
+    it asks first); any
+    other program unchanged. The `zuke` binary hands this to the engine as its
+    `resolveProgram`.
+
+    @param program
+        The first word of the build's `sdk.command`.
+
+    @throws {UvNotFoundError}
+        when there is no uv and none may be installed.
 
 type BinaryTarget = "aarch64-apple-darwin" | "x86_64-apple-darwin" | "aarch64-unknown-linux-gnu" | "x86_64-unknown-linux-gnu" | "x86_64-pc-windows-msvc"
   A platform a `zuke` release ships a binary for, as its archive names it.

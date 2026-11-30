@@ -17,8 +17,11 @@ import {
   nodeTreeOptions,
   provisionDeno,
   provisionNode,
+  provisionUv,
   type RuntimeSetup,
+  uvReleaseOptions,
 } from "../src/runtime_install.ts";
+import { UV_PIN } from "../src/uv_pin.ts";
 import { absolutePath } from "@zuke/core";
 
 /** A {@link Platform} for `os` and `arch`, as core builds one. */
@@ -46,6 +49,7 @@ interface FakeSetup extends RuntimeSetup {
   notices: string[];
   nodeInstalls: string[];
   denoInstalls: string[];
+  uvInstalls: string[];
 }
 
 function fakeSetup(interactive: boolean, yes: boolean): FakeSetup {
@@ -54,6 +58,7 @@ function fakeSetup(interactive: boolean, yes: boolean): FakeSetup {
     notices: [],
     nodeInstalls: [],
     denoInstalls: [],
+    uvInstalls: [],
     interactive: () => interactive,
     confirm: (question) => {
       fake.questions.push(question);
@@ -66,6 +71,10 @@ function fakeSetup(interactive: boolean, yes: boolean): FakeSetup {
     },
     installDeno: (bin) => {
       fake.denoInstalls.push(bin.path);
+      return Promise.resolve();
+    },
+    installUv: (home) => {
+      fake.uvInstalls.push(home.path);
       return Promise.resolve();
     },
   };
@@ -247,4 +256,76 @@ test("provisionDeno throws the not-found error when declined, and announces with
   assertEquals(quiet.questions, []);
   assertEquals(quiet.notices.length, 1);
   assertEquals(quiet.denoInstalls, ["/home/u/.deno/bin"]);
+});
+
+test("uvReleaseOptions takes the pinned PyPI wheel and the uv binary inside it", () => {
+  const home = absolutePath("/h/.zuke/uv")(`v${UV_PIN.version}`);
+  const linux = uvReleaseOptions(home, platform("linux", "x86_64"));
+  assertEquals(linux.name, "uv");
+  assertEquals(linux.destDir, home.path);
+  assertEquals(linux.archive, "zip");
+  assertEquals(
+    linux.binaryPath,
+    `uv-${UV_PIN.version}.data/scripts/uv`,
+  );
+  assertEquals(linux.checksum, UV_PIN.wheels["linux-x86_64"].sha256);
+  assertEquals(
+    linux.url(platform("linux", "x86_64")),
+    UV_PIN.wheels["linux-x86_64"].url,
+  );
+  const windows = uvReleaseOptions(home, platform("windows", "aarch64"));
+  assertEquals(
+    windows.binaryPath,
+    `uv-${UV_PIN.version}.data/scripts/uv.exe`,
+  );
+  assertEquals(windows.checksum, UV_PIN.wheels["windows-aarch64"].sha256);
+  const mac = uvReleaseOptions(home, platform("macos", "aarch64"));
+  assertEquals(mac.checksum, UV_PIN.wheels["macos-aarch64"].sha256);
+});
+
+test("every pinned uv wheel is a PyPI wheel of the pinned version with a SHA-256", () => {
+  for (const [name, wheel] of Object.entries(UV_PIN.wheels)) {
+    assertEquals(
+      wheel.url.startsWith("https://files.pythonhosted.org/packages/"),
+      true,
+      name,
+    );
+    assertStringIncludes(wheel.url, `/uv-${UV_PIN.version}-py3-none-`);
+    assertEquals(wheel.url.endsWith(".whl"), true, name);
+    assertEquals(/^[0-9a-f]{64}$/.test(wheel.sha256), true, name);
+  }
+});
+
+test("provisionUv asks, installs into ZUKE_UV_HOME/v<pin> and returns the uv there", async () => {
+  const setup = fakeSetup(true, true);
+  const notFound = new Error("no uv");
+  const installed = await provisionUv(
+    setup,
+    hostOf({ ZUKE_UV_HOME: "/opt/uv", HOME: "/home/u" }),
+  )(notFound);
+  assertEquals(installed, `/opt/uv/v${UV_PIN.version}/uv`);
+  assertEquals(setup.uvInstalls, [`/opt/uv/v${UV_PIN.version}`]);
+  assertEquals(setup.questions.length, 1);
+  assertStringIncludes(setup.questions[0], `uv ${UV_PIN.version}`);
+  const windows = await provisionUv(
+    fakeSetup(false, false),
+    hostOf({ USERPROFILE: "C:\\Users\\u" }, true),
+  )(notFound);
+  assertEquals(windows.endsWith("uv.exe"), true);
+});
+
+test("provisionUv throws the not-found error when declined or when there is no home", async () => {
+  const notFound = new Error("no uv");
+  const declined = fakeSetup(true, false);
+  const error = await assertRejects(() =>
+    provisionUv(declined, hostOf({ HOME: "/home/u" }))(notFound)
+  );
+  assertEquals(error, notFound);
+  assertEquals(declined.uvInstalls, []);
+  const homeless = fakeSetup(false, true);
+  assertEquals(
+    await assertRejects(() => provisionUv(homeless, hostOf({}))(notFound)),
+    notFound,
+  );
+  assertEquals(homeless.uvInstalls, []);
 });

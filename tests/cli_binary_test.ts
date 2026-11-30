@@ -47,7 +47,7 @@ test("binaryEntry imports the CLI, the engine, its core and every wrapper by lit
   );
   assertStringIncludes(
     source,
-    '  FORWARDED_ENV,\n} from "jsr:@zuke/cli@2.3.0";',
+    '  FORWARDED_ENV,\n  WorkerTasks,\n} from "jsr:@zuke/cli@2.3.0";',
   );
   assertStringIncludes(source, '} from "jsr:@zuke/engine@1.3.0";');
   assertStringIncludes(
@@ -71,7 +71,7 @@ test("binaryEntry imports the CLI, the engine, its core and every wrapper by lit
     source,
     "  delete process.env[EMBEDDED_ENGINE_ENV];\n" +
       "  delete process.env[FORWARDED_ENV];\n" +
-      "  await run(await hostedBuild(embeddedTools(RELEASES)));",
+      "  await run(await hostedBuild(embeddedTools(RELEASES), WorkerTasks.resolveProgram));",
   );
   assertStringIncludes(source, "program: RuntimeTasks.execPath(),");
   assertEquals(binaryEntry(ENTRY), source);

@@ -6,15 +6,19 @@
  *
  * A build file runs on Node or on Deno. When `zuke` finds neither the one on
  * `PATH` nor the pinned release it installed before, it offers to install the
- * pinned release itself: on a terminal it asks first, and with no terminal to
- * ask on (CI, a pipe, an MCP client) it installs and says so on stderr. The
+ * pinned release itself. A `zuke` on Deno asks first on a terminal; one on
+ * Node (the standalone binary, the npm package) has no `confirm` to ask with
+ * yet, so it installs and says so on stderr, as every `zuke` does with no
+ * terminal to ask on (CI, a pipe, an MCP client). The
  * download is verified against the SHA-256 pinned in `node_pin.ts` or
  * `deno_pin.ts` before anything is unpacked, by core's `installTree` and
  * `installRelease`.
  *
  * Node goes to `ZUKE_NODE_HOME/v<pin>` (`~/.zuke/node` by default), Deno to
  * `DENO_INSTALL/bin` (`~/.deno/bin`), which is where `nodeCandidates` and
- * `denoCandidates` look on the next run.
+ * `denoCandidates` look on the next run. uv, for a Python build whose
+ * `sdk.command` runs it, goes to `ZUKE_UV_HOME/v<pin>` (`~/.zuke/uv`), from
+ * the PyPI wheel `uv_pin.ts` pins (see `uv_path.ts`).
  *
  * The option builders are pure, so what is downloaded from where and checked
  * against what is unit-tested; the prompt and the download sit behind
@@ -33,10 +37,16 @@ import {
   type Platform,
   RuntimeTasks,
 } from "@zuke/core";
-import { defaultDenoHost, type DenoHost, denoInstallDir } from "./deno_path.ts";
+import {
+  defaultDenoHost,
+  type DenoHost,
+  denoInstallDir,
+  installDirFrom,
+} from "./deno_path.ts";
 import { DENO_PIN, denoReleaseTag, type DenoTarget } from "./deno_pin.ts";
 import { NODE_DIST_URL, NODE_PIN, type NodePlatform } from "./node_pin.ts";
 import { nodeHomeRoot } from "./node_path.ts";
+import { UV_PIN } from "./uv_pin.ts";
 import { output } from "./output.ts";
 
 /** The `os-arch` of a {@link Platform}, as the tables below key it. */
@@ -127,6 +137,27 @@ export function denoReleaseOptions(
 }
 
 /**
+ * What installs the pinned uv into `binDir`: the platform's wheel from PyPI,
+ * checked against {@link UV_PIN}, with the `uv` binary taken from the wheel's
+ * `scripts` directory.
+ */
+export function uvReleaseOptions(
+  binDir: AbsolutePath,
+  platform: Platform,
+): InstallReleaseOptions {
+  const wheel = pinnedFor(UV_PIN.wheels, platform, "uv");
+  const binary = platform.os === "windows" ? "uv.exe" : "uv";
+  return {
+    name: "uv",
+    destDir: binDir.path,
+    archive: "zip",
+    binaryPath: `uv-${UV_PIN.version}.data/scripts/${binary}`,
+    checksum: wheel.sha256,
+    url: () => wheel.url,
+  };
+}
+
+/**
  * The questions and side effects of installing a runtime, injectable so the
  * consent flow is testable without a terminal or a download.
  */
@@ -141,7 +172,18 @@ export interface RuntimeSetup {
   installNode(root: AbsolutePath): Promise<void>;
   /** Install the pinned Deno into `binDir`. */
   installDeno(binDir: AbsolutePath): Promise<void>;
+  /** Install the pinned uv into `binDir`. */
+  installUv(binDir: AbsolutePath): Promise<void>;
 }
+
+/** What a prompt needs of a {@link RuntimeSetup}: the terminal and stderr. */
+export type ConsentSetup = Pick<
+  RuntimeSetup,
+  "interactive" | "confirm" | "notice"
+>;
+
+/** What {@link provisionUv} needs: the prompt, and the uv installer. */
+export type UvSetup = ConsentSetup & Pick<RuntimeSetup, "installUv">;
 
 /** The real {@link RuntimeSetup}: the terminal, stderr and core's installers. */
 export const defaultRuntimeSetup: RuntimeSetup = {
@@ -158,6 +200,9 @@ export const defaultRuntimeSetup: RuntimeSetup = {
   installDeno: async (binDir) => {
     await installRelease(denoReleaseOptions(binDir, hostPlatform()));
   },
+  installUv: async (binDir) => {
+    await installRelease(uvReleaseOptions(binDir, hostPlatform()));
+  },
 };
 
 /**
@@ -167,7 +212,7 @@ export const defaultRuntimeSetup: RuntimeSetup = {
  * @throws `declined` when the person says no.
  */
 function agree(
-  setup: RuntimeSetup,
+  setup: ConsentSetup,
   what: string,
   where: string,
   declined: Error,
@@ -225,5 +270,41 @@ export function provisionDeno(
     agree(setup, `Deno ${DENO_PIN.version}`, bin.path, notFound);
     await setup.installDeno(bin);
     return bin(host.windows() ? "deno.exe" : "deno").path;
+  };
+}
+
+/**
+ * The directory the pinned uv is installed in: `ZUKE_UV_HOME/v<pin>`, or
+ * `~/.zuke/uv/v<pin>`. `undefined` when the environment names no absolute
+ * directory for it.
+ */
+export function uvHome(host: DenoHost): AbsolutePath | undefined {
+  return installDirFrom(host, "ZUKE_UV_HOME", ".zuke", "uv")?.(
+    `v${UV_PIN.version}`,
+  );
+}
+
+/** The path of the pinned uv's binary in `home`. */
+export function uvBinary(home: AbsolutePath, host: DenoHost): string {
+  return home(host.windows() ? "uv.exe" : "uv").path;
+}
+
+/**
+ * A provision step for a worker that runs `uv`: install the pinned uv into
+ * {@link uvHome} and return its path.
+ *
+ * @throws the not-found error it is given, when the person declines or the
+ * environment names no directory to install into.
+ */
+export function provisionUv(
+  setup: UvSetup = defaultRuntimeSetup,
+  host: DenoHost = defaultDenoHost,
+): (notFound: Error) => Promise<string> {
+  return async (notFound) => {
+    const home = uvHome(host);
+    if (home === undefined) throw notFound;
+    agree(setup, `uv ${UV_PIN.version}`, home.path, notFound);
+    await setup.installUv(home);
+    return uvBinary(home, host);
   };
 }
