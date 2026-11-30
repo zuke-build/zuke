@@ -573,7 +573,9 @@ test("a failed publish whose move back also fails keeps the old tree aside", asy
       n.startsWith("node.old-")
     );
     assertEquals(aside !== undefined, true, error.message);
-    assertStringIncludes(error.message, `${dir}/${aside}`);
+    // The error names where the old tree is kept (normalised, so compare the
+    // name rather than a path whose separators vary by platform).
+    assertStringIncludes(error.message, `/${aside ?? ""}`);
     assertEquals(
       await FileTasks.readText(`${dir}/${aside}/bin/node`),
       "old",
