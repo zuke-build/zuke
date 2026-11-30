@@ -74,7 +74,7 @@ import {
   binaryMain,
   EMBEDDED_ENGINE_ENV,
   FORWARDED_ENV,
-  workerProgram,
+  WorkerTasks,
 } from ${literal(entry.cli)};
 import {
   embeddedTools,
@@ -94,7 +94,7 @@ if (process.env[EMBEDDED_ENGINE_ENV] === "1") {
   // launcher included, since this process is no launcher.
   delete process.env[EMBEDDED_ENGINE_ENV];
   delete process.env[FORWARDED_ENV];
-  await run(await hostedBuild(embeddedTools(RELEASES), workerProgram));
+  await run(await hostedBuild(embeddedTools(RELEASES), WorkerTasks.resolveProgram));
 } else {
   RuntimeTasks.exit(
     await binaryMain(RuntimeTasks.args(), {

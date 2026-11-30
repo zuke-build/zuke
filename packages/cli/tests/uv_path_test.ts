@@ -7,9 +7,10 @@ import {
   assertRejects,
   assertStringIncludes,
 } from "../../../tests/_assert.ts";
-import { type AbsolutePath, RuntimeTasks } from "@zuke/core";
+import { type AbsolutePath, FileTasks, RuntimeTasks } from "@zuke/core";
+import { withTemp } from "../../../tests/_temp.ts";
 import type { DenoHost } from "../src/deno_path.ts";
-import type { RuntimeSetup } from "../src/runtime_install.ts";
+import type { UvSetup } from "../src/runtime_install.ts";
 import {
   defaultWorkerProgramHost,
   resolveWorkerProgram,
@@ -41,15 +42,13 @@ function machine(
 ): WorkerProgramHost & { installs: string[]; asked: string[] } {
   const installs: string[] = [];
   const asked: string[] = [];
-  const setup: RuntimeSetup = {
+  const setup: UvSetup = {
     interactive: () => true,
     confirm: (question) => {
       asked.push(question);
       return options.yes ?? true;
     },
     notice: () => {},
-    installNode: () => Promise.reject(new Error("no Node here")),
-    installDeno: () => Promise.reject(new Error("no Deno here")),
     installUv: (home: AbsolutePath) => {
       installs.push(home.path);
       return Promise.resolve();
@@ -115,6 +114,30 @@ test("with no home to install into, only PATH was tried", async () => {
     UvNotFoundError,
   );
   assertEquals(error instanceof UvNotFoundError ? error.tried : [], ["uv"]);
+});
+
+test({
+  name: "the real PATH probe does not count a uv whose --version fails",
+  // The stand-in is a shell script, which Windows cannot run by path.
+  ignore: RuntimeTasks.os() === "windows",
+  fn: async () => {
+    await withTemp(async (dir) => {
+      await FileTasks.writeText(
+        `${dir}/broken`,
+        "#!/bin/sh\nexit 3\n",
+        (s) => s.mode(0o755),
+      );
+      await FileTasks.writeText(`${dir}/plain`, "not a program\n");
+      assertEquals(
+        await defaultWorkerProgramHost.onPath(`${dir}/broken`),
+        false,
+      );
+      assertEquals(
+        await defaultWorkerProgramHost.onPath(`${dir}/plain`),
+        false,
+      );
+    }, { prefix: "zuke-uv-path-" });
+  },
 });
 
 test("the real PATH probe finds the running runtime and not a missing program", async () => {

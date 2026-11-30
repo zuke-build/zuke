@@ -650,7 +650,7 @@ test("resolveProgram picks the executable for sdk.command's first word before th
   const [program, ...rest] = WORKER_COMMAND;
   const asked: string[] = [];
   const host = await WorkerHost.start({
-    // A word no machine has: only the resolver makes it startable.
+    // A word no machine has: only the resolver makes it one that can start.
     command: ["zuke-worker-word", ...rest],
     cwd: RuntimeTasks.cwd(),
     resolveProgram: (word) => {

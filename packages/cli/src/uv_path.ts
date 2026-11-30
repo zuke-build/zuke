@@ -7,7 +7,7 @@
  * `zuke setup --sdk python` writes `"sdk": { "command": ["uv", "run",
  * "build.py"] }`, and uv then provides the Python interpreter and the `zuke`
  * SDK itself. So uv is the one tool such a build needs on the machine. The
- * engine asks {@link workerProgram} for the program before it starts the
+ * engine asks {@link WorkerTasks.resolveProgram} for the program before it starts the
  * worker: `uv` is the one on `PATH`, else the pinned uv `zuke` installs into
  * `ZUKE_UV_HOME` (`~/.zuke/uv`), else that uv installed on the spot
  * (`runtime_install.ts`). Any other program is left as `zuke.json` names it.
@@ -20,9 +20,9 @@ import { defaultDenoHost, type DenoHost } from "./deno_path.ts";
 import {
   defaultRuntimeSetup,
   provisionUv,
-  type RuntimeSetup,
   uvBinary,
   uvHome,
+  type UvSetup,
 } from "./runtime_install.ts";
 import { UV_PIN } from "./uv_pin.ts";
 
@@ -57,9 +57,10 @@ export class UvNotFoundError extends Error {
 }
 
 /**
- * Whether `program` starts from `PATH`: it is spawned with `--version`, which
+ * Whether `program` runs from `PATH`: it is spawned with `--version`, which
  * leaves `PATHEXT` and the search itself to the OS, as the Node and Deno
- * lookups do.
+ * lookups do. A program that cannot start (missing, not executable) or fails
+ * `--version` cannot run the worker either, so it does not count.
  */
 async function startsFromPath(program: string): Promise<boolean> {
   try {
@@ -67,15 +68,13 @@ async function startsFromPath(program: string): Promise<boolean> {
       program,
       (s) => s.args("--version").stdin("null").stdout("null").stderr("null"),
     );
-    await child.status;
-    return true;
-  } catch (error) {
-    if (FileTasks.isNotFound(error)) return false;
-    throw error;
+    return (await child.status).code === 0;
+  } catch {
+    return false;
   }
 }
 
-/** What {@link workerProgram} asks of the machine, injectable for tests. */
+/** What {@link WorkerTasks.resolveProgram} asks of the machine, injectable for tests. */
 export interface WorkerProgramHost {
   /** The environment questions: home directories, Windows. */
   readonly host: DenoHost;
@@ -84,7 +83,7 @@ export interface WorkerProgramHost {
   /** Whether a file exists. */
   exists(path: string): Promise<boolean>;
   /** How a missing uv is installed. */
-  readonly setup: RuntimeSetup;
+  readonly setup: UvSetup;
 }
 
 /** The real {@link WorkerProgramHost}. */
@@ -95,21 +94,29 @@ export const defaultWorkerProgramHost: WorkerProgramHost = {
   setup: defaultRuntimeSetup,
 };
 
-/**
- * The executable to start a worker whose `sdk.command` begins with
- * `program`: for `uv`, the one on `PATH`, else the pinned uv `zuke`
- * installed, else that uv installed now (asking first on a terminal); any
- * other program unchanged. The `zuke` binary hands this to the engine as its
- * `resolveProgram`.
- *
- * @param program The first word of the build's `sdk.command`.
- * @throws {UvNotFoundError} when there is no uv and none may be installed.
- */
-export function workerProgram(program: string): Promise<string> {
-  return resolveWorkerProgram(program, defaultWorkerProgramHost);
+/** The shape of {@link WorkerTasks}. */
+export interface WorkerTasksApi {
+  /**
+   * The executable to start a worker whose `sdk.command` begins with
+   * `program`: for `uv`, the one on `PATH`, else the pinned uv `zuke`
+   * installed, else that uv installed now (see `runtime_install.ts` for when
+   * it asks first); any
+   * other program unchanged. The `zuke` binary hands this to the engine as its
+   * `resolveProgram`.
+   *
+   * @param program The first word of the build's `sdk.command`.
+   * @throws {UvNotFoundError} when there is no uv and none may be installed.
+   */
+  resolveProgram(program: string): Promise<string>;
 }
 
-/** {@link workerProgram} against `machine`, the seam tests drive. */
+/** What starts a hosted build's worker: finding (or installing) its program. */
+export const WorkerTasks: WorkerTasksApi = {
+  resolveProgram: (program) =>
+    resolveWorkerProgram(program, defaultWorkerProgramHost),
+};
+
+/** {@link WorkerTasks.resolveProgram} against `machine`, the seam tests drive. */
 export async function resolveWorkerProgram(
   program: string,
   machine: WorkerProgramHost,

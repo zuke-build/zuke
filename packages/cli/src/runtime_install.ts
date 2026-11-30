@@ -6,8 +6,10 @@
  *
  * A build file runs on Node or on Deno. When `zuke` finds neither the one on
  * `PATH` nor the pinned release it installed before, it offers to install the
- * pinned release itself: on a terminal it asks first, and with no terminal to
- * ask on (CI, a pipe, an MCP client) it installs and says so on stderr. The
+ * pinned release itself. A `zuke` on Deno asks first on a terminal; one on
+ * Node (the standalone binary, the npm package) has no `confirm` to ask with
+ * yet, so it installs and says so on stderr, as every `zuke` does with no
+ * terminal to ask on (CI, a pipe, an MCP client). The
  * download is verified against the SHA-256 pinned in `node_pin.ts` or
  * `deno_pin.ts` before anything is unpacked, by core's `installTree` and
  * `installRelease`.
@@ -174,6 +176,15 @@ export interface RuntimeSetup {
   installUv(binDir: AbsolutePath): Promise<void>;
 }
 
+/** What a prompt needs of a {@link RuntimeSetup}: the terminal and stderr. */
+export type ConsentSetup = Pick<
+  RuntimeSetup,
+  "interactive" | "confirm" | "notice"
+>;
+
+/** What {@link provisionUv} needs: the prompt, and the uv installer. */
+export type UvSetup = ConsentSetup & Pick<RuntimeSetup, "installUv">;
+
 /** The real {@link RuntimeSetup}: the terminal, stderr and core's installers. */
 export const defaultRuntimeSetup: RuntimeSetup = {
   // shortcut: Node has no global confirm, so a CLI on Node installs with a
@@ -201,7 +212,7 @@ export const defaultRuntimeSetup: RuntimeSetup = {
  * @throws `declined` when the person says no.
  */
 function agree(
-  setup: RuntimeSetup,
+  setup: ConsentSetup,
   what: string,
   where: string,
   declined: Error,
@@ -286,7 +297,7 @@ export function uvBinary(home: AbsolutePath, host: DenoHost): string {
  * environment names no directory to install into.
  */
 export function provisionUv(
-  setup: RuntimeSetup = defaultRuntimeSetup,
+  setup: UvSetup = defaultRuntimeSetup,
   host: DenoHost = defaultDenoHost,
 ): (notFound: Error) => Promise<string> {
   return async (notFound) => {

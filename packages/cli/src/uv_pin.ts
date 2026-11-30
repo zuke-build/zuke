@@ -7,7 +7,7 @@
  * lives, as `node_pin.ts` and `deno_pin.ts` are for Node and Deno.
  *
  * Astral publishes the uv binary to PyPI as one wheel per platform, so the
- * pin is each wheel's exact `files.pythonhosted.org` URL and its SHA-256,
+ * pin is each wheel's exact URL on PyPI's file host and its SHA-256,
  * both from `https://pypi.org/pypi/uv/<version>/json`. Bump the version, the
  * URLs and the checksums together.
  *

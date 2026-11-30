@@ -121,9 +121,8 @@ and the exact `@zuke/engine` release to run it on, the launchers and a
 `.gitignore`, and no `deno.json`. A Python project needs **no Deno, anywhere**:
 only the standalone `zuke` binary, which carries the engine and every tool
 wrapper. uv provides Python and the SDK, and when the worker command runs `uv`
-and there is none on `PATH`, `zuke` offers to install a pinned uv (into
-`~/.zuke/uv`, checksum-verified): it asks on a terminal, and installs with a
-notice where there is no terminal to ask on, such as CI.
+and there is none on `PATH`, `zuke` installs a pinned uv (into `~/.zuke/uv`,
+checksum-verified) and says so on stderr.
 
 The launchers pin one `zuke` release, by default the one that ran the setup
 (`--zuke <version>` names another). `zuke.json` pins the engine inside it. On
