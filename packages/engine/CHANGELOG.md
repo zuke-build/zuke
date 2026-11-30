@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/zuke-build/zuke/compare/engine-v1.7.0...engine-v1.8.0) (2026-11-30)
+
+
+### Features
+
+* **cli:** install a pinned uv when a Python build needs one ([#1248](https://github.com/zuke-build/zuke/issues/1248)) ([3530480](https://github.com/zuke-build/zuke/commit/3530480cd2dfd9e53d7e3b0ab84882c7a29ea721))
+
 ## [1.7.0](https://github.com/zuke-build/zuke/compare/engine-v1.6.0...engine-v1.7.0) (2026-11-26)
 
 

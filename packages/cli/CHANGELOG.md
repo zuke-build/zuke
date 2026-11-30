@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.11.0](https://github.com/zuke-build/zuke/compare/cli-v2.10.0...cli-v2.11.0) (2026-11-30)
+
+
+### Features
+
+* **cli:** install a pinned uv when a Python build needs one ([#1248](https://github.com/zuke-build/zuke/issues/1248)) ([3530480](https://github.com/zuke-build/zuke/commit/3530480cd2dfd9e53d7e3b0ab84882c7a29ea721))
+* **cli:** run the build without the launcher, and install Node or Deno when missing ([#1245](https://github.com/zuke-build/zuke/issues/1245)) ([2d0ee1a](https://github.com/zuke-build/zuke/commit/2d0ee1a14b37695de6a0443f716047d985daf2bf))
+
 ## [2.10.0](https://github.com/zuke-build/zuke/compare/cli-v2.9.1...cli-v2.10.0) (2026-11-28)
 
 
