@@ -5,15 +5,16 @@
  * The uv a Python build's worker needs, installed and run for real: a local
  * archive laid out like the pinned PyPI wheel goes through core's
  * `installRelease` with the options `uvReleaseOptions` builds, and the uv it
- * leaves is the one the worker lookup returns and runs, then reuses. Only the
+ * leaves is the one the engine starts its worker with, through the CLI's
+ * lookup, on this run and, without a download, the next. Only the
  * download is local, so nothing reaches the network.
  */
 
 import {
+  EnvTasks,
   FileTasks,
   hostPlatform,
   installRelease,
-  ProcessTasks,
   RuntimeTasks,
   sha256Hex,
   zip,
@@ -28,18 +29,28 @@ import {
 } from "../../packages/cli/src/runtime_install.ts";
 import { resolveWorkerProgram } from "../../packages/cli/src/uv_path.ts";
 import { UV_PIN } from "../../packages/cli/src/uv_pin.ts";
+import { WorkerHost } from "../../packages/engine/src/host.ts";
+import { WORKER_COMMAND } from "../_conformance.ts";
+
+/** `value` quoted for a POSIX shell. */
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
 
 test({
   name:
-    "a missing uv is installed from a wheel-shaped archive, run, and reused on the next run",
+    "a missing uv is installed from a wheel-shaped archive, starts the worker through the engine, and is reused",
   // The stand-in uv is a shell script, which Windows cannot run by path.
   ignore: RuntimeTasks.os() === "windows",
   fn: async () => {
     await withTemp(async (dir) => {
+      // The stand-in uv ignores `run build.py` and starts the fake worker, so
+      // the engine's handshake runs against what the install left behind.
+      const worker = WORKER_COMMAND.map(shellQuote).join(" ");
       const wheel = await zip([
         {
           name: `uv-${UV_PIN.version}.data/scripts/uv`,
-          data: new TextEncoder().encode("#!/bin/sh\necho stand-in uv $1\n"),
+          data: new TextEncoder().encode(`#!/bin/sh\nexec ${worker}\n`),
         },
         {
           name: `uv-${UV_PIN.version}.dist-info/METADATA`,
@@ -77,23 +88,36 @@ test({
         exists: (path: string) => FileTasks.exists(path),
         setup,
       };
+      const start = async () => {
+        EnvTasks.set(
+          "ZUKE_FAKE_PLAN",
+          JSON.stringify({ name: "UvBuild", targets: [{ name: "x" }] }),
+        );
+        EnvTasks.delete("ZUKE_FAKE_BAD_TOKEN");
+        const workerHost = await WorkerHost.start({
+          command: ["uv", "run", "build.py"],
+          cwd: RuntimeTasks.cwd(),
+          resolveProgram: (word) => resolveWorkerProgram(word, machine),
+        });
+        try {
+          assertEquals((await workerHost.describe()).name, "UvBuild");
+        } finally {
+          await workerHost.finish(0);
+        }
+      };
 
-      const first = await resolveWorkerProgram("uv", machine);
-      assertEquals(first, `${dir}/uv-home/v${UV_PIN.version}/uv`);
+      await start();
       assertEquals(downloads.length, 1);
       assertEquals(notices.length, 1);
       assertStringIncludes(notices[0], `uv ${UV_PIN.version}`);
-      const { stdout } = await ProcessTasks.run(
-        first,
-        (s) => s.args("--version").stdout("piped"),
-      );
-      assertStringIncludes(
-        new TextDecoder().decode(stdout),
-        "stand-in uv --version",
+      assertEquals(
+        await FileTasks.exists(`${dir}/uv-home/v${UV_PIN.version}/uv`),
+        true,
       );
 
-      // The next run finds the uv it installed and downloads nothing.
-      assertEquals(await resolveWorkerProgram("uv", machine), first);
+      // The next run starts its worker with the uv it installed, and
+      // downloads nothing.
+      await start();
       assertEquals(downloads.length, 1);
       assertEquals(notices.length, 1);
     }, { prefix: "zuke-uv-install-" });
