@@ -346,3 +346,26 @@ test("the real setup asks through core's prompt, which says no without a termina
   assertEquals(defaultRuntimeSetup.interactive(), false);
   assertEquals(defaultRuntimeSetup.confirm("Install Node?"), false);
 });
+
+test("the real setup asks the terminal check and core's prompt, and returns the answer", () => {
+  const realTerminal = RuntimeTasks.isTerminal;
+  const realConfirm = RuntimeTasks.confirm;
+  const asked: string[] = [];
+  try {
+    for (const answer of [true, false]) {
+      RuntimeTasks.isTerminal = (stream) => stream === "stdin";
+      RuntimeTasks.confirm = (question) => {
+        asked.push(question);
+        return answer;
+      };
+      assertEquals(defaultRuntimeSetup.interactive(), true);
+      assertEquals(defaultRuntimeSetup.confirm("Install Node 26?"), answer);
+    }
+    RuntimeTasks.isTerminal = () => false;
+    assertEquals(defaultRuntimeSetup.interactive(), false);
+  } finally {
+    RuntimeTasks.isTerminal = realTerminal;
+    RuntimeTasks.confirm = realConfirm;
+  }
+  assertEquals(asked, ["Install Node 26?", "Install Node 26?"]);
+});

@@ -804,11 +804,22 @@ test("defaultPrompter wraps prompt, and confirms through core's prompt", () => {
   } finally {
     globalThis.prompt = realPrompt;
   }
-  // confirm goes through RuntimeTasks.confirm, which works on Node too and
-  // says no without asking when stdin is not a terminal, as in this suite.
-  if (!RuntimeTasks.isTerminal("stdin")) {
-    assertEquals(defaultPrompter.confirm("q"), false);
+  // confirm goes through RuntimeTasks.confirm, which works on Node too:
+  // the question is passed on as asked, and its answer returned.
+  const realConfirm = RuntimeTasks.confirm;
+  const asked: string[] = [];
+  try {
+    for (const answer of [true, false]) {
+      RuntimeTasks.confirm = (question) => {
+        asked.push(question);
+        return answer;
+      };
+      assertEquals(defaultPrompter.confirm("Overwrite?"), answer);
+    }
+  } finally {
+    RuntimeTasks.confirm = realConfirm;
   }
+  assertEquals(asked, ["Overwrite?", "Overwrite?"]);
 });
 
 test("defaultPrompter shows the default in the question, neutralised on a runner", async () => {
