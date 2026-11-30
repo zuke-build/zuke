@@ -439,3 +439,34 @@ test("installTree keeps a valid install that appears before the swap", async () 
     assertEquals(await names(dir), ["node"]);
   });
 });
+
+test("a pinned installTree replaces an unvouched tree that appears while it downloads", async () => {
+  await withTemp(async (dir) => {
+    const bytes = await nodeTarball();
+    const checksum = await sha256Hex(bytes);
+    const root = await installTree({
+      name: "node",
+      destDir: dir,
+      archive: "tar.gz",
+      strip: 1,
+      bins: ["bin/node"],
+      checksum,
+      url: () => "https://example.com/node.tar.gz",
+      download: async (_url, dest) => {
+        await FileTasks.writeBytes(String(dest), bytes);
+        // A tree with no marker lands meanwhile (a cache restore, another
+        // pin): nothing proves it is the release this install verified.
+        await FileTasks.createDirectory(`${dir}/node/bin`);
+        await FileTasks.writeText(`${dir}/node/bin/node`, "planted");
+      },
+    });
+    assertEquals(
+      (await FileTasks.readText(String(root("bin", "node")))) === "planted",
+      false,
+    );
+    assertEquals(
+      await FileTasks.exists(String(root(".zuke-tree.json"))),
+      true,
+    );
+  });
+});

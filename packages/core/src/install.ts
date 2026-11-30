@@ -346,8 +346,8 @@ async function moveFileInto(
  * Move the finished tree `partial`, marker included, onto `final`, holding
  * `<final>.lock` so no other installer of the same tree checks or moves it in
  * between. A valid tree already there is kept, and so is any tree when
- * `fresh` (there was none when this install began: another installer
- * published it meanwhile). Otherwise the old tree is renamed aside, not
+ * `fresh` (an unpinned install that began with no tree there: another
+ * installer published it meanwhile). Otherwise the old tree is renamed aside, not
  * removed in place, the new one renamed in, and only then the old one
  * removed; a failed rename puts the old one back. An old tree that cannot be
  * moved aside (Windows, a running binary in it) fails the install. With no
@@ -596,9 +596,12 @@ export async function installTree(
     return treeRoot;
   }
 
-  // A tree that appears while this one downloads was published by another
-  // installer, so it is kept even with no checksum to vouch for it.
-  const fresh = await statOrNull(treeRoot.path) === null;
+  // With no checksum, a tree that appears while this one downloads was
+  // published by another installer and is kept. A pinned install keeps only a
+  // tree its checksum validates: anything else (a cache restore, another pin)
+  // is not proven to be what was asked for.
+  const fresh = checksum === undefined &&
+    await statOrNull(treeRoot.path) === null;
   const url = options.url(platform);
   const archive = forPlatform(options.archive, platform);
   const scratch = await makeTempDir();
