@@ -45,6 +45,8 @@ import {
   writeFile,
 } from "./fs.ts";
 import { httpDownload } from "./http.ts";
+import { defaultStateHost } from "./state/store.ts";
+import { withFileMutex } from "./state/mutex.ts";
 import {
   type ExtractOptions,
   extractTarGzip,
@@ -341,46 +343,53 @@ async function moveFileInto(
 }
 
 /**
- * Move the finished tree `partial`, marker included, onto `final`. A rename
- * cannot replace a non-empty directory, so the old tree is first renamed
- * aside, never removed in place: a remove followed by a rename leaves a gap in
- * which another installer's freshly published tree would be deleted. A valid
- * tree already there is kept outright. One that turns out valid once moved
- * aside was just published by another installer, and is moved back; one that
- * cannot be moved aside (Windows, a running binary in it) fails the install.
- * If another installer publishes in the gap anyway, its tree is complete and
- * is kept. When `fresh` (there was no tree when this install began), any tree
- * there now is another installer's, and is kept too.
+ * Move the finished tree `partial`, marker included, onto `final`, holding
+ * `<final>.lock` so no other installer of the same tree checks or moves it in
+ * between. A valid tree already there is kept, and so is any tree when
+ * `fresh` (there was none when this install began: another installer
+ * published it meanwhile). Otherwise the old tree is renamed aside, not
+ * removed in place, the new one renamed in, and only then the old one
+ * removed; a failed rename puts the old one back. An old tree that cannot be
+ * moved aside (Windows, a running binary in it) fails the install. With no
+ * checksum nothing vouches for an existing tree, so a later install replaces
+ * it, and a process reading that tree can miss it for the instant between the
+ * two renames; a pinned tree is never replaced while valid.
  */
-async function moveTreeInto(
+function moveTreeInto(
   partial: string,
   final: AbsolutePath,
   valid: (root: AbsolutePath) => Promise<boolean>,
   fresh: boolean,
 ): Promise<void> {
-  if (await valid(final)) return;
-  if (fresh && await statOrNull(final.path) !== null) return;
-  const aside = absolutePath(`${final.path}.old-${crypto.randomUUID()}`);
-  let movedAside = false;
-  try {
-    await rename(final.path, aside.path);
-    movedAside = true;
-  } catch (error) {
-    if (!isNotFound(error)) throw error;
-  }
-  try {
-    if (movedAside && await valid(aside)) {
-      await rename(aside.path, final.path);
-      movedAside = false;
-      return;
+  const mutex = {
+    host: defaultStateHost,
+    marker: `${final.path}.lock`,
+    scope: "install",
+    subject: `the tree ${final.path}`,
+  };
+  return withFileMutex(mutex, async () => {
+    if (await valid(final)) return;
+    if (fresh && await statOrNull(final.path) !== null) return;
+    const aside = `${final.path}.old-${crypto.randomUUID()}`;
+    let movedAside = false;
+    try {
+      await rename(final.path, aside);
+      movedAside = true;
+    } catch (error) {
+      if (!isNotFound(error)) throw error;
     }
-    await rename(partial, final.path);
-  } catch (error) {
-    // Only another installer can have put a tree here since the move aside.
-    if (await statOrNull(final.path) === null) throw error;
-  } finally {
-    if (movedAside) await remove(aside.path, true).catch(() => {});
-  }
+    try {
+      await rename(partial, final.path);
+    } catch (error) {
+      if (movedAside) {
+        await rename(aside, final.path);
+        movedAside = false;
+      }
+      throw error;
+    } finally {
+      if (movedAside) await remove(aside, true).catch(() => {});
+    }
+  });
 }
 
 /**

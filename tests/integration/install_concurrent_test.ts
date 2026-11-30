@@ -104,3 +104,46 @@ for (const pinned of [true, false]) {
     },
   );
 }
+
+test("installTree waits for the tree's lock, and keeps the valid tree published while it waited", async () => {
+  const archive = await treeArchive();
+  const checksum = await sha256Hex(archive);
+  await withTemp(async (dir) => {
+    // Another installer holds the lock, as it publishes its own tree.
+    await FileTasks.writeText(`${dir}/pkg.lock`, String(Date.now()));
+    const installing = installTree({
+      name: "pkg",
+      destDir: dir,
+      archive: "tar.gz",
+      strip: 1,
+      bins: ["bin/tool"],
+      url: () => "https://example.test/pkg.tar.gz",
+      checksum,
+      download: async (_url, dest) => {
+        await FileTasks.writeBytes(String(dest), archive);
+      },
+    });
+    let finished = false;
+    void installing.then(() => {
+      finished = true;
+    }, () => {});
+    await new Promise((r) => setTimeout(r, 150));
+    // Held off by the lock: nothing published, nothing returned.
+    assertEquals(finished, false);
+    assertEquals(await FileTasks.exists(`${dir}/pkg`), false);
+    await FileTasks.createDirectory(`${dir}/pkg/bin`);
+    await FileTasks.writeText(`${dir}/pkg/bin/tool`, "winner");
+    await FileTasks.writeText(
+      `${dir}/pkg/.zuke-tree.json`,
+      JSON.stringify({ checksum }),
+    );
+    await FileTasks.remove(`${dir}/pkg.lock`);
+    const root = await installing;
+    assertEquals(
+      await FileTasks.readText(String(root("bin", "tool"))),
+      "winner",
+    );
+    const left = (await FileTasks.readDirectory(dir)).map((e) => e.name);
+    assertEquals(left, ["pkg"]);
+  });
+});
