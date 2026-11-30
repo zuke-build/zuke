@@ -147,7 +147,8 @@ export const defaultPrompter: Prompter = {
     return answer === null || answer === "" ? fallback : answer;
   },
   confirm(question: string): boolean {
-    return confirm(question);
+    // Core's prompt, which reads the terminal on Node as well as Deno.
+    return RuntimeTasks.confirm(question);
   },
 };
 

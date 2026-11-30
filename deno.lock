@@ -2448,7 +2448,7 @@
       "packages/cli": {
         "dependencies": [
           "jsr:@zuke/console@^1.1.0",
-          "jsr:@zuke/core@^1.83.0",
+          "jsr:@zuke/core@^1.89.0",
           "jsr:@zuke/gh@^1.6.0"
         ]
       },

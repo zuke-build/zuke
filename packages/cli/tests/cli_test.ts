@@ -789,11 +789,10 @@ test("main uses default host/prompter when omitted", async () => {
   );
 });
 
-test("defaultPrompter wraps prompt/confirm", () => {
+test("defaultPrompter wraps prompt, and confirms through core's prompt", () => {
   assertEquals(typeof defaultPrompter.interactive(), "boolean");
 
   const realPrompt = globalThis.prompt;
-  const realConfirm = globalThis.confirm;
   try {
     globalThis.prompt = () => "typed";
     assertEquals(defaultPrompter.ask("q", "fallback"), "typed");
@@ -802,11 +801,13 @@ test("defaultPrompter wraps prompt/confirm", () => {
     assertEquals(defaultPrompter.ask("q", "fallback"), "fallback");
     globalThis.prompt = () => null;
     assertEquals(defaultPrompter.ask("q", "fallback"), "fallback");
-    globalThis.confirm = () => true;
-    assertEquals(defaultPrompter.confirm("q"), true);
   } finally {
     globalThis.prompt = realPrompt;
-    globalThis.confirm = realConfirm;
+  }
+  // confirm goes through RuntimeTasks.confirm, which works on Node too and
+  // says no without asking when stdin is not a terminal, as in this suite.
+  if (!RuntimeTasks.isTerminal("stdin")) {
+    assertEquals(defaultPrompter.confirm("q"), false);
   }
 });
 
