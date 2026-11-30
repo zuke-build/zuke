@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.12.0](https://github.com/zuke-build/zuke/compare/cli-v2.11.0...cli-v2.12.0) (2026-11-30)
+
+
+### Features
+
+* **core:** install atomically and add RuntimeTasks.confirm; run uv's static build on musl ([#1252](https://github.com/zuke-build/zuke/issues/1252)) ([efb8cad](https://github.com/zuke-build/zuke/commit/efb8cadaae124aeff83cfd3c2025395db616917a))
+
 ## [2.11.0](https://github.com/zuke-build/zuke/compare/cli-v2.10.0...cli-v2.11.0) (2026-11-30)
 
 
