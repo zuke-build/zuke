@@ -13,6 +13,7 @@ import type { DenoHost } from "../src/deno_path.ts";
 import { DENO_PIN, denoReleaseTag, type DenoTarget } from "../src/deno_pin.ts";
 import { NODE_PIN } from "../src/node_pin.ts";
 import {
+  defaultRuntimeSetup,
   denoReleaseOptions,
   nodeTreeOptions,
   provisionDeno,
@@ -22,7 +23,7 @@ import {
   uvReleaseOptions,
 } from "../src/runtime_install.ts";
 import { UV_PIN, type UvPlatform } from "../src/uv_pin.ts";
-import { absolutePath } from "@zuke/core";
+import { absolutePath, RuntimeTasks } from "@zuke/core";
 
 /** A {@link Platform} for `os` and `arch`, as core builds one. */
 function platform(os: OperatingSystem, arch: Architecture): Platform {
@@ -336,4 +337,35 @@ test("provisionUv throws the not-found error when declined or when there is no h
     notFound,
   );
   assertEquals(homeless.uvInstalls, []);
+});
+
+test("the real setup asks through core's prompt, which says no without a terminal", () => {
+  // The suite runs with stdin that is not a terminal (piped or closed), so
+  // nothing is read and the answer is no, on Node as on Deno.
+  if (RuntimeTasks.isTerminal("stdin")) return;
+  assertEquals(defaultRuntimeSetup.interactive(), false);
+  assertEquals(defaultRuntimeSetup.confirm("Install Node?"), false);
+});
+
+test("the real setup asks the terminal check and core's prompt, and returns the answer", () => {
+  const realTerminal = RuntimeTasks.isTerminal;
+  const realConfirm = RuntimeTasks.confirm;
+  const asked: string[] = [];
+  try {
+    for (const answer of [true, false]) {
+      RuntimeTasks.isTerminal = (stream) => stream === "stdin";
+      RuntimeTasks.confirm = (question) => {
+        asked.push(question);
+        return answer;
+      };
+      assertEquals(defaultRuntimeSetup.interactive(), true);
+      assertEquals(defaultRuntimeSetup.confirm("Install Node 26?"), answer);
+    }
+    RuntimeTasks.isTerminal = () => false;
+    assertEquals(defaultRuntimeSetup.interactive(), false);
+  } finally {
+    RuntimeTasks.isTerminal = realTerminal;
+    RuntimeTasks.confirm = realConfirm;
+  }
+  assertEquals(asked, ["Install Node 26?", "Install Node 26?"]);
 });

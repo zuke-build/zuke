@@ -99,8 +99,7 @@ export interface WorkerTasksApi {
   /**
    * The executable to start a worker whose `sdk.command` begins with
    * `program`: for `uv`, the one on `PATH`, else the pinned uv `zuke`
-   * installed, else that uv installed now (see `runtime_install.ts` for when
-   * it asks first); any
+   * installed, else that uv installed now (asking first on a terminal); any
    * other program unchanged. The `zuke` binary hands this to the engine as its
    * `resolveProgram`.
    *

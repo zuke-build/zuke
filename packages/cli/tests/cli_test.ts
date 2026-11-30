@@ -789,11 +789,10 @@ test("main uses default host/prompter when omitted", async () => {
   );
 });
 
-test("defaultPrompter wraps prompt/confirm", () => {
+test("defaultPrompter wraps prompt, and confirms through core's prompt", () => {
   assertEquals(typeof defaultPrompter.interactive(), "boolean");
 
   const realPrompt = globalThis.prompt;
-  const realConfirm = globalThis.confirm;
   try {
     globalThis.prompt = () => "typed";
     assertEquals(defaultPrompter.ask("q", "fallback"), "typed");
@@ -802,12 +801,25 @@ test("defaultPrompter wraps prompt/confirm", () => {
     assertEquals(defaultPrompter.ask("q", "fallback"), "fallback");
     globalThis.prompt = () => null;
     assertEquals(defaultPrompter.ask("q", "fallback"), "fallback");
-    globalThis.confirm = () => true;
-    assertEquals(defaultPrompter.confirm("q"), true);
   } finally {
     globalThis.prompt = realPrompt;
-    globalThis.confirm = realConfirm;
   }
+  // confirm goes through RuntimeTasks.confirm, which works on Node too:
+  // the question is passed on as asked, and its answer returned.
+  const realConfirm = RuntimeTasks.confirm;
+  const asked: string[] = [];
+  try {
+    for (const answer of [true, false]) {
+      RuntimeTasks.confirm = (question) => {
+        asked.push(question);
+        return answer;
+      };
+      assertEquals(defaultPrompter.confirm("Overwrite?"), answer);
+    }
+  } finally {
+    RuntimeTasks.confirm = realConfirm;
+  }
+  assertEquals(asked, ["Overwrite?", "Overwrite?"]);
 });
 
 test("defaultPrompter shows the default in the question, neutralised on a runner", async () => {

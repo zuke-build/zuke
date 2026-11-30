@@ -46,18 +46,17 @@ file there itself — `node build.ts <args>` for a Node project, `deno run -A
 build.ts <args>` for a Deno one, with `--frozen` once a `deno.lock` exists — and
 never the project's `./zuke` launcher. The runtime is the one on `PATH`, else
 the pinned release `zuke` installs (`~/.zuke/node`, `~/.deno/bin`); when neither
-is there it installs that release, checksum-verified. A `zuke` on Deno asks
-first on a terminal; the standalone binary and the npm package run on Node and
-install with a stderr notice, as every `zuke` does without a terminal (CI, an
-MCP client). A Python build whose `sdk.command` runs `uv` gets a pinned uv
-(`~/.zuke/uv`) from the binary the same way, and uv provides Python and the SDK.
-Outside a project, `zuke <target>` reports the unknown command and the missing
-`zuke.json`, and a bare `zuke` prints the usage. The forwarding refuses a
-project whose root directory is owned by another user or is world-writable, and
-one where an ancestor `deno.json`, `deno.jsonc` or `package.json` Deno would
-read is owned by another user (the `safe.directory` rule git applies, since
-discovery runs code the caller never named); the error names what was refused
-and the fix — make the files yours. On Windows the gate is inert.
+is there it offers to install that release, checksum-verified, asking first on a
+terminal and installing with a stderr notice without one (CI, an MCP client). A
+Python build whose `sdk.command` runs `uv` gets a pinned uv (`~/.zuke/uv`) from
+the binary the same way, and uv provides Python and the SDK. Outside a project,
+`zuke <target>` reports the unknown command and the missing `zuke.json`, and a
+bare `zuke` prints the usage. The forwarding refuses a project whose root
+directory is owned by another user or is world-writable, and one where an
+ancestor `deno.json`, `deno.jsonc` or `package.json` Deno would read is owned by
+another user (the `safe.directory` rule git applies, since discovery runs code
+the caller never named); the error names what was refused and the fix — make the
+files yours. On Windows the gate is inert.
 
 The CLI is self-describing: `zuke --help` prints the usage grammar plus the
 build's live targets and parameters, so an agent discovers the real command

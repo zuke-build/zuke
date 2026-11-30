@@ -6,10 +6,9 @@
  *
  * A build file runs on Node or on Deno. When `zuke` finds neither the one on
  * `PATH` nor the pinned release it installed before, it offers to install the
- * pinned release itself. A `zuke` on Deno asks first on a terminal; one on
- * Node (the standalone binary, the npm package) has no `confirm` to ask with
- * yet, so it installs and says so on stderr, as every `zuke` does with no
- * terminal to ask on (CI, a pipe, an MCP client). The
+ * pinned release itself: on a terminal it asks first, on Node (the standalone
+ * binary, the npm package) as on Deno, and with no terminal to ask on (CI, a
+ * pipe, an MCP client) it installs and says so on stderr. The
  * download is verified against the SHA-256 pinned in `node_pin.ts` or
  * `deno_pin.ts` before anything is unpacked, by core's `installTree` and
  * `installRelease`.
@@ -187,12 +186,9 @@ export type UvSetup = ConsentSetup & Pick<RuntimeSetup, "installUv">;
 
 /** The real {@link RuntimeSetup}: the terminal, stderr and core's installers. */
 export const defaultRuntimeSetup: RuntimeSetup = {
-  // shortcut: Node has no global confirm, so a CLI on Node installs with a
-  // notice instead of asking; ask there once core exports its line reader.
-  interactive: () =>
-    RuntimeTasks.isTerminal("stdin") &&
-    typeof globalThis.confirm === "function",
-  confirm: (question) => confirm(question),
+  interactive: () => RuntimeTasks.isTerminal("stdin"),
+  // Core's prompt reads the terminal on Node as well as Deno.
+  confirm: (question) => RuntimeTasks.confirm(question),
   notice: (line) => output.error(line),
   installNode: async (root) => {
     await installTree(nodeTreeOptions(root, hostPlatform()));
