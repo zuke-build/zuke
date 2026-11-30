@@ -22,9 +22,11 @@ import { createNew, mkdirRecursive, readDir, remove, rename } from "../fs.ts";
 import {
   isAlreadyExists,
   isNotFound,
+  isPermissionDenied,
   readTextOrNull,
   writeTextEnsuringDir,
 } from "../internal.ts";
+import { hostOs } from "../host.ts";
 
 /** The result of a {@link StateStore.putRun} compare-and-swap write. */
 export type PutResult =
@@ -156,6 +158,9 @@ export const defaultStateHost: StateHost = {
       return true;
     } catch (error) {
       if (isAlreadyExists(error)) return false;
+      // Windows refuses to open a marker its holder is deleting (EPERM until
+      // the delete completes): that is contention too, not a failure.
+      if (hostOs() === "windows" && isPermissionDenied(error)) return false;
       throw error;
     }
   },
