@@ -41,6 +41,7 @@ import {
   mkdirRecursive,
   readFile,
   remove,
+  rename,
   writeFile,
 } from "./fs.ts";
 import { httpDownload } from "./http.ts";
@@ -303,6 +304,33 @@ async function verifyChecksum(
   }
 }
 
+/** A sibling path of `path` for building its replacement, unique per call. */
+function partialPath(path: string): string {
+  return `${path}.partial-${crypto.randomUUID()}`;
+}
+
+/**
+ * Move the finished `partial` onto `final`. If a valid copy is already there
+ * (another process won the race) it is kept and `partial` is left for the
+ * caller to discard; a failed move (Windows refuses to replace a running exe)
+ * is forgiven only in that case, and rethrown otherwise. `clear` removes the old
+ * entry first, for a directory, which a rename cannot replace.
+ */
+async function moveInto(
+  partial: string,
+  final: string,
+  valid: () => Promise<boolean>,
+  clear: boolean,
+): Promise<void> {
+  if (await valid()) return;
+  try {
+    if (clear) await remove(final, true).catch(() => {});
+    await rename(partial, final);
+  } catch (error) {
+    if (!await valid()) throw error;
+  }
+}
+
 /**
  * Download and install a release binary, returning its {@link AbsolutePath}.
  * The path is ready to hand to a wrapper's `.toolPath(...)` (or `CmdTasks`).
@@ -340,46 +368,50 @@ export async function installRelease(
   const url = options.url(platform);
   await mkdirRecursive(String(dir));
 
-  if (archive !== "raw") {
-    const scratch = await makeTempDir();
-    try {
-      const archivePath = `${scratch}/download.${archive}`;
-      await download(url, archivePath);
-      if (checksum !== undefined) {
-        await verifyChecksum(
-          options.name,
-          await readFile(archivePath),
-          checksum,
-        );
-      }
-      const unpacked = `${scratch}/unpacked`;
-      await EXTRACTORS[archive](archivePath, unpacked);
-      const inArchive = forPlatform(
-        options.binaryPath ?? options.name,
-        platform,
-      );
-      await copyFile(`${unpacked}/${inArchive}`, String(target));
-    } finally {
-      await remove(scratch, true);
-    }
-  } else {
-    await download(url, target);
-    if (checksum !== undefined) {
+  // Build the binary beside the target and rename it in, so an interrupted
+  // install never leaves a partial file at the final path.
+  const partial = partialPath(String(target));
+  try {
+    if (archive !== "raw") {
+      const scratch = await makeTempDir();
       try {
-        await verifyChecksum(
-          options.name,
-          await readFile(String(target)),
-          checksum,
+        const archivePath = `${scratch}/download.${archive}`;
+        await download(url, archivePath);
+        if (checksum !== undefined) {
+          await verifyChecksum(
+            options.name,
+            await readFile(archivePath),
+            checksum,
+          );
+        }
+        const unpacked = `${scratch}/unpacked`;
+        await EXTRACTORS[archive](archivePath, unpacked);
+        const inArchive = forPlatform(
+          options.binaryPath ?? options.name,
+          platform,
         );
-      } catch (error) {
-        // Don't leave an unverified binary on disk to be picked up later.
-        await remove(String(target), false).catch(() => {});
-        throw error;
+        await copyFile(`${unpacked}/${inArchive}`, partial);
+      } finally {
+        await remove(scratch, true);
+      }
+    } else {
+      await download(url, partial);
+      if (checksum !== undefined) {
+        await verifyChecksum(options.name, await readFile(partial), checksum);
       }
     }
+    if (!onWindows) await chmod(partial, 0o755);
+    await moveInto(
+      partial,
+      String(target),
+      async () =>
+        checksum !== undefined &&
+        await cachedInstall(target, checksum, archive === "raw"),
+      false,
+    );
+  } finally {
+    await remove(partial, true).catch(() => {});
   }
-
-  if (!onWindows) await chmod(String(target), 0o755);
   // Record the checksum and the installed binary's own hash, so a later run can
   // skip the download only when the binary on disk still matches.
   if (checksum !== undefined) await writeMarker(target, checksum);
@@ -503,6 +535,7 @@ export async function installTree(
   const url = options.url(platform);
   const archive = forPlatform(options.archive, platform);
   const scratch = await makeTempDir();
+  const partial = partialPath(String(treeRoot));
   try {
     const archivePath = `${scratch}/download.${archive}`;
     await download(url, archivePath);
@@ -513,23 +546,32 @@ export async function installTree(
         checksum,
       );
     }
-    // Clear any stale or partial prior tree before unpacking a fresh one, so a
-    // re-install never collides with leftover files (or symlinks).
-    await remove(String(treeRoot), true).catch(() => {});
-    await mkdirRecursive(String(treeRoot));
-    await EXTRACTORS[archive](archivePath, treeRoot, { strip: options.strip });
+    // Unpack beside the final tree and swap it in, so an interrupted install
+    // never leaves a partial tree at the final path.
+    await mkdirRecursive(partial);
+    await EXTRACTORS[archive](archivePath, partial, { strip: options.strip });
+    // Extraction keeps the archive's mode bits; the declared bins are a
+    // fallback for an archive that ships them without the executable bit,
+    // skipped for a Windows target, whose `.exe`/`.cmd` bins need no POSIX mode
+    // (mirrors installRelease, and keeps the skip branch testable via `platform`).
+    if (platform.os !== "windows") {
+      for (const bin of bins) {
+        await chmod(`${partial}/${bin}`, 0o755);
+      }
+    }
+    // The old tree goes first: a rename cannot replace a non-empty directory.
+    await moveInto(
+      partial,
+      String(treeRoot),
+      async () =>
+        checksum !== undefined && await cachedTree(treeRoot, checksum, bins),
+      true,
+    );
   } finally {
     await remove(scratch, true);
+    await remove(partial, true).catch(() => {});
   }
 
-  // Extraction keeps the archive's mode bits; the declared bins are a fallback
-  // for an archive that ships them without the executable bit — skipped for a Windows target, whose `.exe`/`.cmd` bins need no POSIX mode
-  // (mirrors installRelease, and keeps the skip branch testable via `platform`).
-  if (platform.os !== "windows") {
-    for (const bin of bins) {
-      await chmod(String(treeRoot(...bin.split("/"))), 0o755);
-    }
-  }
   if (checksum !== undefined) {
     await writeFile(
       treeMarkerPath(treeRoot),

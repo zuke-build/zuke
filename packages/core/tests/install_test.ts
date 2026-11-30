@@ -645,3 +645,67 @@ test("installRelease reports a clear error when a resolver has no checksum for t
     assertEquals(err.message.includes("linux/x86_64"), true); // names the platform
   });
 });
+
+/** The names in a directory, sorted. */
+async function names(dir: string): Promise<string[]> {
+  return (await FileTasks.readDirectory(dir)).map((e) => e.name).sort();
+}
+
+test("installRelease (raw) leaves nothing behind when the download is interrupted", async () => {
+  await withTemp(async (dir) => {
+    await assertRejects(() =>
+      installRelease({
+        name: "cut",
+        destDir: dir,
+        url: () => "https://example.com/cut",
+        download: async (_url, dest) => {
+          await FileTasks.writeBytes(String(dest), new Uint8Array(3));
+          throw new Error("connection reset");
+        },
+      })
+    );
+    assertEquals(await names(dir), []);
+  });
+});
+
+test("installRelease (tar.gz) leaves nothing behind when extraction is interrupted", async () => {
+  await withTemp(async (dir) => {
+    await assertRejects(() =>
+      installRelease({
+        name: "cut",
+        destDir: dir,
+        archive: "tar.gz",
+        url: () => "https://example.com/cut.tar.gz",
+        download: fakeDownload("not a gzip stream"),
+      })
+    );
+    assertEquals(await names(dir), []);
+  });
+});
+
+test("installRelease keeps a valid install that appears before the rename", async () => {
+  await withTemp(async (dir) => {
+    const body = "#!/bin/sh\necho hi\n";
+    const checksum = await sha256Hex(body);
+    const bin = await installRelease({
+      name: "raced",
+      destDir: dir,
+      url: () => "https://example.com/raced",
+      checksum,
+      download: async (_url, dest) => {
+        await FileTasks.writeText(String(dest), body);
+        // Another process finishes the same install while this one downloads.
+        await FileTasks.writeText(`${dir}/raced${EXE}`, body);
+        await FileTasks.writeText(
+          `${dir}/raced${EXE}.install.json`,
+          JSON.stringify({ checksum, binary: checksum }),
+        );
+      },
+    });
+    assertEquals(await FileTasks.readText(String(bin)), body);
+    assertEquals(await names(dir), [
+      `raced${EXE}`,
+      `raced${EXE}.install.json`,
+    ]);
+  });
+});

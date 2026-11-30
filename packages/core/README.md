@@ -5577,6 +5577,11 @@ interface RuntimeTasksApi
     Make `path` the process's working directory.
   isTerminal(stream: StandardStream): boolean
     Whether `stream` is connected to a terminal.
+  confirm(question: string): boolean
+    Ask `question` with a ` [y/N]` hint and return whether the answer was `y`
+    or `yes` (any case). Anything else, and the end of input, is `false`.
+    Only for a stdin that is a terminal: the caller checks
+    `isTerminal("stdin")` first. The question is shown as given.
   exit(code: number): never
     End the process with exit `code`.
 

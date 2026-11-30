@@ -351,3 +351,90 @@ test("installTree (tar.xz) refuses an archive with a path-traversal entry", asyn
     assertEquals(await FileTasks.stat(`${dir}/escape`).catch(() => null), null);
   });
 });
+
+/** The names in a directory, sorted. */
+async function names(dir: string): Promise<string[]> {
+  return (await FileTasks.readDirectory(dir)).map((e) => e.name).sort();
+}
+
+test("installTree replaces an old tree cleanly and leaves no temporary directory", async () => {
+  await withTemp(async (dir) => {
+    await FileTasks.createDirectory(`${dir}/node`);
+    await FileTasks.writeText(`${dir}/node/stale.txt`, "old");
+    await installTree({
+      name: "node",
+      destDir: dir,
+      archive: "tar.gz",
+      strip: 1,
+      url: () => "https://example.com/node.tar.gz",
+      download: fakeDownload(await nodeTarball()),
+    });
+    assertEquals(await FileTasks.exists(`${dir}/node/stale.txt`), false);
+    assertEquals(await FileTasks.exists(`${dir}/node/bin/node`), true);
+    assertEquals(await names(dir), ["node"]);
+  });
+});
+
+test("installTree leaves the old tree and no litter when extraction is interrupted", async () => {
+  await withTemp(async (dir) => {
+    await FileTasks.createDirectory(`${dir}/node`);
+    await FileTasks.writeText(`${dir}/node/keep.txt`, "old");
+    await assertRejects(() =>
+      installTree({
+        name: "node",
+        destDir: dir,
+        archive: "tar.gz",
+        url: () => "https://example.com/node.tar.gz",
+        download: fakeDownload(enc("not a gzip stream")),
+      })
+    );
+    assertEquals(await FileTasks.readText(`${dir}/node/keep.txt`), "old");
+    assertEquals(await names(dir), ["node"]);
+  });
+});
+
+test("installTree leaves nothing at the final path when the first install is interrupted", async () => {
+  await withTemp(async (dir) => {
+    await assertRejects(() =>
+      installTree({
+        name: "node",
+        destDir: dir,
+        archive: "tar.gz",
+        url: () => "https://example.com/node.tar.gz",
+        download: fakeDownload(enc("not a gzip stream")),
+      })
+    );
+    assertEquals(await names(dir), []);
+  });
+});
+
+test("installTree keeps a valid install that appears before the swap", async () => {
+  await withTemp(async (dir) => {
+    const bytes = await nodeTarball();
+    const checksum = await sha256Hex(bytes);
+    const root = await installTree({
+      name: "node",
+      destDir: dir,
+      archive: "tar.gz",
+      strip: 1,
+      bins: ["bin/node"],
+      checksum,
+      url: () => "https://example.com/node.tar.gz",
+      download: async (_url, dest) => {
+        await FileTasks.writeBytes(String(dest), bytes);
+        // Another process finishes the same install while this one downloads.
+        await FileTasks.createDirectory(`${dir}/node/bin`);
+        await FileTasks.writeText(`${dir}/node/bin/node`, "winner");
+        await FileTasks.writeText(
+          `${dir}/node.tree.json`,
+          JSON.stringify({ checksum }),
+        );
+      },
+    });
+    assertEquals(
+      await FileTasks.readText(String(root("bin", "node"))),
+      "winner",
+    );
+    assertEquals(await names(dir), ["node", "node.tree.json"]);
+  });
+});

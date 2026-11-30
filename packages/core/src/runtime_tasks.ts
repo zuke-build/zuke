@@ -15,6 +15,7 @@ import process from "node:process";
 import { userId } from "./fs.ts";
 import { archName, type HostOs, hostOs } from "./host.ts";
 import type { PathLike } from "./path.ts";
+import { promptLine } from "./stdio.ts";
 import {
   mainModule,
   programArgs,
@@ -64,11 +65,33 @@ export interface RuntimeTasksApi {
   isTerminal(stream: StandardStream): boolean;
 
   /**
+   * Ask `question` with a ` [y/N]` hint and return whether the answer was `y`
+   * or `yes` (any case). Anything else, and the end of input, is `false`.
+   * Only for a stdin that is a terminal: the caller checks
+   * `isTerminal("stdin")` first. The question is shown as given.
+   */
+  confirm(question: string): boolean;
+
+  /**
    * End the process with exit `code`.
    *
    * @throws {RangeError} when `code` is not an integer.
    */
   exit(code: number): never;
+}
+
+/** Whether a typed `answer` (or `null` at the end of input) is a yes. */
+export function isYes(answer: string | null): boolean {
+  const word = answer?.trim().toLowerCase();
+  return word === "y" || word === "yes";
+}
+
+/** Ask `question` through `ask` (a seam for the terminal) and parse the answer. */
+export function confirmWith(
+  ask: (message: string) => string | null,
+  question: string,
+): boolean {
+  return isYes(ask(`${question} [y/N]`));
 }
 
 /** Facts about the running process, on whichever runtime it is. */
@@ -111,6 +134,10 @@ export const RuntimeTasks: RuntimeTasksApi = {
 
   isTerminal(stream: StandardStream): boolean {
     return process[stream].isTTY === true;
+  },
+
+  confirm(question: string): boolean {
+    return confirmWith(promptLine, question);
   },
 
   exit(code: number): never {

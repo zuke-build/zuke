@@ -4,7 +4,7 @@
 import { test } from "../../../tests/_testing.ts";
 import { assertEquals } from "../../../tests/_assert.ts";
 import { EnvTasks } from "../src/env.ts";
-import { RuntimeTasks } from "../src/runtime_tasks.ts";
+import { confirmWith, isYes, RuntimeTasks } from "../src/runtime_tasks.ts";
 import { FileTasks, ProcessTasks } from "../mod.ts";
 import { withTempCwd } from "../../../tests/_temp.ts";
 import { EVAL } from "../../../tests/_eval.ts";
@@ -73,4 +73,25 @@ test({
   fn: () => {
     assertEquals(EnvTasks.get("PATH"), undefined);
   },
+});
+
+test("isYes accepts y and yes in any case, trimmed, and nothing else", () => {
+  for (const yes of ["y", "Y", "yes", " YES \n"]) {
+    assertEquals(isYes(yes), true);
+  }
+  for (const no of ["", "n", "no", "yep", "ye", null]) {
+    assertEquals(isYes(no), false);
+  }
+});
+
+test("confirmWith asks the question with a [y/N] hint and parses the answer", () => {
+  const asked: string[] = [];
+  const answering = (answer: string | null) => (message: string) => {
+    asked.push(message);
+    return answer;
+  };
+  assertEquals(confirmWith(answering("y"), "Install?"), true);
+  assertEquals(confirmWith(answering(""), "Install?"), false);
+  assertEquals(confirmWith(answering(null), "Install?"), false);
+  assertEquals(asked, ["Install? [y/N]", "Install? [y/N]", "Install? [y/N]"]);
 });
