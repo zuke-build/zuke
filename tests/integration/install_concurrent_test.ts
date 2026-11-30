@@ -9,13 +9,13 @@
  */
 
 import { test } from "../_testing.ts";
+import { treeArchive } from "../_tree_archive.ts";
 import { assertEquals } from "../_assert.ts";
 import { FileTasks } from "../../packages/core/mod.ts";
 import {
   installRelease,
   installTree,
 } from "../../packages/core/src/install.ts";
-import { gzip, tar } from "../../packages/core/src/compression.ts";
 import { sha256Hex } from "../../packages/core/src/internal.ts";
 import { withTemp } from "../_temp.ts";
 
@@ -40,19 +40,6 @@ test("two concurrent installRelease calls leave one valid binary", async () => {
     assertEquals(left.filter((n) => n.includes(".partial-")), []);
   });
 });
-
-/** A tar.gz of a tool's tree, under one top directory as release archives are. */
-async function treeArchive(): Promise<Uint8Array> {
-  const encoder = new TextEncoder();
-  const enc = (text: string) => encoder.encode(text);
-  const files = Array.from({ length: 60 }, (_, i) => ({
-    name: `pkg-1.0/lib/f${i}`,
-    data: enc(`file ${i}\n`),
-  }));
-  return await gzip(
-    tar([{ name: "pkg-1.0/bin/tool", data: enc("#!/bin/sh\n") }, ...files]),
-  );
-}
 
 for (const pinned of [true, false]) {
   test(

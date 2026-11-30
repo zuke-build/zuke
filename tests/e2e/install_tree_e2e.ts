@@ -9,25 +9,13 @@
  */
 
 import { test } from "../_testing.ts";
+import { treeArchive } from "../_tree_archive.ts";
 import { assertEquals } from "../_assert.ts";
 import { withTemp } from "../_temp.ts";
-import { FileTasks, gzip, sha256Hex, tar } from "../../packages/core/mod.ts";
+import { FileTasks, sha256Hex } from "../../packages/core/mod.ts";
 import { spawnFixture } from "./_harness.ts";
 
 const FIXTURE = new URL("./fixtures/install_tree_worker.ts", import.meta.url);
-
-/** A tool's tree under one top directory, as release archives ship it. */
-async function treeArchive(): Promise<Uint8Array> {
-  const encoder = new TextEncoder();
-  const files = Array.from({ length: 60 }, (_, i) => ({
-    name: `pkg-1.0/lib/f${i}`,
-    data: encoder.encode(`file ${i}\n`),
-  }));
-  return await gzip(tar([
-    { name: "pkg-1.0/bin/tool", data: encoder.encode("#!/bin/sh\n") },
-    ...files,
-  ]));
-}
 
 for (const pinned of [true, false]) {
   test(

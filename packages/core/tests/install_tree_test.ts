@@ -3,7 +3,11 @@
 
 import { FileTasks, RuntimeTasks } from "../mod.ts";
 import { test } from "../../../tests/_testing.ts";
-import { assertEquals, assertRejects } from "../../../tests/_assert.ts";
+import {
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "../../../tests/_assert.ts";
 import { type DownloadFn, installTree } from "../src/install.ts";
 import { gzip, tar, type TarEntry } from "../src/compression.ts";
 import { sha256Hex } from "../src/internal.ts";
@@ -467,6 +471,40 @@ test("a pinned installTree replaces a tree with no valid marker that appears whi
     assertEquals(
       await FileTasks.exists(String(root(".zuke-tree.json"))),
       true,
+    );
+  });
+});
+
+test("a pinned installTree replaces a tree installed under another checksum meanwhile", async () => {
+  await withTemp(async (dir) => {
+    const bytes = await nodeTarball();
+    const checksum = await sha256Hex(bytes);
+    const root = await installTree({
+      name: "node",
+      destDir: dir,
+      archive: "tar.gz",
+      strip: 1,
+      bins: ["bin/node"],
+      checksum,
+      url: () => "https://example.com/node.tar.gz",
+      download: async (_url, dest) => {
+        await FileTasks.writeBytes(String(dest), bytes);
+        // A concurrent install of another pin publishes its own valid tree.
+        await FileTasks.createDirectory(`${dir}/node/bin`);
+        await FileTasks.writeText(`${dir}/node/bin/node`, "other pin");
+        await FileTasks.writeText(
+          `${dir}/node/.zuke-tree.json`,
+          JSON.stringify({ checksum: "0".repeat(64) }),
+        );
+      },
+    });
+    assertEquals(
+      (await FileTasks.readText(String(root("bin", "node")))) === "other pin",
+      false,
+    );
+    assertStringIncludes(
+      await FileTasks.readText(String(root(".zuke-tree.json"))),
+      checksum,
     );
   });
 });
