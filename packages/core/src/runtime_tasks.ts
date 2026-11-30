@@ -66,9 +66,10 @@ export interface RuntimeTasksApi {
 
   /**
    * Ask `question` with a ` [y/N]` hint and return whether the answer was `y`
-   * or `yes` (any case). Anything else, and the end of input, is `false`.
-   * Only for a stdin that is a terminal: the caller checks
-   * `isTerminal("stdin")` first. The question is shown as given.
+   * or `yes` (any case). Anything else, and the end of input, is `false`. When
+   * stdin is not a terminal nothing is asked and the answer is `false`, on
+   * every runtime, so piped input is never taken as consent. The question is
+   * shown as given.
    */
   confirm(question: string): boolean;
 
@@ -86,12 +87,16 @@ export function isYes(answer: string | null): boolean {
   return word === "y" || word === "yes";
 }
 
-/** Ask `question` through `ask` (a seam for the terminal) and parse the answer. */
+/**
+ * Ask `question` through `ask` (a seam for the terminal) and parse the answer;
+ * `false` without asking when `terminal` is false.
+ */
 export function confirmWith(
+  terminal: boolean,
   ask: (message: string) => string | null,
   question: string,
 ): boolean {
-  return isYes(ask(`${question} [y/N]`));
+  return terminal && isYes(ask(`${question} [y/N]`));
 }
 
 /** Facts about the running process, on whichever runtime it is. */
@@ -137,7 +142,11 @@ export const RuntimeTasks: RuntimeTasksApi = {
   },
 
   confirm(question: string): boolean {
-    return confirmWith(promptLine, question);
+    return confirmWith(
+      RuntimeTasks.isTerminal("stdin"),
+      promptLine,
+      question,
+    );
   },
 
   exit(code: number): never {

@@ -90,8 +90,28 @@ test("confirmWith asks the question with a [y/N] hint and parses the answer", ()
     asked.push(message);
     return answer;
   };
-  assertEquals(confirmWith(answering("y"), "Install?"), true);
-  assertEquals(confirmWith(answering(""), "Install?"), false);
-  assertEquals(confirmWith(answering(null), "Install?"), false);
+  assertEquals(confirmWith(true, answering("y"), "Install?"), true);
+  assertEquals(confirmWith(true, answering(""), "Install?"), false);
+  assertEquals(confirmWith(true, answering(null), "Install?"), false);
   assertEquals(asked, ["Install? [y/N]", "Install? [y/N]", "Install? [y/N]"]);
+});
+
+test("confirmWith says no without asking when stdin is not a terminal", () => {
+  let asked = 0;
+  // A piped "y" would be read as consent on Node; without a terminal it never is.
+  assertEquals(
+    confirmWith(false, () => {
+      asked++;
+      return "y";
+    }, "Install?"),
+    false,
+  );
+  assertEquals(asked, 0);
+});
+
+test("RuntimeTasks.confirm says no when stdin is not a terminal", () => {
+  // The suite runs with stdin that is not a terminal (piped or closed), so
+  // this neither blocks nor reads anything.
+  if (RuntimeTasks.isTerminal("stdin")) return;
+  assertEquals(RuntimeTasks.confirm("Install?"), false);
 });

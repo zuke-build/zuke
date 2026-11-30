@@ -51,8 +51,18 @@ import {
   extractTarXz,
   extractZip,
 } from "./compression.ts";
-import { type AbsolutePath, type PathLike, resolveDir } from "./path.ts";
-import { readFileOrNull, sha256Hex, statOrNull } from "./internal.ts";
+import {
+  type AbsolutePath,
+  absolutePath,
+  type PathLike,
+  resolveDir,
+} from "./path.ts";
+import {
+  isNotFound,
+  readFileOrNull,
+  sha256Hex,
+  statOrNull,
+} from "./internal.ts";
 import {
   type Architecture,
   hostArch,
@@ -310,24 +320,66 @@ function partialPath(path: string): string {
 }
 
 /**
- * Move the finished `partial` onto `final`. If a valid copy is already there
- * (another process won the race) it is kept and `partial` is left for the
- * caller to discard; a failed move (Windows refuses to replace a running exe)
- * is forgiven only in that case, and rethrown otherwise. `clear` removes the old
- * entry first, for a directory, which a rename cannot replace.
+ * Move the finished binary `partial` onto `final`. A rename replaces a file
+ * atomically, so a reader sees the old binary or the new one, never a
+ * partial. If a valid copy is already there (another process won the race) it
+ * is kept and `partial` is left for the caller to discard; a failed move
+ * (Windows refuses to replace a running exe) is forgiven only in that case,
+ * and rethrown otherwise.
  */
-async function moveInto(
+async function moveFileInto(
   partial: string,
   final: string,
   valid: () => Promise<boolean>,
-  clear: boolean,
 ): Promise<void> {
   if (await valid()) return;
   try {
-    if (clear) await remove(final, true).catch(() => {});
     await rename(partial, final);
   } catch (error) {
     if (!await valid()) throw error;
+  }
+}
+
+/**
+ * Move the finished tree `partial`, marker included, onto `final`. A rename
+ * cannot replace a non-empty directory, so the old tree is first renamed
+ * aside, never removed in place: a remove followed by a rename leaves a gap in
+ * which another installer's freshly published tree would be deleted. A valid
+ * tree already there is kept outright. One that turns out valid once moved
+ * aside was just published by another installer, and is moved back; one that
+ * cannot be moved aside (Windows, a running binary in it) fails the install.
+ * If another installer publishes in the gap anyway, its tree is complete and
+ * is kept. When `fresh` (there was no tree when this install began), any tree
+ * there now is another installer's, and is kept too.
+ */
+async function moveTreeInto(
+  partial: string,
+  final: AbsolutePath,
+  valid: (root: AbsolutePath) => Promise<boolean>,
+  fresh: boolean,
+): Promise<void> {
+  if (await valid(final)) return;
+  if (fresh && await statOrNull(final.path) !== null) return;
+  const aside = absolutePath(`${final.path}.old-${crypto.randomUUID()}`);
+  let movedAside = false;
+  try {
+    await rename(final.path, aside.path);
+    movedAside = true;
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
+  }
+  try {
+    if (movedAside && await valid(aside)) {
+      await rename(aside.path, final.path);
+      movedAside = false;
+      return;
+    }
+    await rename(partial, final.path);
+  } catch (error) {
+    // Only another installer can have put a tree here since the move aside.
+    if (await statOrNull(final.path) === null) throw error;
+  } finally {
+    if (movedAside) await remove(aside.path, true).catch(() => {});
   }
 }
 
@@ -401,13 +453,12 @@ export async function installRelease(
       }
     }
     if (!onWindows) await chmod(partial, 0o755);
-    await moveInto(
+    await moveFileInto(
       partial,
       String(target),
       async () =>
         checksum !== undefined &&
         await cachedInstall(target, checksum, archive === "raw"),
-      false,
     );
   } finally {
     await remove(partial, true).catch(() => {});
@@ -418,9 +469,13 @@ export async function installRelease(
   return target;
 }
 
-/** The marker file recording the checksum an installed tree satisfied. */
+/**
+ * The marker file recording the checksum an installed tree satisfied. It lives
+ * inside the tree, so a tree and its marker land, move aside and disappear in
+ * one rename: a tree is never seen without the marker it was installed with.
+ */
 function treeMarkerPath(treeRoot: AbsolutePath): string {
-  return `${String(treeRoot)}.tree.json`;
+  return String(treeRoot(".zuke-tree.json"));
 }
 
 /**
@@ -532,6 +587,9 @@ export async function installTree(
     return treeRoot;
   }
 
+  // A tree that appears while this one downloads was published by another
+  // installer, so it is kept even with no checksum to vouch for it.
+  const fresh = await statOrNull(treeRoot.path) === null;
   const url = options.url(platform);
   const archive = forPlatform(options.archive, platform);
   const scratch = await makeTempDir();
@@ -559,24 +617,24 @@ export async function installTree(
         await chmod(`${partial}/${bin}`, 0o755);
       }
     }
-    // The old tree goes first: a rename cannot replace a non-empty directory.
-    await moveInto(
+    // The marker goes in with the tree, so the tree is valid the moment it
+    // lands and no other installer mistakes it for a stale one.
+    if (checksum !== undefined) {
+      await writeFile(
+        treeMarkerPath(absolutePath(partial)),
+        `${JSON.stringify({ checksum })}\n`,
+      );
+    }
+    await moveTreeInto(
       partial,
-      String(treeRoot),
-      async () =>
-        checksum !== undefined && await cachedTree(treeRoot, checksum, bins),
-      true,
+      treeRoot,
+      async (root) =>
+        checksum !== undefined && await cachedTree(root, checksum, bins),
+      fresh,
     );
   } finally {
     await remove(scratch, true);
     await remove(partial, true).catch(() => {});
-  }
-
-  if (checksum !== undefined) {
-    await writeFile(
-      treeMarkerPath(treeRoot),
-      `${JSON.stringify({ checksum })}\n`,
-    );
   }
   return treeRoot;
 }

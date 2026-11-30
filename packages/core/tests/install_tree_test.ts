@@ -195,7 +195,7 @@ test("installTree re-installs on a missing bin or a corrupt marker", async () =>
     await installTree(spec);
     assertEquals(counter.calls, 2);
     // A corrupt marker is treated as no marker → re-install again.
-    await FileTasks.writeText(`${String(root)}.tree.json`, "not json{");
+    await FileTasks.writeText(String(root(".zuke-tree.json")), "not json{");
     await installTree(spec);
     assertEquals(counter.calls, 3);
   });
@@ -279,9 +279,10 @@ test("installTree without a checksum downloads every time and writes no marker",
     await installTree(spec);
     assertEquals(counter.calls, 2); // no checksum → no cache
     assertEquals(
-      await FileTasks.stat(`${String(root)}.tree.json`).then(() => true).catch(
-        () => false,
-      ),
+      await FileTasks.stat(String(root(".zuke-tree.json"))).then(() => true)
+        .catch(
+          () => false,
+        ),
       false, // no marker recorded without a checksum
     );
   });
@@ -426,7 +427,7 @@ test("installTree keeps a valid install that appears before the swap", async () 
         await FileTasks.createDirectory(`${dir}/node/bin`);
         await FileTasks.writeText(`${dir}/node/bin/node`, "winner");
         await FileTasks.writeText(
-          `${dir}/node.tree.json`,
+          `${dir}/node/.zuke-tree.json`,
           JSON.stringify({ checksum }),
         );
       },
@@ -435,6 +436,6 @@ test("installTree keeps a valid install that appears before the swap", async () 
       await FileTasks.readText(String(root("bin", "node"))),
       "winner",
     );
-    assertEquals(await names(dir), ["node", "node.tree.json"]);
+    assertEquals(await names(dir), ["node"]);
   });
 });

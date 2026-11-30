@@ -378,7 +378,8 @@ function isForbiddenPath(name: string): boolean {
 
 /**
  * Whether `name` (normalised) is an install marker — `<bin>.install.json`,
- * `<tree>.tree.json` or `.zuke-npm-tool.json` — the local record that lets an
+ * a tree's `.zuke-tree.json` (or the `<tree>.tree.json` older installs wrote
+ * beside it) or `.zuke-npm-tool.json` — the local record that lets an
  * install skip its download. A marker is evidence only when this machine wrote
  * it after verifying the download, so one is never archived, and one in an
  * archive is refused: restored beside a swapped binary it would vouch for it.
@@ -388,7 +389,7 @@ function isInstallMarker(name: string): boolean {
   const base = name.slice(name.lastIndexOf("/") + 1).toLowerCase()
     .replace(/[. ]+$/, "");
   return base.endsWith(".install.json") || base.endsWith(".tree.json") ||
-    base === ".zuke-npm-tool.json";
+    base === ".zuke-tree.json" || base === ".zuke-npm-tool.json";
 }
 
 /**
