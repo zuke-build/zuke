@@ -61,6 +61,7 @@ import {
 } from "./path.ts";
 import {
   isNotFound,
+  messageOf,
   readFileOrNull,
   sha256Hex,
   statOrNull,
@@ -350,16 +351,19 @@ async function moveFileInto(
  * installer published it meanwhile). Otherwise the old tree is renamed aside, not
  * removed in place, the new one renamed in, and only then the old one
  * removed; a failed rename puts the old one back. An old tree that cannot be
- * moved aside (Windows, a running binary in it) fails the install. With no
+ * moved aside (Windows, a running binary in it) fails the install. If both
+ * the publish and the move back fail, the old tree is kept aside and the error
+ * names where. `move` is the rename, injectable for tests. With no
  * checksum nothing vouches for an existing tree, so a later install replaces
  * it, and a process reading that tree can miss it for the instant between the
  * two renames; a pinned tree is never replaced while valid.
  */
-function moveTreeInto(
+export function moveTreeInto(
   partial: string,
   final: AbsolutePath,
   valid: (root: AbsolutePath) => Promise<boolean>,
   fresh: boolean,
+  move: (from: string, to: string) => Promise<void> = rename,
 ): Promise<void> {
   const mutex = {
     host: defaultStateHost,
@@ -373,22 +377,31 @@ function moveTreeInto(
     const aside = `${final.path}.old-${crypto.randomUUID()}`;
     let movedAside = false;
     try {
-      await rename(final.path, aside);
+      await move(final.path, aside);
       movedAside = true;
     } catch (error) {
       if (!isNotFound(error)) throw error;
     }
     try {
-      await rename(partial, final.path);
+      await move(partial, final.path);
     } catch (error) {
       if (movedAside) {
-        await rename(aside, final.path);
-        movedAside = false;
+        try {
+          await move(aside, final.path);
+        } catch (restore) {
+          // The old tree is the last good install: keep it, and say where.
+          throw new Error(
+            `install: could not publish ${final.path} (${
+              messageOf(error)
+            }), nor move the old tree back (${messageOf(restore)}); ` +
+              `it is kept at ${aside}`,
+          );
+        }
       }
       throw error;
-    } finally {
-      if (movedAside) await remove(aside, true).catch(() => {});
     }
+    // Only once the new tree is in place is the old one gone for good.
+    if (movedAside) await remove(aside, true).catch(() => {});
   });
 }
 

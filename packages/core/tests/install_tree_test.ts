@@ -8,7 +8,8 @@ import {
   assertRejects,
   assertStringIncludes,
 } from "../../../tests/_assert.ts";
-import { type DownloadFn, installTree } from "../src/install.ts";
+import { type DownloadFn, installTree, moveTreeInto } from "../src/install.ts";
+import { absolutePath } from "../src/path.ts";
 import { gzip, tar, type TarEntry } from "../src/compression.ts";
 import { sha256Hex } from "../src/internal.ts";
 import { makeZip, STORED } from "../../../tests/_zip.ts";
@@ -542,6 +543,40 @@ test("an archive cannot ship its own tree marker to vouch for itself later", asy
         "forged",
       ),
       false,
+    );
+  });
+});
+
+test("a failed publish whose move back also fails keeps the old tree aside", async () => {
+  await withTemp(async (dir) => {
+    await FileTasks.createDirectory(`${dir}/node/bin`);
+    await FileTasks.writeText(`${dir}/node/bin/node`, "old");
+    await FileTasks.createDirectory(`${dir}/node.partial-x`);
+    let moves = 0;
+    const error = await assertRejects(() =>
+      moveTreeInto(
+        `${dir}/node.partial-x`,
+        absolutePath(`${dir}/node`),
+        () => Promise.resolve(false),
+        false,
+        async (from, to) => {
+          moves++;
+          // The move aside works; the publish and the move back fail.
+          if (moves === 1) return await FileTasks.move(from, to);
+          throw new Error(`refused move ${moves}`);
+        },
+      )
+    );
+    assertStringIncludes(error.message, "refused move 2");
+    assertStringIncludes(error.message, "refused move 3");
+    const aside = (await entryNames(dir)).find((n) =>
+      n.startsWith("node.old-")
+    );
+    assertEquals(aside !== undefined, true, error.message);
+    assertStringIncludes(error.message, `${dir}/${aside}`);
+    assertEquals(
+      await FileTasks.readText(`${dir}/${aside}/bin/node`),
+      "old",
     );
   });
 });
