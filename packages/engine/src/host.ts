@@ -88,6 +88,12 @@ export interface WorkerOptions {
    * locally for a member's own version. A test hands in a module of its own.
    */
   readonly tools?: ToolResolver;
+  /**
+   * The executable to start for the first word of {@link command}, asked
+   * before each spawn: the `zuke` binary finds (or installs) the `uv` a Python
+   * build runs this way. The word itself is started when omitted.
+   */
+  readonly resolveProgram?: (program: string) => Promise<string>;
 }
 
 /**
@@ -294,10 +300,14 @@ async function spawn(
   options: WorkerOptions,
   output: WorkerOutput,
 ): Promise<Worker> {
-  const [program, ...args] = options.command;
-  if (program === undefined) {
+  const [word, ...args] = options.command;
+  if (word === undefined) {
     throw new Error("zuke: sdk.command in zuke.json must not be empty");
   }
+  // Resolved before listening, so a program that cannot be had leaks nothing.
+  const program = options.resolveProgram === undefined
+    ? word
+    : await options.resolveProgram(word);
   const listener = await NetTasks.listen((s) => s.hostname("127.0.0.1"));
   const token = crypto.randomUUID();
   let child: ChildProcess;

@@ -96,10 +96,11 @@ function embeddedTools(releases: Readonly<Record<string, EmbeddedRelease>>): Too
   serve the version asked for, is refused with a message naming both and the
   two ways past it.
 
-async function hostedBuild(tools?: ToolResolver): Promise<new () => Build>
+async function hostedBuild(tools?: ToolResolver, resolveProgram?: WorkerOptions["resolveProgram"]): Promise<new () => Build>
   Start the worker the `zuke.json` above the working directory names, and
   materialise the build it describes. `tools` resolves a `tool.call`'s
-  wrapper release, a `jsr:` import when omitted.
+  wrapper release, a `jsr:` import when omitted; `resolveProgram` finds the
+  worker's program (see {@link WorkerOptions.resolveProgram}).
 
 async function importTool(pkg: string, version: string): Promise<Record<string, unknown>>
   The default {@link ToolResolver}: a dynamic import of the release from JSR,
@@ -467,6 +468,10 @@ interface WorkerOptions
     How a `tool.call` finds the wrapper release it names: a dynamic import of
     `jsr:@zuke/<package>@<version>` by default, which the workspace resolves
     locally for a member's own version. A test hands in a module of its own.
+  readonly resolveProgram?: (program: string) => Promise<string>
+    The executable to start for the first word of {@link command}, asked
+    before each spawn: the `zuke` binary finds (or installs) the `uv` a Python
+    build runs this way. The word itself is started when omitted.
 
 type Duration = string | number
   A duration as the wrappers take it: `"5m"` or milliseconds.

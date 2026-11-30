@@ -832,6 +832,7 @@ function fakeSetup(
       record.installs.push(bin.path);
       return Promise.resolve();
     },
+    installUv: () => Promise.reject(new Error("no uv here")),
   };
 }
 

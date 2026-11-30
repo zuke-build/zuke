@@ -62,6 +62,19 @@ function parseImportFlags(args: string[]): ImportFlags
 function parseSetupFlags(args: string[]): SetupFlags
   Parse the argument list following `zuke setup`.
 
+function workerProgram(program: string): Promise<string>
+  The executable to start a worker whose `sdk.command` begins with
+  `program`: for `uv`, the one on `PATH`, else the pinned uv `zuke`
+  installed, else that uv installed now (asking first on a terminal); any
+  other program unchanged. The `zuke` binary hands this to the engine as its
+  `resolveProgram`.
+
+  @param program
+      The first word of the build's `sdk.command`.
+
+  @throws {UvNotFoundError}
+      when there is no uv and none may be installed.
+
 const EMBEDDED_ENGINE_ENV: "ZUKE_EMBEDDED_ENGINE"
   Set to `1` in the environment of the process that runs a hosted build on
   the binary's own engine: the compiled entry reads it, before the CLI does,
@@ -73,6 +86,20 @@ const FORWARDED_ENV: "ZUKE_FORWARDED"
 
 const defaultPrompter: Prompter
   The real {@link Prompter}, backed by Deno's `prompt`/`confirm`.
+
+class UvNotFoundError extends Error
+  Thrown when a build's worker runs uv and none was found or installed.
+
+  constructor(tried: readonly string[])
+    Build the failure from the candidates that were tried, in order.
+
+    @param tried
+        The executables that were looked for and not found.
+
+  override name: string
+    The error's name, as reported by `String(error)` and stack traces.
+  readonly tried: readonly string[]
+    The executables that were looked for and not found, in the order tried.
 
 interface BinaryPin
   The pinned `zuke` release, the engine inside it, and each archive's digest.

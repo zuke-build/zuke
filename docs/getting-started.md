@@ -119,18 +119,21 @@ It writes a starter `build.py` (with inline script metadata, so `uv run
 build.py` installs the SDK by itself), a `zuke.json` naming the worker command
 and the exact `@zuke/engine` release to run it on, the launchers and a
 `.gitignore`, and no `deno.json`. A Python project needs **no Deno, anywhere**:
-only Python, uv and the standalone `zuke` binary, which carries the engine and
-every tool wrapper.
+only the standalone `zuke` binary, which carries the engine and every tool
+wrapper. uv provides Python and the SDK, and when the worker command runs `uv`
+and there is none on `PATH`, `zuke` offers to install a pinned uv (into
+`~/.zuke/uv`, checksum-verified): it asks on a terminal, and installs with a
+notice where there is no terminal to ask on, such as CI.
 
 The launchers pin one `zuke` release, by default the one that ran the setup
 (`--zuke <version>` names another). `zuke.json` pins the engine inside it. On
 first use a launcher downloads that release from GitHub, verifies it against the
 SHA-256 it pins and keeps it in `~/.zuke`, so a clone, a CI job included, needs
-nothing installed up front but uv. `--no-bootstrap` writes launchers that
-require `zuke` on `PATH` instead. Move the project to a newer release later with
-`zuke upgrade --engine [<version>]`, which rewrites the launchers and the pin.
-The other `setup` flags apply as they do for a TypeScript build. `--mcp`
-registers the build's MCP server as `zuke mcp`, which needs no Deno either.
+nothing installed up front. `--no-bootstrap` writes launchers that require
+`zuke` on `PATH` instead. Move the project to a newer release later with `zuke
+upgrade --engine [<version>]`, which rewrites the launchers and the pin. The
+other `setup` flags apply as they do for a TypeScript build. `--mcp` registers
+the build's MCP server as `zuke mcp`, which needs no Deno either.
 
 With the `zuke` command installed, a Python build is driven exactly as a
 TypeScript one, from anywhere inside the project and with no launcher: `zuke

@@ -19,17 +19,19 @@ import {
   RuntimeTasks,
 } from "@zuke/core";
 import { sdkCommand } from "./config.ts";
-import { WorkerHost } from "./host.ts";
+import { WorkerHost, type WorkerOptions } from "./host.ts";
 import { materialize } from "./materialize.ts";
 import type { ToolResolver } from "./tools.ts";
 
 /**
  * Start the worker the `zuke.json` above the working directory names, and
  * materialise the build it describes. `tools` resolves a `tool.call`'s
- * wrapper release, a `jsr:` import when omitted.
+ * wrapper release, a `jsr:` import when omitted; `resolveProgram` finds the
+ * worker's program (see {@link WorkerOptions.resolveProgram}).
  */
 export async function hostedBuild(
   tools?: ToolResolver,
+  resolveProgram?: WorkerOptions["resolveProgram"],
 ): Promise<new () => Build> {
   const root = repoRoot();
   const config = root(CONFIG_FILE).path;
@@ -41,6 +43,7 @@ export async function hostedBuild(
     // by any bare `mcp` argument.
     prewarm: RuntimeTasks.args().includes("mcp"),
     tools,
+    resolveProgram,
   });
   return materialize(await host.describe(), host);
 }

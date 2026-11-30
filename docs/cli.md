@@ -72,7 +72,14 @@ refused mid-build, naming the fix: a newer `zuke`, which for the project's
 launchers is `zuke upgrade --engine`. A pin the built-in engine cannot serve is
 refused, saying how to get a `zuke` that serves it (`brew upgrade zuke`, the
 release downloads) or to move the project with `zuke upgrade --engine`. It never
-falls back to Deno. `zuke --version` names the built-in engine.
+falls back to Deno. `zuke --version` names the built-in engine. When the worker
+command starts with `uv`, the binary uses the `uv` on `PATH`, else the pinned uv
+it installs into `ZUKE_UV_HOME/v<version>` (`~/.zuke/uv`), installing that one
+first when neither is there: the PyPI wheel Astral publishes for the platform,
+checked against the SHA-256 the CLI pins. It asks first on a terminal and
+installs with a stderr notice without one, as for Node and Deno. uv then
+provides the Python the build's `requires-python` asks for, and the SDK. A
+worker command that does not start with `uv` is started as written.
 
 The project's `./zuke` and `zuke.ps1` launchers pin one `zuke` release, with the
 SHA-256 of each platform's archive from that release's `SHA256SUMS`. On first

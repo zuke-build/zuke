@@ -107,20 +107,23 @@ launchers and `.gitignore`, and no `deno.json`. The launchers run the standalone
 `zuke` binary, which carries the engine and every wrapper: they pin one `zuke`
 release (the running one's, or `--zuke <version>`) with each platform's SHA-256,
 and on first use download it from the GitHub release, verify it and keep it in
-`~/.zuke`, so a clone or a CI job needs only uv. `zuke.json` pins the engine
-inside that release. The `build.py` opens with inline script metadata naming
-`zuke` as its dependency, so `uv run` provides the SDK without a project file; a
-project that already manages its environment can drop that block and add `zuke`
-to its dev dependencies instead. Every other `setup` flag applies; `--mcp`
-registers the build's MCP server as `zuke mcp`. Later, `zuke upgrade --engine
-[<version>]` moves the project to the latest (or given) `zuke` release,
-rewriting the launchers and the pin, with `--dry-run`. With the CLI installed,
-run the build exactly as a TypeScript one, no launcher needed: `zuke <target>`,
-`zuke --list`, `zuke generate-ci`, `zuke mcp`; the launchers are for CI runners
-without the CLI. `zuke add`, `remove`, `cache` and `relock` refuse a Python
-build, whose wrappers come with the SDK as `zuke.tools`. Author the targets with
-the Python SDK's own documentation; the TypeScript authoring skill does not
-apply to a `build.py`.
+`~/.zuke`, so a clone or a CI job needs nothing installed up front: when the
+worker command runs `uv` and none is on `PATH`, the binary installs a pinned,
+checksum-verified uv into `~/.zuke/uv` (asking first on a terminal), and uv
+provides Python and the SDK. `zuke.json` pins the engine inside that release.
+The `build.py` opens with inline script metadata naming `zuke` as its
+dependency, so `uv run` provides the SDK without a project file; a project that
+already manages its environment can drop that block and add `zuke` to its dev
+dependencies instead. Every other `setup` flag applies; `--mcp` registers the
+build's MCP server as `zuke mcp`. Later, `zuke upgrade --engine [<version>]`
+moves the project to the latest (or given) `zuke` release, rewriting the
+launchers and the pin, with `--dry-run`. With the CLI installed, run the build
+exactly as a TypeScript one, no launcher needed: `zuke <target>`, `zuke --list`,
+`zuke generate-ci`, `zuke mcp`; the launchers are for CI runners without the
+CLI. `zuke add`, `remove`, `cache` and `relock` refuse a Python build, whose
+wrappers come with the SDK as `zuke.tools`. Author the targets with the Python
+SDK's own documentation; the TypeScript authoring skill does not apply to a
+`build.py`.
 
 ### Migrating an existing project: `zuke import`
 

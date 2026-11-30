@@ -1027,6 +1027,7 @@ function nodeSetup(
     notice: () => {},
     installNode,
     installDeno: () => Promise.reject(new Error("no Deno here")),
+    installUv: () => Promise.reject(new Error("no uv here")),
   };
 }
 

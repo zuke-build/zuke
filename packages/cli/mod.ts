@@ -114,6 +114,7 @@ export type {
   Ownership,
 } from "./src/dispatch.ts";
 export { FORWARDED_ENV } from "./src/dispatch.ts";
+export { UvNotFoundError, workerProgram } from "./src/uv_path.ts";
 
 /**
  * The interactive surface, injectable so the wizard is testable without a TTY.
