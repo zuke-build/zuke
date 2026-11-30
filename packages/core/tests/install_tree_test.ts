@@ -13,7 +13,7 @@ import { gzip, tar, type TarEntry } from "../src/compression.ts";
 import { sha256Hex } from "../src/internal.ts";
 import { makeZip, STORED } from "../../../tests/_zip.ts";
 import { GNU, longLink, ustarArchive } from "../../../tests/_tar.ts";
-import { withTemp } from "../../../tests/_temp.ts";
+import { entryNames, withTemp } from "../../../tests/_temp.ts";
 import {
   ESCAPING_TAR_XZ,
   fixture,
@@ -358,10 +358,6 @@ test("installTree (tar.xz) refuses an archive with a path-traversal entry", asyn
 });
 
 /** The names in a directory, sorted. */
-async function names(dir: string): Promise<string[]> {
-  return (await FileTasks.readDirectory(dir)).map((e) => e.name).sort();
-}
-
 test("installTree replaces an old tree cleanly and leaves no temporary directory", async () => {
   await withTemp(async (dir) => {
     await FileTasks.createDirectory(`${dir}/node`);
@@ -376,7 +372,7 @@ test("installTree replaces an old tree cleanly and leaves no temporary directory
     });
     assertEquals(await FileTasks.exists(`${dir}/node/stale.txt`), false);
     assertEquals(await FileTasks.exists(`${dir}/node/bin/node`), true);
-    assertEquals(await names(dir), ["node"]);
+    assertEquals(await entryNames(dir), ["node"]);
   });
 });
 
@@ -394,7 +390,7 @@ test("installTree leaves the old tree and no litter when extraction is interrupt
       })
     );
     assertEquals(await FileTasks.readText(`${dir}/node/keep.txt`), "old");
-    assertEquals(await names(dir), ["node"]);
+    assertEquals(await entryNames(dir), ["node"]);
   });
 });
 
@@ -409,7 +405,7 @@ test("installTree leaves nothing at the final path when the first install is int
         download: fakeDownload(enc("not a gzip stream")),
       })
     );
-    assertEquals(await names(dir), []);
+    assertEquals(await entryNames(dir), []);
   });
 });
 
@@ -440,7 +436,7 @@ test("installTree keeps a valid install that appears before the swap", async () 
       await FileTasks.readText(String(root("bin", "node"))),
       "winner",
     );
-    assertEquals(await names(dir), ["node"]);
+    assertEquals(await entryNames(dir), ["node"]);
   });
 });
 

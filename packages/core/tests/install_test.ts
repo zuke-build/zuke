@@ -15,7 +15,7 @@ import { operatingSystem } from "../src/host.ts";
 import { sha256Hex } from "../src/internal.ts";
 import { createTarGzip } from "../src/compression.ts";
 import { makeZip, STORED } from "../../../tests/_zip.ts";
-import { withTemp } from "../../../tests/_temp.ts";
+import { entryNames, withTemp } from "../../../tests/_temp.ts";
 import { fixture, FLUTTER_TAR_XZ } from "../../../tests/_xz.ts";
 
 /**
@@ -647,10 +647,6 @@ test("installRelease reports a clear error when a resolver has no checksum for t
 });
 
 /** The names in a directory, sorted. */
-async function names(dir: string): Promise<string[]> {
-  return (await FileTasks.readDirectory(dir)).map((e) => e.name).sort();
-}
-
 test("installRelease (raw) leaves nothing behind when the download is interrupted", async () => {
   await withTemp(async (dir) => {
     await assertRejects(() =>
@@ -664,7 +660,7 @@ test("installRelease (raw) leaves nothing behind when the download is interrupte
         },
       })
     );
-    assertEquals(await names(dir), []);
+    assertEquals(await entryNames(dir), []);
   });
 });
 
@@ -679,7 +675,7 @@ test("installRelease (tar.gz) leaves nothing behind when extraction is interrupt
         download: fakeDownload("not a gzip stream"),
       })
     );
-    assertEquals(await names(dir), []);
+    assertEquals(await entryNames(dir), []);
   });
 });
 
@@ -703,7 +699,7 @@ test("installRelease keeps a valid install that appears before the rename", asyn
       },
     });
     assertEquals(await FileTasks.readText(String(bin)), body);
-    assertEquals(await names(dir), [
+    assertEquals(await entryNames(dir), [
       `raced${EXE}`,
       `raced${EXE}.install.json`,
     ]);
