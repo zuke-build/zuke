@@ -440,7 +440,7 @@ test("installTree keeps a valid install that appears before the swap", async () 
   });
 });
 
-test("a pinned installTree replaces an unvouched tree that appears while it downloads", async () => {
+test("a pinned installTree replaces a tree with no valid marker that appears while it downloads", async () => {
   await withTemp(async (dir) => {
     const bytes = await nodeTarball();
     const checksum = await sha256Hex(bytes);
