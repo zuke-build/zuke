@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.13.0](https://github.com/zuke-build/zuke/compare/cli-v2.12.0...cli-v2.13.0) (2026-11-30)
+
+
+### Features
+
+* **cli:** ask before installing a runtime or uv on every zuke, Node included ([#1254](https://github.com/zuke-build/zuke/issues/1254)) ([b1764bf](https://github.com/zuke-build/zuke/commit/b1764bfd889a1f8ee9ab17f3d8344d66314198cb))
+
 ## [2.12.0](https://github.com/zuke-build/zuke/compare/cli-v2.11.0...cli-v2.12.0) (2026-11-30)
 
 
