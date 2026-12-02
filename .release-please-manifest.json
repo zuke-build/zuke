@@ -1,5 +1,5 @@
 {
-  "packages/core": "1.89.0",
+  "packages/core": "1.89.1",
   "packages/deno": "1.7.0",
   "packages/docs": "1.0.1",
   "packages/engine": "1.8.0",
