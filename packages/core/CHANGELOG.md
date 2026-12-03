@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.89.1](https://github.com/zuke-build/zuke/compare/core-v1.89.0...core-v1.89.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **core:** describe core as typed build automation on Node or Deno ([#1258](https://github.com/zuke-build/zuke/issues/1258)) ([513b9d7](https://github.com/zuke-build/zuke/commit/513b9d7a1f959257de8b8646d3c7adb56e3fe4d4))
+
 ## [1.89.0](https://github.com/zuke-build/zuke/compare/core-v1.88.0...core-v1.89.0) (2026-11-30)
 
 
