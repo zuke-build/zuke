@@ -15,7 +15,7 @@ import {
   assertStringIncludes,
 } from "../../../tests/_assert.ts";
 import { withTemp } from "../../../tests/_temp.ts";
-import { EVAL } from "../../../tests/_eval.ts";
+import { ARGS, EVAL } from "../../../tests/_eval.ts";
 import { $, CommandError, StdoutFileError } from "../src/shell.ts";
 import { withAmbientEcho } from "../src/ambient_echo.ts";
 import { type ByteWriter, withAmbientOutput } from "../src/ambient_output.ts";
@@ -73,7 +73,7 @@ test("a redirect replaces the file, and append adds to it", async () => {
     const path = absolutePath(dir, "log.txt");
     await FileTasks.writeText(path, "old contents that are longer\n");
     const say = (word: string) =>
-      $`${RUNTIME} ${EVAL} ${`console.log(${JSON.stringify(word)})`}`;
+      $`${RUNTIME} ${EVAL} ${`console.log(${ARGS}[0])`} ${word}`;
     await say("one").stdoutToFile(path);
     assertEquals(await FileTasks.readText(path), "one\n");
     await say("two").stdoutToFile(path, (s) => s.append());
@@ -84,15 +84,15 @@ test("a redirect replaces the file, and append adds to it", async () => {
 test("a file that cannot be opened fails before the command runs", async () => {
   await withTemp(async (dir) => {
     const marker = absolutePath(dir, "ran");
-    const script = `import("node:fs").then((fs) => fs.writeFileSync(${
-      JSON.stringify(String(marker))
-    }, ""))`;
+    // The path is an argument, never spliced into the script's source.
+    const script =
+      `import("node:fs").then((fs) => fs.writeFileSync(${ARGS}[0], ""))`;
     // The script does write the marker when it runs: the redirect is what
     // stops it here.
-    await $`${RUNTIME} ${EVAL} ${script}`.quiet();
+    await $`${RUNTIME} ${EVAL} ${script} ${marker}`.quiet();
     assertEquals(await FileTasks.exists(marker), true);
     await FileTasks.remove(marker);
-    const command = $`${RUNTIME} ${EVAL} ${script}`
+    const command = $`${RUNTIME} ${EVAL} ${script} ${marker}`
       .stdoutToFile(absolutePath(dir, "missing", "out.txt"));
     const error = await assertRejects(() => command.code(), StdoutFileError);
     assertEquals(FileTasks.isNotFound(error.cause), true);
