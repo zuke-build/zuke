@@ -156,3 +156,19 @@ test({
     assertStringIncludes(String(error), "ENOSPC");
   },
 });
+
+test("the redirect's settings are resolved once, for the echo and the file alike", async () => {
+  await withTemp(async (dir) => {
+    const path = String(absolutePath(dir, "out.txt"));
+    await FileTasks.writeText(path, "kept\n");
+    // A lambda that answers differently each time it runs: the command line
+    // must show what the file is actually opened with, and run it only once.
+    let calls = 0;
+    const command = $`${RUNTIME} ${EVAL} ${"console.log('added')"}`
+      .stdoutToFile(path, (s) => ++calls === 1 ? s.append() : s);
+    assertEquals(command.commandLine.endsWith(` >> ${path}`), true);
+    await command;
+    assertEquals(calls, 1);
+    assertEquals(await FileTasks.readText(path), "kept\nadded\n");
+  });
+});

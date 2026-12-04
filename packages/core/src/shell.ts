@@ -271,6 +271,8 @@ export class Command implements PromiseLike<CommandOutput> {
     readonly path: string;
     readonly configure: Configure<WriteSettings>;
   };
+  /** {@link stdoutToFile}'s settings, resolved on first use, then kept. */
+  #stdoutSettings?: WriteSettings;
 
   #maxCapturedBytes = DEFAULT_MAX_CAPTURED_BYTES;
   #result?: Promise<RunResult>;
@@ -367,6 +369,7 @@ export class Command implements PromiseLike<CommandOutput> {
     configure: Configure<WriteSettings> = (s) => s,
   ): this {
     this.#stdoutFile = { path: String(path), configure };
+    this.#stdoutSettings = undefined;
     return this;
   }
 
@@ -409,9 +412,7 @@ export class Command implements PromiseLike<CommandOutput> {
     const target = this.#stdoutFile;
     const redirect = target === undefined
       ? ""
-      : ` ${
-        target.configure(new WriteSettings()).append_ ? ">>" : ">"
-      } ${target.path}`;
+      : ` ${this.#resolvedStdout(target).append_ ? ">>" : ">"} ${target.path}`;
     return redactLine(this.#argv.join(" ") + redirect);
   }
 
@@ -530,11 +531,22 @@ export class Command implements PromiseLike<CommandOutput> {
     }
   }
 
+  /**
+   * `target`'s settings, from its lambda run once: the redirect the command
+   * line shows and the one the file is opened with are always the same.
+   */
+  #resolvedStdout(target: {
+    readonly configure: Configure<WriteSettings>;
+  }): WriteSettings {
+    this.#stdoutSettings ??= target.configure(new WriteSettings());
+    return this.#stdoutSettings;
+  }
+
   /** Open the {@link stdoutToFile} target, or `undefined` when there is none. */
   async #openStdoutFile(): Promise<WritableFile | undefined> {
     const target = this.#stdoutFile;
     if (target === undefined) return undefined;
-    const s = target.configure(new WriteSettings());
+    const s = this.#resolvedStdout(target);
     try {
       return await openForWrite(target.path, s.mode_, s.createNew_, s.append_);
     } catch (error) {
