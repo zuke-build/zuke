@@ -7,6 +7,7 @@ import {
   assertEquals,
   assertRejects,
   assertStringIncludes,
+  assertThrows,
 } from "../../../tests/_assert.ts";
 import {
   FakeHost,
@@ -771,8 +772,12 @@ test("parseImportFlags reads --from, --dir, --name, --force", () => {
   assertEquals(flags.dir, "app");
   assertEquals(flags.name, "CI");
   assertEquals(flags.force, true);
-  // An unrecognised source is ignored (auto-detect).
-  assertEquals(parseImportFlags(["--from=nonsense"]).from, undefined);
+  // An unrecognised source is refused, never read as "auto-detect".
+  assertThrows(
+    () => parseImportFlags(["--from=nonsense"]),
+    Error,
+    'unknown --from "nonsense"',
+  );
 });
 
 test("main dispatches the import command", async () => {
