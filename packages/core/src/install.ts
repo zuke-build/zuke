@@ -46,7 +46,7 @@ import {
 } from "./fs.ts";
 import { httpDownload } from "./http.ts";
 import { defaultStateHost } from "./state/store.ts";
-import { withFileMutex } from "./state/mutex.ts";
+import { type FileMutex, withFileMutex } from "./state/mutex.ts";
 import {
   type ExtractOptions,
   extractTarGzip,
@@ -60,7 +60,10 @@ import {
   resolveDir,
 } from "./path.ts";
 import {
+  delay,
+  isBusy,
   isNotFound,
+  isPermissionDenied,
   messageOf,
   readFileOrNull,
   sha256Hex,
@@ -323,23 +326,75 @@ function partialPath(path: string): string {
 }
 
 /**
+ * The lock `<final>.lock` an installer holds while it checks, replaces and
+ * marks the installed `kind` at `final`, so no other installer of the same
+ * path does any of that in between.
+ */
+function installMutex(final: AbsolutePath, kind: "binary" | "tree"): FileMutex {
+  return {
+    host: defaultStateHost,
+    marker: `${final.path}.lock`,
+    scope: "install",
+    subject: `the ${kind} ${final.path}`,
+  };
+}
+
+/** How many times a move refused because the target is in use is tried. */
+const MOVE_ATTEMPTS = 5;
+
+/** The pause before the first retry of a refused move, doubled each time. */
+const MOVE_BACKOFF_MS = 10;
+
+/**
+ * Whether the file at `final` holds exactly the bytes of `partial`: another
+ * installer already placed the binary this one built and verified. A `final`
+ * that is missing or cannot be read (still being replaced, or not a file) does
+ * not.
+ */
+async function sameBytes(partial: string, final: string): Promise<boolean> {
+  try {
+    const placed = await readFileOrNull(final);
+    return placed !== null &&
+      await sha256Hex(placed) === await sha256Hex(await readFile(partial));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Move the finished binary `partial` onto `final`. A rename replaces a file
  * atomically, so a reader sees the old binary or the new one, never a
  * partial. If a valid copy is already there (another process won the race) it
- * is kept and `partial` is left for the caller to discard; a failed move
- * (Windows refuses to replace a running exe) is forgiven only in that case,
- * and rethrown otherwise.
+ * is kept and `partial` is left for the caller to discard. A failed move is
+ * forgiven when `valid` now holds or when `final` already has `partial`'s
+ * exact bytes — on Windows a concurrent installer that has just placed the
+ * same binary, and is still reading it to write its marker, makes the rename
+ * fail with `EPERM`. A move refused because the target is in use
+ * (`EPERM`/`EACCES`/`EBUSY`) is retried briefly; any other failure, or one that
+ * outlasts the retries, is rethrown. `move` is the rename, injectable for
+ * tests.
  */
-async function moveFileInto(
+export async function moveFileInto(
   partial: string,
   final: string,
   valid: () => Promise<boolean>,
+  move: (from: string, to: string) => Promise<void> = rename,
 ): Promise<void> {
   if (await valid()) return;
-  try {
-    await rename(partial, final);
-  } catch (error) {
-    if (!await valid()) throw error;
+  for (let attempt = 1;; attempt++) {
+    try {
+      await move(partial, final);
+      return;
+    } catch (error) {
+      // A check that itself fails vouches for nothing, and must not hide the
+      // refusal being judged.
+      const placed = await valid().catch(() => false) ||
+        await sameBytes(partial, final);
+      if (placed) return;
+      const inUse = isPermissionDenied(error) || isBusy(error);
+      if (!inUse || attempt === MOVE_ATTEMPTS) throw error;
+      await delay(MOVE_BACKOFF_MS * 2 ** (attempt - 1));
+    }
   }
 }
 
@@ -364,13 +419,7 @@ export function moveTreeInto(
   keep: () => Promise<boolean>,
   move: (from: string, to: string) => Promise<void> = rename,
 ): Promise<void> {
-  const mutex = {
-    host: defaultStateHost,
-    marker: `${final.path}.lock`,
-    scope: "install",
-    subject: `the tree ${final.path}`,
-  };
-  return withFileMutex(mutex, async () => {
+  return withFileMutex(installMutex(final, "tree"), async () => {
     if (await keep()) return;
     const aside = `${final.path}.old-${crypto.randomUUID()}`;
     let movedAside = false;
@@ -473,19 +522,24 @@ export async function installRelease(
       }
     }
     if (!onWindows) await chmod(partial, 0o755);
-    await moveFileInto(
-      partial,
-      String(target),
-      async () =>
-        checksum !== undefined &&
-        await cachedInstall(target, checksum, archive === "raw"),
-    );
+    // Holding the binary's lock, move it in and record the checksum and the
+    // installed binary's own hash, so a later run can skip the download only
+    // when the binary on disk still matches. Under the lock no concurrent
+    // installer renames onto the target while this one reads it for the
+    // marker, which Windows refuses.
+    await withFileMutex(installMutex(target, "binary"), async () => {
+      await moveFileInto(
+        partial,
+        String(target),
+        async () =>
+          checksum !== undefined &&
+          await cachedInstall(target, checksum, archive === "raw"),
+      );
+      if (checksum !== undefined) await writeMarker(target, checksum);
+    });
   } finally {
     await remove(partial, true).catch(() => {});
   }
-  // Record the checksum and the installed binary's own hash, so a later run can
-  // skip the download only when the binary on disk still matches.
-  if (checksum !== undefined) await writeMarker(target, checksum);
   return target;
 }
 

@@ -139,12 +139,14 @@ export const WRAPPERS: readonly WrapperRow[] = [
     lint: "lint",
     bundle: "bundle",
   }),
-  // Tools whose wrapper resolves on PATH: the native ones, and release-please,
-  // whose wrapper keeps ToolSettings' own default.
-  ...rows("release-please", "release-please", "ReleasePleaseTasks", "path", {
-    "release-pr": "releasePr",
-    "github-release": "githubRelease",
-  }),
+  ...rows(
+    "release-please",
+    "release-please",
+    "ReleasePleaseTasks",
+    "node_modules",
+    { "release-pr": "releasePr", "github-release": "githubRelease" },
+  ),
+  // Tools whose wrapper resolves on PATH: the native ones.
   ...rows("git", "git", "GitTasks", "path", {
     "": "run",
     init: "init",

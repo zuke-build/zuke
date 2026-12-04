@@ -175,6 +175,15 @@ export function isPermissionDenied(error: unknown): error is Error {
     hasCode(error, "EACCES", "EPERM");
 }
 
+/**
+ * Whether `error` means the file is in use by another process. Core's file
+ * layer surfaces `EBUSY` on every runtime as the coded error itself (Deno gets
+ * no class for it), so only the code is read.
+ */
+export function isBusy(error: unknown): error is Error {
+  return hasCode(error, "EBUSY");
+}
+
 /** Read a file's bytes, or `null` when it does not exist. */
 export async function readFileOrNull(
   path: string,
