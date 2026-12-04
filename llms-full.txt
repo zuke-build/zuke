@@ -26915,8 +26915,17 @@ async function main(args: string[], host: SetupHost, prompter: Prompter, docRunn
 function parseImportFlags(args: string[]): ImportFlags
   Parse the argument list following `zuke import`.
 
+  @throws {Error}
+      on an argument `import` does not take — `setup`'s
+      `--launcher-name` and `--sdk` among them — a flag missing its value, or a
+      `--from` naming no source.
+
 function parseSetupFlags(args: string[]): SetupFlags
   Parse the argument list following `zuke setup`.
+
+  @throws {Error}
+      on an argument `setup` does not take, or a flag missing its
+      value.
 
 const EMBEDDED_ENGINE_ENV: "ZUKE_EMBEDDED_ENGINE"
   Set to `1` in the environment of the process that runs a hosted build on

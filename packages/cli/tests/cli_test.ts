@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 import { test } from "../../../tests/_testing.ts";
-import { assertEquals, assertStringIncludes } from "../../../tests/_assert.ts";
+import {
+  assertEquals,
+  assertStringIncludes,
+  assertThrows,
+} from "../../../tests/_assert.ts";
 import {
   binaryMain,
   type BuildProbe,
@@ -62,17 +66,33 @@ test("parseSetupFlags reads every flag form", () => {
   assertEquals(parseSetupFlags(["-y"]).yes, true);
   assertEquals(parseSetupFlags(["--name", "Foo"]).name, "Foo");
   assertEquals(parseSetupFlags(["--name=Bar"]).name, "Bar");
-  assertEquals(parseSetupFlags(["--name"]).name, undefined);
+  assertThrows(
+    () => parseSetupFlags(["--name"]),
+    Error,
+    "--name needs a value",
+  );
   assertEquals(parseSetupFlags(["--dir", "app"]).dir, "app");
   assertEquals(parseSetupFlags(["--dir=pkg"]).dir, "pkg");
-  assertEquals(parseSetupFlags(["--dir"]).dir, undefined);
+  assertThrows(
+    () => parseSetupFlags(["--dir"]),
+    Error,
+    "--dir needs a value",
+  );
   assertEquals(
     parseSetupFlags(["--launcher-name", "build"]).launcherName,
     "build",
   );
   assertEquals(parseSetupFlags(["--launcher-name=go"]).launcherName, "go");
-  assertEquals(parseSetupFlags(["--launcher-name"]).launcherName, undefined);
-  assertEquals(parseSetupFlags(["whatever"]).name, undefined);
+  assertThrows(
+    () => parseSetupFlags(["--launcher-name"]),
+    Error,
+    "--launcher-name needs a value",
+  );
+  assertThrows(
+    () => parseSetupFlags(["whatever"]),
+    Error,
+    'unexpected argument "whatever"',
+  );
   assertEquals(parseSetupFlags([]).mcp, false);
   assertEquals(parseSetupFlags(["--mcp"]).mcp, true);
   assertEquals(parseSetupFlags(["--mcp"]).allowRun, false);
@@ -97,10 +117,18 @@ test("parseSetupFlags reads every flag form", () => {
   assertEquals(parseSetupFlags(["--no-bootstrap"]).bootstrapDeno, false);
   assertEquals(parseSetupFlags(["--sdk", "python"]).sdk, "python");
   assertEquals(parseSetupFlags(["--sdk=python"]).sdk, "python");
-  assertEquals(parseSetupFlags(["--sdk"]).sdk, undefined);
+  assertThrows(
+    () => parseSetupFlags(["--sdk"]),
+    Error,
+    "--sdk needs a value",
+  );
   assertEquals(parseSetupFlags(["--zuke", "2.4.0"]).zuke, "2.4.0");
   assertEquals(parseSetupFlags(["--zuke=2.4.0"]).zuke, "2.4.0");
-  assertEquals(parseSetupFlags(["--zuke"]).zuke, undefined);
+  assertThrows(
+    () => parseSetupFlags(["--zuke"]),
+    Error,
+    "--zuke needs a value",
+  );
 });
 
 /**
@@ -2295,7 +2323,11 @@ test("binaryMain is main with every default and the binary's engine", async () =
 test("parseSetupFlags reads --build-file in both forms", () => {
   assertEquals(parseSetupFlags(["--build-file", "ci.ts"]).buildFile, "ci.ts");
   assertEquals(parseSetupFlags(["--build-file=ci.ts"]).buildFile, "ci.ts");
-  assertEquals(parseSetupFlags(["--build-file"]).buildFile, undefined);
+  assertThrows(
+    () => parseSetupFlags(["--build-file"]),
+    Error,
+    "--build-file needs a value",
+  );
   assertEquals(parseSetupFlags([]).buildFile, undefined);
 });
 

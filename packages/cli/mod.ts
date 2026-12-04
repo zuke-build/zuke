@@ -42,6 +42,14 @@ import {
 import type { ProjectRuntime } from "./src/runtime_field.ts";
 import { VERSION } from "./src/version.ts";
 import {
+  asksForHelp,
+  commandUsage,
+  HELP,
+  isOwnCommand,
+  paintHelp,
+  TAGLINE,
+} from "./src/help.ts";
+import {
   type InstallHost,
   installLabel,
   installSource,
@@ -192,17 +200,93 @@ export interface SetupFlags {
   zuke?: string;
 }
 
-/** Parse the argument list following `zuke setup`. */
-export function parseSetupFlags(args: string[]): SetupFlags {
-  const flags: SetupFlags = {
+/** A {@link SetupFlags} field set from a flag's value. */
+type ValueField =
+  | "name"
+  | "buildFile"
+  | "dir"
+  | "launcherName"
+  | "sdk"
+  | "runtime"
+  | "zuke";
+
+/** The flags that take a value, with the field each sets. */
+const VALUE_FLAGS: ReadonlyMap<string, ValueField> = new Map([
+  ["--name", "name"],
+  ["--build-file", "buildFile"],
+  ["--dir", "dir"],
+  ["--launcher-name", "launcherName"],
+  ["--sdk", "sdk"],
+  ["--runtime", "runtime"],
+  ["--zuke", "zuke"],
+]);
+
+/** The value flags `zuke import` does not take: they shape `setup` only. */
+const SETUP_ONLY_FLAGS: ReadonlySet<string> = new Set([
+  "--launcher-name",
+  "--sdk",
+]);
+
+/**
+ * Parse the arguments following `zuke setup` or `zuke import`.
+ *
+ * Strict, as `upgrade`'s parser is: both commands write into a directory, so
+ * an argument they do not take — a misspelt flag, a stray word, a flag with no
+ * value — must stop them rather than be skipped on the way to a scaffold. A
+ * value may not start with `-`, so `--name --force` is a missing name, not a
+ * class called `--force`; `--name=-x` still says it outright.
+ *
+ * @throws {Error} naming the argument the command does not take.
+ */
+function parseScaffoldFlags(
+  command: "setup" | "import",
+  args: readonly string[],
+): ImportFlags {
+  const flags: ImportFlags = {
     force: false,
     yes: false,
     mcp: false,
     allowRun: false,
   };
+  const refuse = (what: string) =>
+    new Error(
+      `zuke ${command}: ${what}. See \`zuke ${command} --help\` for the ` +
+        "options it takes.",
+    );
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === "--force" || arg === "-f") {
+    const equals = arg.indexOf("=");
+    const flag = arg.startsWith("--") && equals > 0
+      ? arg.slice(0, equals)
+      : arg;
+    const inline = flag === arg ? undefined : arg.slice(equals + 1);
+    const field = VALUE_FLAGS.get(flag);
+    const takes = command === "setup" || !SETUP_ONLY_FLAGS.has(flag);
+    const isFrom = flag === "--from" && command === "import";
+    if ((field !== undefined && takes) || isFrom) {
+      const value = inline ?? args[i + 1];
+      if (
+        value === undefined || value === "" ||
+        (inline === undefined && value.startsWith("-"))
+      ) {
+        throw refuse(`${flag} needs a value`);
+      }
+      if (inline === undefined) i++;
+      if (field !== undefined) {
+        flags[field] = value;
+        continue;
+      }
+      const source = parseSource(value);
+      if (source === undefined) {
+        throw refuse(
+          `unknown --from "${value}" — name package.json, makefile or ` +
+            "pyproject",
+        );
+      }
+      flags.from = source;
+    } else if (inline !== undefined) {
+      throw refuse(`unknown option ${arg}`);
+    } else if (arg === "--force" || arg === "-f") {
       flags.force = true;
     } else if (arg === "--yes" || arg === "-y") {
       flags.yes = true;
@@ -219,58 +303,23 @@ export function parseSetupFlags(args: string[]): SetupFlags {
       flags.bootstrapDeno = true;
     } else if (arg === "--no-bootstrap" || arg === "--no-bootstrap-deno") {
       flags.bootstrapDeno = false;
-    } else if (arg === "--name") {
-      if (i + 1 < args.length) {
-        i++;
-        flags.name = args[i];
-      }
-    } else if (arg.startsWith("--name=")) {
-      flags.name = arg.slice("--name=".length);
-    } else if (arg === "--build-file") {
-      if (i + 1 < args.length) {
-        i++;
-        flags.buildFile = args[i];
-      }
-    } else if (arg.startsWith("--build-file=")) {
-      flags.buildFile = arg.slice("--build-file=".length);
-    } else if (arg === "--dir") {
-      if (i + 1 < args.length) {
-        i++;
-        flags.dir = args[i];
-      }
-    } else if (arg.startsWith("--dir=")) {
-      flags.dir = arg.slice("--dir=".length);
-    } else if (arg === "--launcher-name") {
-      if (i + 1 < args.length) {
-        i++;
-        flags.launcherName = args[i];
-      }
-    } else if (arg.startsWith("--launcher-name=")) {
-      flags.launcherName = arg.slice("--launcher-name=".length);
-    } else if (arg === "--sdk") {
-      if (i + 1 < args.length) {
-        i++;
-        flags.sdk = args[i];
-      }
-    } else if (arg.startsWith("--sdk=")) {
-      flags.sdk = arg.slice("--sdk=".length);
-    } else if (arg === "--runtime") {
-      if (i + 1 < args.length) {
-        i++;
-        flags.runtime = args[i];
-      }
-    } else if (arg.startsWith("--runtime=")) {
-      flags.runtime = arg.slice("--runtime=".length);
-    } else if (arg === "--zuke") {
-      if (i + 1 < args.length) {
-        i++;
-        flags.zuke = args[i];
-      }
-    } else if (arg.startsWith("--zuke=")) {
-      flags.zuke = arg.slice("--zuke=".length);
+    } else if (arg.startsWith("-")) {
+      throw refuse(`unknown option ${arg}`);
+    } else {
+      throw refuse(`unexpected argument "${arg}"`);
     }
   }
   return flags;
+}
+
+/**
+ * Parse the argument list following `zuke setup`.
+ *
+ * @throws {Error} on an argument `setup` does not take, or a flag missing its
+ * value.
+ */
+export function parseSetupFlags(args: string[]): SetupFlags {
+  return parseScaffoldFlags("setup", args);
 }
 
 /** Whether `value` names a runtime `--runtime` accepts. */
@@ -418,9 +467,6 @@ function enginePinArgs(args: readonly string[]): string[] | null {
 /** The environment that asks a spawned build for plain output. */
 const PLAIN_ENV: Readonly<Record<string, string>> = { ZUKE_PLAIN: "1" };
 
-/** The one-line identity printed under the logo and atop `--help`. */
-const TAGLINE = `zuke ${VERSION} — code-first build automation`;
-
 /**
  * Print the Zuke logo through `host`, so scaffolding opens with the brand.
  * Colour and log-level detection are `ConsoleTasks`'s (a TTY with `NO_COLOR`
@@ -436,98 +482,6 @@ function printBanner(host: SetupHost): void {
   // process (or a test's next case) keeps writing into this command's host.
   ConsoleTasks.reset();
   host.log("");
-}
-
-/**
- * The CLI's own half of the help: the commands that work anywhere, with no
- * project needed.
- *
- * Headed so a reader can tell it apart from the build's half, which is printed
- * after it when there is a project here. The two are different surfaces — this
- * one is the installed `zuke`, that one is whatever the build file declares — and
- * showing them unlabelled under one heading was what made them look like one
- * inconsistent command.
- */
-const HELP = `${TAGLINE}
-
-Usage:
-  zuke <command> [options]   A zuke command, anywhere (below)
-  zuke <target>              A target of the build in this directory
-  zuke -- <args>             Pass args straight to the build, unread
-
-Zuke commands (available anywhere):
-  setup [options]         Scaffold Zuke into a directory
-  import [options]        Generate a build from package.json scripts, a Makefile or pyproject.toml tasks
-  doc <package>           Show a @zuke/* package's API docs (runs deno doc, so needs Deno)
-  upgrade [<version>]     Reinstall a JSR-installed CLI at the latest (or given) release
-                          (npm: npm install -g @zuke-build/cli; Homebrew: brew upgrade zuke)
-  upgrade --engine [<v>]  Move a Python project's launchers to the latest (or given) zuke release
-  add <package...>        Add packages to this project's package.json, or deno.json on Deno
-                          (docker = @zuke/docker)
-  remove <package...>     Remove packages from this project's package.json, or deno.json on Deno
-  cache [<entry>...]      Fetch everything the build imports, keeping the lock
-  relock [<entry>...]     Regenerate this project's lock from scratch
-  --help                  Show this help
-  --version               Show the CLI's version, and this project's build's
-
-Setup options:
-  --dir <path>            Directory to scaffold into (default: .)
-  --name <Class>          Build class name (default: MyBuild)
-  --build-file <name>     TypeScript build file name (default: build.ts, or the project's own)
-  --launcher-name <name>  Launcher base name when a zuke/ directory is in the way
-  --runtime deno|node     Runtime of a TypeScript build (default: node, or the project's own); node scaffolds a
-                          package.json and Node launchers, and converts a Deno project in place
-  --sdk python            Scaffold a build.py and launchers that run the zuke binary (no Deno)
-  --zuke <version>        The zuke release those launchers run (default: this one)
-  --mcp                   Also write .mcp.json registering the build's MCP server
-  --allow-run             …with --allow-run, so an agent may execute targets (implies --mcp)
-  --bootstrap             Launchers download their pinned, checksum-verified runtime when missing (default):
-                          Node or Deno for a TypeScript build, the zuke binary for a Python one
-  --no-bootstrap          Launchers require that runtime on PATH and fail closed without it
-  --force, -f             Overwrite existing files
-  --yes, -y               Accept defaults without prompting
-
-Import options:
-  --dir <path>            Directory to read from and scaffold into (default: .)
-  --name <Class>          Build class name (default: MyBuild)
-  --from <source>         Force a source: package.json, makefile or pyproject (default: auto-detect)
-  --zuke <version>        The zuke release a pyproject.toml import's launchers run (default: this one)
-  --runtime deno|node     Runtime of a generated build file (default: node, or the project's own)
-  --mcp                   Also write .mcp.json registering the build's MCP server
-  --allow-run             …with --allow-run, so an agent may execute targets (implies --mcp)
-  --bootstrap             Launchers download their pinned, checksum-verified runtime when missing (default):
-                          Node or Deno for a TypeScript build, the zuke binary for a Python one
-  --no-bootstrap          Launchers require that runtime on PATH and fail closed without it
-  --force, -f             Overwrite existing files
-  --yes, -y               Accept defaults without prompting
-
-Upgrade options:
-  --dry-run               Say what would be installed, and install nothing
-  --force, -f             Reinstall even when already on that version
-  --engine                Move a Python project's launchers and engine pin instead (takes --dry-run)
-
-Cache and relock options:
-  --min-dep-age <age>     Only resolve releases at least this old (0 for the newest)
-  --dry-run               Say what would run, and change nothing
-
-Doc:
-  zuke doc core           API of @zuke/core
-  zuke doc @scope/pkg     API of a scoped package (or pass jsr:/npm:/https: as-is)`;
-
-/**
- * {@link HELP} as `paint` renders it: headings marked, each row's command or
- * flag painted, every word in place. Plain paint returns it unchanged.
- */
-function helpText(paint: CliPaint): string {
-  if (!paint.rich) return HELP;
-  return HELP.split("\n").map((line) => {
-    if (line === TAGLINE) return paint.target(line);
-    if (/^\S.*:$/.test(line)) return paint.heading(line);
-    const row = /^( {2})(\S.*?)( {2,})(.*)$/.exec(line);
-    if (row === null) return line;
-    const [, indent, label, gap, description] = row;
-    return `${indent}${paint.command(label)}${gap}${description}`;
-  }).join("\n");
 }
 
 /**
@@ -746,18 +700,15 @@ function parseSource(value: string): ImportSource | undefined {
   return undefined;
 }
 
-/** Parse the argument list following `zuke import`. */
+/**
+ * Parse the argument list following `zuke import`.
+ *
+ * @throws {Error} on an argument `import` does not take — `setup`'s
+ * `--launcher-name` and `--sdk` among them — a flag missing its value, or a
+ * `--from` naming no source.
+ */
 export function parseImportFlags(args: string[]): ImportFlags {
-  const flags: ImportFlags = parseSetupFlags(args);
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "--from" && i + 1 < args.length) {
-      flags.from = parseSource(args[++i]);
-    } else if (arg.startsWith("--from=")) {
-      flags.from = parseSource(arg.slice("--from=".length));
-    }
-  }
-  return flags;
+  return parseScaffoldFlags("import", args);
 }
 
 /** Run the `import` subcommand. */
@@ -949,7 +900,7 @@ async function commandHelp(
   if (paint.rich && paint.banner) {
     host.log(`${logoLines(paint.color).join("\n")}\n`);
   }
-  host.log(helpText(paint));
+  host.log(paintHelp(HELP, paint));
   let location: Awaited<ReturnType<typeof locateBuild>> = null;
   try {
     location = await locateBuild(RuntimeTasks.cwd(), probe);
@@ -1187,6 +1138,12 @@ export async function main(
       engine,
     );
   }
+  // A command's own help is answered before the command is: `--help` read as
+  // one of its flags is how `zuke import --help` came to run an import.
+  if (isOwnCommand(command) && asksForHelp(rest)) {
+    host.log(paintHelp(commandUsage(command), paint));
+    return 0;
+  }
   try {
     if (command === "setup") {
       return await commandSetup(
@@ -1288,14 +1245,14 @@ export async function main(
   );
   if (forwarded !== null) return forwarded;
   if (own.length === 0) {
-    host.log(helpText(paint));
+    host.log(paintHelp(HELP, paint));
     return 0;
   }
   host.log(
     `Unknown command: ${command} — and no zuke.json was found in the current ` +
       `directory or any parent to forward it to.\n`,
   );
-  host.log(helpText(paint));
+  host.log(paintHelp(HELP, paint));
   return 1;
 }
 

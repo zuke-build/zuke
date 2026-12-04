@@ -59,6 +59,11 @@ the running `zuke`'s own when omitted). With `--mcp`, an MCP client lists and
 runs the targets through typed calls; without it, the build is still
 discoverable through `zuke --list --json`.
 
+To read these flags, run `zuke setup --help` (or `zuke import --help`): it
+prints the command's options and writes nothing. Both commands refuse an option
+or argument they do not take, before writing anything, rather than skipping it
+and scaffolding anyway.
+
 Running as an agent, always pass `--yes`: it skips every interactive question,
 including the closing "star the Zuke repository?" prompt — that question is for
 a human at a terminal, and an agent must never answer it (or star anything) on
