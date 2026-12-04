@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.3](https://github.com/zuke-build/zuke/compare/jsr-v1.0.2...jsr-v1.0.3) (2026-12-04)
+
+
+### Bug Fixes
+
+* **jsr:** resolve jsr from node_modules/.bin ([#1269](https://github.com/zuke-build/zuke/issues/1269)) ([bb9eeef](https://github.com/zuke-build/zuke/commit/bb9eeefd68b56ea0353dd021555ce76534525f9a))
+
 ## [1.0.2](https://github.com/zuke-build/zuke/compare/jsr-v1.0.1...jsr-v1.0.2) (2026-09-14)
 
 

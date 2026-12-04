@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.4](https://github.com/zuke-build/zuke/compare/release-please-v1.0.3...release-please-v1.0.4) (2026-12-04)
+
+
+### Bug Fixes
+
+* **release-please:** resolve release-please from node_modules/.bin ([#1265](https://github.com/zuke-build/zuke/issues/1265)) ([41df04d](https://github.com/zuke-build/zuke/commit/41df04dcfce66f3eedb284bc919d21b5674fb185))
+
 ## [1.0.3](https://github.com/zuke-build/zuke/compare/release-please-v1.0.2...release-please-v1.0.3) (2026-08-13)
 
 

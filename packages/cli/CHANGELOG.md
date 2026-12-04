@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.13.1](https://github.com/zuke-build/zuke/compare/cli-v2.13.0...cli-v2.13.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **cli:** import package.json scripts as npm run runs them ([#1266](https://github.com/zuke-build/zuke/issues/1266)) ([ab8fdef](https://github.com/zuke-build/zuke/commit/ab8fdefdefdcb9bf957e353bad62b2f1b3bc2490))
+* **core:** make concurrent installRelease calls robust on Windows ([#1271](https://github.com/zuke-build/zuke/issues/1271)) ([15d2080](https://github.com/zuke-build/zuke/commit/15d20806a6827189832b94c941ae7c6df66e2d68))
+
 ## [2.13.0](https://github.com/zuke-build/zuke/compare/cli-v2.12.0...cli-v2.13.0) (2026-11-30)
 
 

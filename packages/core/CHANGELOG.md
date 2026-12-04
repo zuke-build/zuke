@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.89.2](https://github.com/zuke-build/zuke/compare/core-v1.89.1...core-v1.89.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **core:** make concurrent installRelease calls robust on Windows ([#1271](https://github.com/zuke-build/zuke/issues/1271)) ([15d2080](https://github.com/zuke-build/zuke/commit/15d20806a6827189832b94c941ae7c6df66e2d68))
+
 ## [1.89.1](https://github.com/zuke-build/zuke/compare/core-v1.89.0...core-v1.89.1) (2026-12-02)
 
 
