@@ -751,3 +751,16 @@ test("the base supplies no stdin, so every existing wrapper is unchanged", () =>
   }
   assertEquals(new PeekSettings().peek(), undefined);
 });
+
+test("stdoutToFile sends a wrapper's stdout to the file, and append adds to it", async () => {
+  await withTemp(async (dir) => {
+    const path = `${dir}/out.txt`;
+    const first = await new EvalSettings().script("console.log('one')")
+      .stdoutToFile(path).run();
+    assertEquals(first.stdout, "");
+    assertEquals(await FileTasks.readText(path), "one\n");
+    await new EvalSettings().script("console.log('two')")
+      .stdoutToFile(path, (s) => s.append()).run();
+    assertEquals(await FileTasks.readText(path), "one\ntwo\n");
+  });
+});

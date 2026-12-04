@@ -219,6 +219,7 @@ test("translateCommand flags shell-specific commands as TODO", () => {
       "cat x | grep y", // pipe
       "esbuild < in.js", // input redirect
       "esbuild in 2> err.log", // descriptor redirect
+      "esbuild in > out.js 2>&1", // two redirects
       "echo `date`", // backtick substitution
       "run $HOME/x", // env expansion
       "NODE_ENV=prod webpack", // env assignment
@@ -229,6 +230,69 @@ test("translateCommand flags shell-specific commands as TODO", () => {
     assertEquals(items.length, 1);
     assertEquals(items[0].runnable, false);
     assertStringIncludes(items[0].code, "// TODO");
+  }
+});
+
+test("translateCommand writes a redirected command's stdout to the file", () => {
+  assertEquals(
+    translateCommand(
+      "marked-man man/marked.1.md > man/marked.1",
+      "node_modules",
+    ),
+    [{
+      code: `CmdTasks.exec("marked-man", (s) => s.fromNodeModules()` +
+        `.args("man/marked.1.md").stdoutToFile("man/marked.1"))`,
+      runnable: true,
+      uses: [{ specifier: "@zuke/cmd", name: "CmdTasks" }],
+    }],
+  );
+  // `>>` appends; a typed wrapper takes the redirect as CmdTasks does.
+  assertEquals(
+    translateCommand("tsc --listFiles >> files.txt", "node_modules")[0].code,
+    `TscTasks.tsc((s) => s.args("--listFiles")` +
+      `.stdoutToFile("files.txt", (w) => w.append()))`,
+  );
+  // A quoted target is one word; no space after the operator is still one.
+  assertEquals(
+    translateCommand(`gen >'out dir/a.txt'`, "path")[0].code,
+    `CmdTasks.exec("gen", (s) => s.stdoutToFile("out dir/a.txt"))`,
+  );
+  // A redirect inside a chain stays in its place.
+  const chain = translateCommand("rollup -c && gen > a.txt && mocha", "path");
+  assertEquals(chain.map((i) => i.runnable), [true, true, true]);
+  assertStringIncludes(chain[1].code, `stdoutToFile("a.txt")`);
+});
+
+test("translateCommand leaves every other redirect for a human", () => {
+  for (
+    const command of [
+      "gen 2> err.log", // stderr
+      "gen &> all.log", // both streams
+      "gen > out.log 2>&1", // more than one redirect
+      "gen >&2", // to a descriptor
+      "gen > &2",
+      "gen >| out.log", // clobber
+      "gen>out.log", // no space before the operator, as in `2>`
+      "gen > $OUT", // expanded target
+      "gen > ~/out.log",
+      "gen > out-*.log", // glob target
+      "gen > {a,b}.log",
+      "gen > a.log b", // a word after the target
+      "gen >", // no target
+      "> out.log", // no command
+      "gen > a.log > b.log",
+      "gen >> > a.log",
+      "VAR=1 gen > a.log", // a command that needs the shell itself
+      "gen > a.log # note",
+      "gen < in > out", // input redirect too
+      `gen "unterminated > a.log`,
+      `gen > "unterminated`,
+    ]
+  ) {
+    const items = translateCommand(command, "path");
+    assertEquals(items.length, 1, command);
+    assertEquals(items[0].runnable, false, command);
+    assertStringIncludes(items[0].code, "// TODO", command);
   }
 });
 

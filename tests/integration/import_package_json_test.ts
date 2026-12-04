@@ -13,7 +13,9 @@
  * - an `&&` chain of `npm run x` delegations runs in the order written, even
  *   though the scripts are declared in the opposite order — and so do the
  *   dependencies of a later script in the chain, which run after the earlier
- *   one, as they do under npm.
+ *   one, as they do under npm;
+ * - a script that redirects its stdout (`>`, `>>`) writes the file the shell
+ *   would: replaced first, then added to.
  *
  * @module
  */
@@ -36,12 +38,16 @@ function quietHost(lines: string[]): SetupHost {
   return { ...defaultHost, log: (message: string) => void lines.push(message) };
 }
 
-/** Appends its word to the log it is given. A script this test runs, not code of its own. */
+/**
+ * Appends its word to the log it is given, and prints it. A script this test
+ * runs, not code of its own.
+ */
 const RECORDER = [
   `import { appendFileSync } from "node:fs";`,
   `import process from "node:process";`,
   "const [log, word] = process.argv.slice(2);",
   `appendFileSync(log, word + "\\n");`,
+  `process.stdout.write("out:" + word + "\\n");`,
   "",
 ].join("\n");
 
@@ -57,6 +63,7 @@ const PACKAGE_JSON = JSON.stringify({
     gen: "zuke-it-rec gen",
     compile: "npm run gen && zuke-it-rec compile",
     build: "npm run first && npm run compile",
+    man: "zuke-it-rec man > man.txt && zuke-it-rec more >> man.txt",
   },
 });
 
@@ -144,6 +151,15 @@ test("an imported package.json build runs its scripts as npm run would", async (
     assertEquals(
       await FileTasks.readText(`${dir}/log.txt`),
       "first\ngen\ncompile\n",
+    );
+
+    assertStringIncludes(build, `.stdoutToFile("man.txt", (w) => w.append())`);
+    await FileTasks.writeText(`${dir}/man.txt`, "stale contents\n");
+    const man = await runCli(App, ["man"]);
+    assertEquals(man.code, 0, man.err);
+    assertEquals(
+      await FileTasks.readText(`${dir}/man.txt`),
+      "out:man\nout:more\n",
     );
   }, { prefix: "zuke-it-import-npm-" });
 });

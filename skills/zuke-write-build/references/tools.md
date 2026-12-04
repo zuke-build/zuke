@@ -22,6 +22,11 @@ Deno wrappers.
   repo-wide) walks up for the local shim and falls back to PATH; `.fromPath()`
   forces PATH and an explicit `.toolPath(...)` always wins. Detail below, or
   [`docs/tools.md`](https://github.com/zuke-build/zuke/blob/master/docs/tools.md).
+- **Writing a tool's stdout to a file** (the shell's `tool > file`):
+  `.stdoutToFile("out.txt")` on any settings object or `$` command writes the
+  raw bytes, neither echoed nor captured; `(w) => w.append()` is `>>`. Never
+  capture with `.text()` and write it back with `FileTasks.writeText`: that
+  echoes the output, decodes binary as UTF-8 and is capped at 8 MiB.
 - **Deno Deploy (`@zuke/deno`, until the service closes, about April 2027):**
   `DenoDeployTasks.deploy((s) =>
   s.token(t).org(o).app(a).prod().json().nonInteractive())`; `create`, the

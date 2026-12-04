@@ -231,7 +231,11 @@ export interface BodyItem {
  * appears only where it changes something: the wrapper's own resolution is not
  * repeated, and a command with no arguments takes no `.args()`.
  */
-function runCall(argv: readonly string[], resolution: Resolution): BodyItem {
+function runCall(
+  argv: readonly string[],
+  resolution: Resolution,
+  stdout?: { readonly path: string; readonly append: boolean },
+): BodyItem {
   const match = wrapperFor(argv);
   const [bin, ...args] = argv;
   const [callee, own, rest, head] = match === undefined
@@ -249,6 +253,10 @@ function runCall(argv: readonly string[], resolution: Resolution): BodyItem {
     );
   }
   if (rest.length > 0) settings.push(`args(${rest.map(literal).join(", ")})`);
+  if (stdout !== undefined) {
+    const append = stdout.append ? ", (w) => w.append()" : "";
+    settings.push(`stdoutToFile(${literal(stdout.path)}${append})`);
+  }
   const params = settings.length === 0
     ? head
     : [...head, `(s) => s.${settings.join(".")}`];
@@ -273,15 +281,18 @@ export function translateCommand(
   command: string,
   resolution: Resolution,
 ): BodyItem[] {
-  return segments(command).map((segment) =>
-    "raw" in segment
-      ? {
-        code: `// TODO: translate this shell command: ${oneLine(segment.raw)}`,
-        runnable: false,
-        uses: [],
-      }
-      : runCall(segment.argv, resolution)
-  );
+  return segments(command).map((segment) => {
+    if ("argv" in segment) return runCall(segment.argv, resolution);
+    if ("redirect" in segment) {
+      const { argv, path, append } = segment.redirect;
+      return runCall(argv, resolution, { path, append });
+    }
+    return {
+      code: `// TODO: translate this shell command: ${oneLine(segment.raw)}`,
+      runnable: false,
+      uses: [],
+    };
+  });
 }
 
 // --- identifiers ----------------------------------------------------------

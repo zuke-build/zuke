@@ -28,11 +28,19 @@ import { type ChildProcess, spawnProcess } from "./process.ts";
 import type { CommandStatus, Signal } from "./signal.ts";
 import { terminateProcess, TERMINATION_GRACE_MS } from "./terminate.ts";
 import {
+  type Captured,
   captureStream,
   checkMaxCapturedBytes,
   DEFAULT_MAX_CAPTURED_BYTES,
+  drainStream,
   truncationNotice,
 } from "./capture.ts";
+import { WriteSettings } from "./file_settings.ts";
+import { openForWrite, type WritableFile } from "./fs.ts";
+import type { Configure } from "./tooling.ts";
+
+/** What stdout leaves to capture when {@link Command.stdoutToFile} took it. */
+const NOTHING_CAPTURED: Captured = { text: "", truncated: false };
 
 /**
  * Split an already-written command string into argv with POSIX quoting rules —
@@ -230,6 +238,11 @@ export class Command implements PromiseLike<CommandOutput> {
   #signal?: AbortSignal;
   /** Text to write to the child's stdin, or `undefined` to inherit it. */
   #stdin: string | undefined;
+  /** Where {@link stdoutToFile} sends stdout, or `undefined` to capture it. */
+  #stdoutFile?: {
+    readonly path: string;
+    readonly configure: Configure<WriteSettings>;
+  };
 
   #maxCapturedBytes = DEFAULT_MAX_CAPTURED_BYTES;
   #result?: Promise<RunResult>;
@@ -291,6 +304,34 @@ export class Command implements PromiseLike<CommandOutput> {
    */
   stdin(text: string): this {
     this.#stdin = text;
+    return this;
+  }
+
+  /**
+   * Write the process's stdout to the file at `path`, as the shell's `cmd >
+   * path` does: byte for byte, as it arrives, neither echoed to the terminal
+   * nor captured, so {@link CommandOutput.stdout} is empty and a binary or
+   * multi-gigabyte output is written whole. stderr streams and is captured as
+   * usual. `configure` takes the {@link WriteSettings} `FileTasks.writeText`
+   * takes: `(s) => s.append()` adds to the file, as `>>` does.
+   *
+   * The file is opened before the process starts, so a path that cannot be
+   * written fails the command without running it; once open, it is replaced
+   * (or added to) even if the process then fails, as the shell's redirect is.
+   * A relative `path` resolves against the build's working directory, not
+   * {@link cwd}. A dry run writes nothing.
+   *
+   * Only affects the run paths, as {@link stdin} does.
+   *
+   * ```ts
+   * await $`marked-man man/marked.1.md`.stdoutToFile("man/marked.1");
+   * ```
+   */
+  stdoutToFile(
+    path: PathLike,
+    configure: Configure<WriteSettings> = (s) => s,
+  ): this {
+    this.#stdoutFile = { path: String(path), configure };
     return this;
   }
 
@@ -365,6 +406,10 @@ export class Command implements PromiseLike<CommandOutput> {
     // we can raise a dedicated error.
     let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // Opened first, as the shell opens a redirect's target before the command
+    // runs: a path that cannot be written fails here, with nothing started.
+    const file = await this.#openStdoutFile();
+    let written: { readonly failure: unknown } | undefined;
 
     try {
       const child = spawnProcess(cmd, {
@@ -408,7 +453,12 @@ export class Command implements PromiseLike<CommandOutput> {
       // block on its own output while this blocked on the write, and neither
       // side would ever move.
       const [stdout, stderr] = await Promise.all([
-        captureStream(child.stdout, streamStdout ? out.stdout : null, cap),
+        file === undefined
+          ? captureStream(child.stdout, streamStdout ? out.stdout : null, cap)
+          : drainStream(child.stdout, file).then((failed) => {
+            written = failed;
+            return NOTHING_CAPTURED;
+          }),
         captureStream(child.stderr, streamStderr ? out.stderr : null, cap),
         this.#writeStdin(child),
       ]);
@@ -416,6 +466,9 @@ export class Command implements PromiseLike<CommandOutput> {
       if (timedOut && ms !== undefined) {
         throw new CommandTimeoutError(this.commandLine, ms);
       }
+      // A write that failed is reported once the process has exited, so a
+      // full disk is not mistaken for the tool's own failure.
+      if (written !== undefined) throw written.failure;
       return {
         code: status.code,
         stdout: stdout.text,
@@ -424,7 +477,16 @@ export class Command implements PromiseLike<CommandOutput> {
       };
     } finally {
       if (timer !== undefined) clearTimeout(timer);
+      await file?.close();
     }
+  }
+
+  /** Open the {@link stdoutToFile} target, or `undefined` when there is none. */
+  async #openStdoutFile(): Promise<WritableFile | undefined> {
+    const target = this.#stdoutFile;
+    if (target === undefined) return undefined;
+    const s = target.configure(new WriteSettings());
+    return await openForWrite(target.path, s.mode_, s.createNew_, s.append_);
   }
 
   /**

@@ -148,17 +148,18 @@ is a bug, not a shortcut. A `package.json` script's tools resolve as `npm run`
 resolves them, `node_modules/.bin` first and then `PATH` (`.fromNodeModules()`).
 An `&&` chain becomes sequential steps, and the `npm run x` delegations a script
 starts with become `.dependsOn(...)` that keeps their order (an `extraEdges()`
-override in the build). A Makefile prerequisite becomes `.dependsOn(...)`.
-Anything too shell-specific to translate (pipes, redirects, env assignments,
-comments) is preserved behind a `// TODO` so the file still compiles. The
-generated file is not in the project's style: when import names a formatter or
-linter in its notes, run it on the build file before committing. It scaffolds
-the rest exactly like `setup`, on the same runtime — Node, with `package.json`,
-for a new project, or the project's own — and takes the same `--dir`, `--name`,
-`--force`, `--yes`, `--runtime`, `--bootstrap` / `--no-bootstrap`, `--mcp` and
-`--allow-run` flags. Afterwards, use the **zuke-write-build** skill to finish
-replacing any remaining generated `CmdTasks.exec` calls with typed `*Tasks`
-wrappers.
+override in the build). A Makefile prerequisite becomes `.dependsOn(...)`. A
+command that writes its stdout to a file (`cmd args > file`, or `>>`) becomes
+the call with `.stdoutToFile("file")`. Anything too shell-specific to translate
+(pipes, other redirects, env assignments, comments) is preserved behind a `//
+TODO` so the file still compiles. The generated file is not in the project's
+style: when import names a formatter or linter in its notes, run it on the build
+file before committing. It scaffolds the rest exactly like `setup`, on the same
+runtime — Node, with `package.json`, for a new project, or the project's own —
+and takes the same `--dir`, `--name`, `--force`, `--yes`, `--runtime`,
+`--bootstrap` / `--no-bootstrap`, `--mcp` and `--allow-run` flags. Afterwards,
+use the **zuke-write-build** skill to finish replacing any remaining generated
+`CmdTasks.exec` calls with typed `*Tasks` wrappers.
 
 A Python project's `pyproject.toml` imports too: the first task table it carries
 (`[tool.poe.tasks]`, `[tool.pdm.scripts]`, `[tool.hatch.envs.default.scripts]`,

@@ -6495,6 +6495,24 @@ class Command implements PromiseLike<CommandOutput>
     Only affects the run paths. A {@link Command.spawn}ed long-running process
     keeps its inherited stdin, since a service that reads from the terminal is a
     different thing from a one-shot that takes a secret.
+  stdoutToFile(path: PathLike, configure: Configure<WriteSettings>): this
+    Write the process's stdout to the file at `path`, as the shell's `cmd > path` does: byte for byte, as it arrives, neither echoed to the terminal
+    nor captured, so {@link CommandOutput.stdout} is empty and a binary or
+    multi-gigabyte output is written whole. stderr streams and is captured as
+    usual. `configure` takes the {@link WriteSettings} `FileTasks.writeText`
+    takes: `(s) => s.append()` adds to the file, as `>>` does.
+
+    The file is opened before the process starts, so a path that cannot be
+    written fails the command without running it; once open, it is replaced
+    (or added to) even if the process then fails, as the shell's redirect is.
+    A relative `path` resolves against the build's working directory, not
+    {@link cwd}. A dry run writes nothing.
+
+    Only affects the run paths, as {@link stdin} does.
+
+    ```ts
+    await $`marked-man man/marked.1.md`.stdoutToFile("man/marked.1");
+    ```
   maxCapturedBytes(bytes: number): this
     Cap how much of each captured stream is kept in memory, in bytes
     (default 8 MiB). Capture keeps the newest bytes: once the cap is reached the
@@ -6953,6 +6971,17 @@ abstract class ToolSettings
     @throws {RangeError}
         If `bytes` is not a positive whole number.
 
+  stdoutToFile(path: PathLike, configure?: Configure<WriteSettings>): this
+    Write the tool's stdout to the file at `path`, as the shell's `tool > path` does: byte for byte, neither echoed nor captured, so the output's
+    `stdout` is empty. `(s) => s.append()` adds to the file, as `>>` does. The
+    file is opened before the tool starts; a relative `path` resolves against
+    the build's working directory, not {@link cwd}. See
+    {@link "./shell.ts".Command.stdoutToFile}.
+
+    ```ts
+    await CmdTasks.exec("marked-man", (s) =>
+      s.args("man/marked.1.md").stdoutToFile("man/marked.1"));
+    ```
   toolPath(path: PathLike): this
     Override the binary to run (e.g. an absolute path to the tool).
   fromNodeModules(): this

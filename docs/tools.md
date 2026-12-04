@@ -20,9 +20,10 @@ await CmdTasks.exec("git", (s) => s.args("rev-parse", "HEAD"));
 ```
 
 Every settings object also supports `.env()`, `.cwd()`, `.noThrow()`,
-`.quiet()`, `.toolPath()` (binary override) and `.args()` (escape hatch for
-flags without a typed option). Awaiting a task resolves to the same
-`CommandOutput` the shell `$` produces.
+`.quiet()`, `.toolPath()` (binary override), `.args()` (escape hatch for flags
+without a typed option) and `.stdoutToFile()` (write the tool's stdout to a
+file, the shell's `>`; see [the shell docs](./shell.md)). Awaiting a task
+resolves to the same `CommandOutput` the shell `$` produces.
 
 Need the binary itself? A build can fetch a pinned, checksum-verified CLI and
 hand its path to `.toolPath(...)` — see

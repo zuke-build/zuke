@@ -26,6 +26,7 @@ import process from "node:process";
 import { isFileSync, statSync } from "./fs.ts";
 import { Command, CommandError, type CommandOutput } from "./shell.ts";
 import { checkMaxCapturedBytes } from "./capture.ts";
+import type { WriteSettings } from "./file_settings.ts";
 import { ambientRedactor } from "./ambient_redactor.ts";
 import { type AbsolutePath, absolutePath, type PathLike } from "./path.ts";
 import { secretsInOutput } from "./secret_output.ts";
@@ -315,6 +316,10 @@ export abstract class ToolSettings {
   #toolPath?: string;
   #resolution?: ToolResolution;
   #extraArgs: string[] = [];
+  #stdoutFile?: {
+    readonly path: PathLike;
+    readonly configure?: Configure<WriteSettings>;
+  };
 
   /** The binary to spawn when {@link toolPath} is not set. */
   protected abstract defaultTool(): string;
@@ -429,6 +434,24 @@ export abstract class ToolSettings {
     return this;
   }
 
+  /**
+   * Write the tool's stdout to the file at `path`, as the shell's `tool >
+   * path` does: byte for byte, neither echoed nor captured, so the output's
+   * `stdout` is empty. `(s) => s.append()` adds to the file, as `>>` does. The
+   * file is opened before the tool starts; a relative `path` resolves against
+   * the build's working directory, not {@link cwd}. See
+   * {@link "./shell.ts".Command.stdoutToFile}.
+   *
+   * ```ts
+   * await CmdTasks.exec("marked-man", (s) =>
+   *   s.args("man/marked.1.md").stdoutToFile("man/marked.1"));
+   * ```
+   */
+  stdoutToFile(path: PathLike, configure?: Configure<WriteSettings>): this {
+    this.#stdoutFile = { path, configure };
+    return this;
+  }
+
   /** Override the binary to run (e.g. an absolute path to the tool). */
   toolPath(path: PathLike): this {
     this.#toolPath = String(path);
@@ -519,6 +542,9 @@ export abstract class ToolSettings {
     }
     const input = this.stdinInput();
     if (input !== undefined) command.stdin(input);
+    if (this.#stdoutFile !== undefined) {
+      command.stdoutToFile(this.#stdoutFile.path, this.#stdoutFile.configure);
+    }
     return command;
   }
 
