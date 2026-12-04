@@ -287,6 +287,8 @@ test("translateCommand leaves every other redirect for a human", () => {
       "gen < in > out", // input redirect too
       `gen "unterminated > a.log`,
       `gen > "unterminated`,
+      "( gen ) > out.log", // a subshell
+      "gen > (x)", // a syntax error to sh
     ]
   ) {
     const items = translateCommand(command, "path");

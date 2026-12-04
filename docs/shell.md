@@ -49,11 +49,16 @@ byte goes to the file as it arrives, so binary output and output past the
 capture cap are written whole; nothing of it is echoed or captured, so `stdout`
 is empty, while stderr streams and is captured as usual. The file is opened
 before the process starts, so a path that cannot be written fails the command
-without running it, and once open it is replaced even if the command then fails,
-as with the shell. `(s) => s.append()` adds to it, as `>>` does, taking the same
-`WriteSettings` as `FileTasks.writeText`. A relative path resolves against the
-build's working directory, not `.cwd()`. A dry run writes nothing. Every tool
-wrapper's settings have it too: `CmdTasks.exec("marked-man", (s) =>
+without running it, with a `StdoutFileError` naming the file (from
+`@zuke/core/shell`), and once open it is replaced even if the command then
+fails, as with the shell. `(s) => s.append()` adds to it, as `>>` does, taking
+the same `WriteSettings` as `FileTasks.writeText`. A relative path resolves
+against the build's working directory, not `.cwd()`. A dry run writes nothing,
+and its echo shows the redirect (`cmd > path`). Whatever reads stdout sees none,
+so a wrapper that parses its tool's output, or registers the secrets a
+credential command prints for redaction, gets nothing: send such output to a
+file only when nothing will print that file. Every tool wrapper's settings have
+it too: `CmdTasks.exec("marked-man", (s) =>
 s.args("in.md").stdoutToFile("out.1"))`.
 
 **Safety:** interpolated values become **discrete argv entries** — they are

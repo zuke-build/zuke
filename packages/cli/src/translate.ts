@@ -117,7 +117,8 @@ function parseSegment(segment: string): Segment {
  * whitespace (so neither `2>` nor `&>`), followed by a single plain word that
  * is the last thing on the line, with a command before it that needs no shell
  * itself. A target the shell would expand (`$`, `~`, a glob), an fd target
- * (`>&2`) or a clobber (`>|`) leaves the segment verbatim.
+ * (`>&2`), a clobber (`>|`) or a parenthesis anywhere (a subshell to `sh`)
+ * leaves the segment verbatim.
  */
 function redirected(segment: string): Redirect | undefined {
   const at = unquotedIndexes(segment, ">");
@@ -128,10 +129,10 @@ function redirected(segment: string): Redirect | undefined {
   const command = segment.slice(0, start);
   const target = segment.slice(at[at.length - 1] + 1);
   if (needsShell(command) || needsShell(target)) return undefined;
-  if (/[~*?[{&]/.test(target)) return undefined;
+  if (/[~*?[{&]/.test(target) || /[()]/.test(segment)) return undefined;
   const argv = tokenize(command);
   const path = tokenize(target);
-  if (argv === undefined || argv.length === 0) return undefined;
+  if (argv === undefined) return undefined;
   if (path === undefined || path.length !== 1) return undefined;
   return { argv, path: path[0], append, raw: segment };
 }

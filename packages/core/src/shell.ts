@@ -37,6 +37,7 @@ import {
 } from "./capture.ts";
 import { WriteSettings } from "./file_settings.ts";
 import { openForWrite, type WritableFile } from "./fs.ts";
+import { messageOf } from "./internal.ts";
 import type { Configure } from "./tooling.ts";
 
 /** What stdout leaves to capture when {@link Command.stdoutToFile} took it. */
@@ -111,6 +112,33 @@ export class CommandTimeoutError extends Error {
     super(`Command timed out after ${timeoutMs}ms: ${command}`);
     this.command = command;
     this.timeoutMs = timeoutMs;
+  }
+}
+
+/**
+ * Raised when the file a command's stdout is sent to ({@link
+ * Command.stdoutToFile}) cannot be opened. The command has not run. Its
+ * `cause` is the file system's own error, such as a missing directory, so the
+ * message names the file rather than reading as a tool that was not found.
+ */
+export class StdoutFileError extends Error {
+  /** The error name. */
+  override name = "StdoutFileError";
+  /** The command line that was not run, redirect included. */
+  readonly command: string;
+  /** The file that could not be opened. */
+  readonly path: string;
+  /** Build the error from the command line, the file and why it failed. */
+  constructor(command: string, path: string, cause: unknown) {
+    super(
+      redactLine(
+        `Cannot write the output of ${command}: ${path} could not be ` +
+          `opened (${messageOf(cause)}). The command was not run.`,
+      ),
+      { cause },
+    );
+    this.command = command;
+    this.path = path;
   }
 }
 
@@ -321,6 +349,13 @@ export class Command implements PromiseLike<CommandOutput> {
    * A relative `path` resolves against the build's working directory, not
    * {@link cwd}. A dry run writes nothing.
    *
+   * Whatever reads stdout sees none: `.text()` is empty, and a tool wrapper
+   * that parses its output or registers the secrets it prints for redaction
+   * gets nothing to work on. So send a credential-printing command's output
+   * to a file only when nothing will print that file.
+   *
+   * @throws {StdoutFileError} When the file cannot be opened.
+   *
    * Only affects the run paths, as {@link stdin} does.
    *
    * ```ts
@@ -363,14 +398,21 @@ export class Command implements PromiseLike<CommandOutput> {
   }
 
   /**
-   * The command line, for diagnostics — argv joined by spaces, with the resolved
+   * The command line, for diagnostics — argv joined by spaces, then the
+   * {@link stdoutToFile} redirect as the shell writes it, with the resolved
    * value of every `secret` parameter of the enclosing run masked. This is the
    * only rendered form of the command (the echo under `--dry-run`, a
    * {@link CommandError} message), so a secret passed as an argv token cannot
    * leak through one. The argv given to the operating system is unchanged.
    */
   get commandLine(): string {
-    return redactLine(this.#argv.join(" "));
+    const target = this.#stdoutFile;
+    const redirect = target === undefined
+      ? ""
+      : ` ${
+        target.configure(new WriteSettings()).append_ ? ">>" : ">"
+      } ${target.path}`;
+    return redactLine(this.#argv.join(" ") + redirect);
   }
 
   #run(): Promise<RunResult> {
@@ -410,6 +452,7 @@ export class Command implements PromiseLike<CommandOutput> {
     // runs: a path that cannot be written fails here, with nothing started.
     const file = await this.#openStdoutFile();
     let written: { readonly failure: unknown } | undefined;
+    let completed = false;
 
     try {
       const child = spawnProcess(cmd, {
@@ -469,6 +512,7 @@ export class Command implements PromiseLike<CommandOutput> {
       // A write that failed is reported once the process has exited, so a
       // full disk is not mistaken for the tool's own failure.
       if (written !== undefined) throw written.failure;
+      completed = true;
       return {
         code: status.code,
         stdout: stdout.text,
@@ -477,7 +521,12 @@ export class Command implements PromiseLike<CommandOutput> {
       };
     } finally {
       if (timer !== undefined) clearTimeout(timer);
-      await file?.close();
+      // A close that fails reports itself only when nothing else already has:
+      // it must not hide a timeout or a failed write behind it.
+      await file?.close().catch((error) => {
+        if (!completed) return;
+        throw error;
+      });
     }
   }
 
@@ -486,7 +535,11 @@ export class Command implements PromiseLike<CommandOutput> {
     const target = this.#stdoutFile;
     if (target === undefined) return undefined;
     const s = target.configure(new WriteSettings());
-    return await openForWrite(target.path, s.mode_, s.createNew_, s.append_);
+    try {
+      return await openForWrite(target.path, s.mode_, s.createNew_, s.append_);
+    } catch (error) {
+      throw new StdoutFileError(this.commandLine, target.path, error);
+    }
   }
 
   /**

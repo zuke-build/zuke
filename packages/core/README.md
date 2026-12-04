@@ -6508,11 +6508,20 @@ class Command implements PromiseLike<CommandOutput>
     A relative `path` resolves against the build's working directory, not
     {@link cwd}. A dry run writes nothing.
 
-    Only affects the run paths, as {@link stdin} does.
+    Whatever reads stdout sees none: `.text()` is empty, and a tool wrapper
+    that parses its output or registers the secrets it prints for redaction
+    gets nothing to work on. So send a credential-printing command's output
+    to a file only when nothing will print that file.
 
-    ```ts
-    await $`marked-man man/marked.1.md`.stdoutToFile("man/marked.1");
-    ```
+    @throws {StdoutFileError}
+        When the file cannot be opened.
+
+        Only affects the run paths, as {@link stdin} does.
+
+        ```ts
+        await $`marked-man man/marked.1.md`.stdoutToFile("man/marked.1");
+        ```
+
   maxCapturedBytes(bytes: number): this
     Cap how much of each captured stream is kept in memory, in bytes
     (default 8 MiB). Capture keeps the newest bytes: once the cap is reached the
@@ -6530,7 +6539,8 @@ class Command implements PromiseLike<CommandOutput>
     run signal for this command. Composes with {@link killAfter}: either the
     timeout or the abort kills the process, whichever fires first.
   get commandLine(): string
-    The command line, for diagnostics — argv joined by spaces, with the resolved
+    The command line, for diagnostics — argv joined by spaces, then the
+    {@link stdoutToFile} redirect as the shell writes it, with the resolved
     value of every `secret` parameter of the enclosing run masked. This is the
     only rendered form of the command (the echo under `--dry-run`, a
     {@link CommandError} message), so a secret passed as an argv token cannot
@@ -6644,6 +6654,21 @@ class SpawnedProcess
     teardown. A process that has already exited is treated as stopped. A
     dry-run stub (no child) is a no-op. Rejects with the reason for a process
     that could not be started, where that was not already thrown by `spawn`.
+
+class StdoutFileError extends Error
+  Raised when the file a command's stdout is sent to ({@link
+  Command.stdoutToFile}) cannot be opened. The command has not run. Its
+  `cause` is the file system's own error, such as a missing directory, so the
+  message names the file rather than reading as a tool that was not found.
+
+  constructor(command: string, path: string, cause: unknown)
+    Build the error from the command line, the file and why it failed.
+  override name: string
+    The error name.
+  readonly command: string
+    The command line that was not run, redirect included.
+  readonly path: string
+    The file that could not be opened.
 
 interface CommandStatus
   How a process ended.

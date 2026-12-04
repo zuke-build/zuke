@@ -25,6 +25,7 @@ import {
   CommandError,
   type CommandOutput,
   CommandTimeoutError,
+  StdoutFileError,
 } from "../src/shell.ts";
 import { withTemp } from "../../../tests/_temp.ts";
 import { EVAL } from "../../../tests/_eval.ts";
@@ -762,5 +763,18 @@ test("stdoutToFile sends a wrapper's stdout to the file, and append adds to it",
     await new EvalSettings().script("console.log('two')")
       .stdoutToFile(path, (s) => s.append()).run();
     assertEquals(await FileTasks.readText(path), "one\ntwo\n");
+  });
+});
+
+test("a stdout file that cannot be opened is not reported as a missing tool", async () => {
+  await withTemp(async (dir) => {
+    // The directory is missing, so the open fails with a not-found error: it
+    // must name the file, not send the user to install the tool.
+    const error = await assertRejects(
+      () => new EvalSettings().stdoutToFile(`${dir}/missing/out.txt`).run(),
+      StdoutFileError,
+    );
+    assertEquals(error instanceof ToolNotFoundError, false);
+    assertEquals(FileTasks.isNotFound(error.cause), true);
   });
 });

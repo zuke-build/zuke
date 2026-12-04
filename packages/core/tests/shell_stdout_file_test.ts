@@ -16,7 +16,7 @@ import {
 } from "../../../tests/_assert.ts";
 import { withTemp } from "../../../tests/_temp.ts";
 import { EVAL } from "../../../tests/_eval.ts";
-import { $, CommandError } from "../src/shell.ts";
+import { $, CommandError, StdoutFileError } from "../src/shell.ts";
 import { withAmbientEcho } from "../src/ambient_echo.ts";
 import { type ByteWriter, withAmbientOutput } from "../src/ambient_output.ts";
 import { absolutePath, FileTasks, RuntimeTasks } from "../mod.ts";
@@ -94,8 +94,9 @@ test("a file that cannot be opened fails before the command runs", async () => {
     await FileTasks.remove(marker);
     const command = $`${RUNTIME} ${EVAL} ${script}`
       .stdoutToFile(absolutePath(dir, "missing", "out.txt"));
-    const error = await assertRejects(() => command.code());
-    assertEquals(FileTasks.isNotFound(error), true);
+    const error = await assertRejects(() => command.code(), StdoutFileError);
+    assertEquals(FileTasks.isNotFound(error.cause), true);
+    assertStringIncludes(error.message, "out.txt could not be opened");
     assertEquals(await FileTasks.exists(marker), false);
   });
 });
@@ -132,9 +133,14 @@ test("a dry run neither runs the command nor touches the file", async () => {
       (line) => echoed.push(line),
       async () => {
         await $`${RUNTIME} ${EVAL} ${"console.log('x')"}`.stdoutToFile(path);
+        await $`${RUNTIME} ${EVAL} ${"console.log('y')"}`
+          .stdoutToFile(path, (s) => s.append());
       },
     );
-    assertEquals(echoed.length, 1);
+    // The plan shows the file each command would write, as the shell reads.
+    assertEquals(echoed.length, 2);
+    assertEquals(echoed[0].endsWith(` > ${path}`), true, echoed[0]);
+    assertEquals(echoed[1].endsWith(` >> ${path}`), true, echoed[1]);
     assertEquals(await FileTasks.readText(path), "kept\n");
   });
 });
