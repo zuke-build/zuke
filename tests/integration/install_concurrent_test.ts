@@ -41,6 +41,37 @@ test("two concurrent installRelease calls leave one valid binary", async () => {
   });
 });
 
+test("installRelease moves its binary in and marks it only while holding the binary's lock", async () => {
+  await withTemp(async (dir) => {
+    const body = "#!/bin/sh\necho hi\n";
+    // Another installer holds the lock, as it moves its binary in and marks it.
+    await FileTasks.writeText(`${dir}/held.lock`, String(Date.now()));
+    const installing = installRelease({
+      name: "held",
+      destDir: dir,
+      platform: { os: "linux", arch: "x86_64" },
+      url: () => "https://example.test/held",
+      checksum: await sha256Hex(body),
+      download: async (_url, dest) => {
+        await FileTasks.writeText(String(dest), body);
+      },
+    });
+    let finished = false;
+    void installing.then(() => {
+      finished = true;
+    }, () => {});
+    await new Promise((r) => setTimeout(r, 150));
+    // Held off by the lock: nothing moved in, nothing returned.
+    assertEquals(finished, false);
+    assertEquals(await FileTasks.exists(`${dir}/held`), false);
+    await FileTasks.remove(`${dir}/held.lock`);
+    const bin = await installing;
+    assertEquals(await FileTasks.readText(String(bin)), body);
+    const left = (await FileTasks.readDirectory(dir)).map((e) => e.name).sort();
+    assertEquals(left, ["held", "held.install.json"]);
+  });
+});
+
 for (const pinned of [true, false]) {
   test(
     `concurrent installTree calls all succeed and never remove a returned tree (${

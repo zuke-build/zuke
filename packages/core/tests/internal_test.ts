@@ -8,6 +8,7 @@ import {
   delay,
   envFlag,
   isAlreadyExists,
+  isBusy,
   isNotFound,
   isPermissionDenied,
   messageOf,
@@ -226,11 +227,13 @@ test("the error checks read the code every runtime sets", async () => {
   assertEquals(isAlreadyExists(coded("EEXIST")), true);
   assertEquals(isPermissionDenied(coded("EACCES")), true);
   assertEquals(isPermissionDenied(coded("EPERM")), true);
+  assertEquals(isBusy(coded("EBUSY")), true);
 
   // Each check answers for its own code only, and never for a non-error.
   assertEquals(isNotFound(coded("EEXIST")), false);
   assertEquals(isAlreadyExists(coded("ENOENT")), false);
   assertEquals(isPermissionDenied(coded("ENOENT")), false);
+  assertEquals(isBusy(coded("EPERM")), false);
   assertEquals(isNotFound(coded("ENOTDIR")), false);
   assertEquals(isNotFound(new Error("ENOENT")), false);
   assertEquals(isNotFound(Object.assign(new Error("n"), { code: 2 })), false);
