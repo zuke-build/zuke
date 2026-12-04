@@ -155,11 +155,42 @@ zuke import                 # auto-detects package.json, then a Makefile, then p
 zuke import --from makefile  # or pin the source
 ```
 
-Each script/target becomes a `target()`; a command maps to `CmdTasks.exec(...)`,
-an `&&` chain becomes sequential steps, a `package.json` `run` delegation (or a
-Makefile prerequisite) becomes `.dependsOn(...)`, and a command too
-shell-specific to translate (pipes, redirects, env assignments) is preserved
-behind a `// TODO` so the file still compiles and the tricky bits are flagged.
+Each script/target becomes a `target()`:
+
+- A command whose tool has a typed wrapper becomes that wrapper's task, with the
+  rest of the command as `.args(...)`: `eslint .` is `EslintTasks.lint`, `tsc
+  --build` is `TscTasks.build`, `vitest run` is `VitestTasks.run`, `git push` is
+  `GitTasks.push`, and the build declares the `@zuke/<tool>` package. Any other
+  command maps to `CmdTasks.exec(...)`; check
+  [the package list](../README.md#packages) for a wrapper before keeping it.
+- A `package.json` script's tools resolve the way `npm run` resolves them:
+  `node_modules/.bin` first, then `PATH`. A `CmdTasks.exec` call gets
+  `.fromNodeModules()`; a typed wrapper for a JavaScript tool already resolves
+  that way. A Makefile's tools come from `PATH`, as `make` finds them.
+- An `&&` chain becomes sequential steps. The script delegations a script starts
+  with (`npm run x`, `npm test`, `pnpm x`, `yarn x`, `bun run x`) become
+  `.dependsOn(...)`, and an `extraEdges()` override keeps them in the order
+  written: `npm run clean && npm run compile` runs `clean`, then `compile` and
+  whatever `compile` runs first. A delegation after one of the script's own
+  commands stays a command at that point, so it still runs after it. `deno task
+  x` stays a command too: it runs `deno.json`'s task `x` before any
+  `package.json` script of that name. A Makefile prerequisite becomes
+  `.dependsOn(...)`.
+- A command too shell-specific to translate (pipes, redirects, env assignments,
+  comments) is preserved behind a `// TODO` so the file still compiles and the
+  tricky bits are flagged.
+
+Two differences from npm remain. A script that several scripts in one chain each
+run first runs once, before the first of them, where npm runs it again for each.
+And the order a chain sets holds in every run that includes both targets, not
+only in that chain's own; when two scripts chain the same pair in opposite
+orders, the import keeps the first and flags the other with a `// TODO`.
+
+The generated build file follows Zuke's layout, not your project's. When the
+project's `package.json` declares Prettier, Biome, dprint, ESLint or Oxlint,
+import's output names the command that formats or fixes the new file; run it
+before committing, or the project's own format check flags it.
+
 It also scaffolds the rest exactly like `zuke setup`, on the same runtime: Node
 for a new project, so the launchers and `package.json`, or the project's own
 when it has a `zuke.json` already. Flags: `--from

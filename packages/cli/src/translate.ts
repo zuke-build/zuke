@@ -19,12 +19,20 @@ export type Segment =
   | { readonly argv: readonly string[] }
   | { readonly raw: string };
 
-/** Shell features a single argv cannot faithfully express. */
-function needsShell(segment: string): boolean {
+/** Whether `segment` uses a shell feature a single argv cannot faithfully express. */
+export function needsShell(segment: string): boolean {
   // pipe, redirect, subst, env expand, and a newline (a second command)
   if (/[|<>;`$\n\r]/.test(segment)) return true;
   if (/(^|\s)&(\s|$)/.test(segment)) return true; // background job
   if (hasUnquotedBackslash(segment)) return true; // escape or Windows separator?
+  // A `#` opening a word starts a comment: the shell ignores the rest.
+  if (
+    unquotedIndexes(segment, "#").some((i) =>
+      i === 0 || /\s/.test(segment[i - 1])
+    )
+  ) {
+    return true;
+  }
   const first = segment.trim().split(/\s+/)[0] ?? "";
   return /^[A-Za-z_][A-Za-z0-9_]*=/.test(first); // leading VAR=value assignment
 }
@@ -39,20 +47,26 @@ function needsShell(segment: string): boolean {
  * unambiguous and stays translatable.
  */
 function hasUnquotedBackslash(segment: string): boolean {
+  return unquotedIndexes(segment, "\\").length > 0;
+}
+
+/**
+ * The indexes in `segment` of every occurrence of `char` outside quotes. Inside
+ * double quotes a backslash escapes the next character, so an escaped quote
+ * does not end the quoted run; inside single quotes nothing is escaped.
+ */
+export function unquotedIndexes(segment: string, char: string): number[] {
+  const at: number[] = [];
   let quote: string | undefined;
   for (let i = 0; i < segment.length; i++) {
     const ch = segment[i];
     if (quote !== undefined) {
-      // Inside double quotes a backslash escapes the next character, so skip it
-      // and keep tracking the quote state accurately.
       if (quote === '"' && ch === "\\") i++;
       else if (ch === quote) quote = undefined;
-      continue;
-    }
-    if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === "\\") return true;
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === char) at.push(i);
   }
-  return false;
+  return at;
 }
 
 /**

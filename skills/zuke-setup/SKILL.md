@@ -136,19 +136,26 @@ zuke import                  # auto-detects package.json, then a Makefile, then 
 zuke import --from makefile   # or pin the source (package.json | makefile | pyproject)
 ```
 
-Each script/target becomes a `target()`; a command maps to `CmdTasks.exec(...)`
-— a **placeholder**, not the destination: before accepting it, check the package
-catalogue (`llms.txt`'s `## Packages` list, or
+Each script/target becomes a `target()`. A command whose tool has a typed
+wrapper becomes that wrapper's task (`eslint .` is `EslintTasks.lint`, `tsc` is
+`TscTasks.tsc`, `git push` is `GitTasks.push`), and any other command maps to
+`CmdTasks.exec(...)` — a **placeholder**, not the destination: before accepting
+it, check the package catalogue (`llms.txt`'s `## Packages` list, or
 [`zuke-write-build`'s catalogue](../zuke-write-build/references/catalogue.md))
 for a `@zuke/<tool>` wrapper matching that command and replace the placeholder
 with it — leaving `CmdTasks.exec` in place for a tool that has a typed wrapper
-is a bug, not a shortcut. An `&&` chain becomes sequential steps, a
-`run`/prerequisite delegation becomes `.dependsOn(...)`, and anything too
-shell-specific to translate (pipes, redirects, env assignments) is preserved
-behind a `// TODO` so the file still compiles. It scaffolds the rest exactly
-like `setup`, on the same runtime — Node, with `package.json`, for a new
-project, or the project's own — and takes the same `--dir`, `--name`, `--force`,
-`--yes`, `--runtime`, `--bootstrap` / `--no-bootstrap`, `--mcp` and
+is a bug, not a shortcut. A `package.json` script's tools resolve as `npm run`
+resolves them, `node_modules/.bin` first and then `PATH` (`.fromNodeModules()`).
+An `&&` chain becomes sequential steps, and the `npm run x` delegations a script
+starts with become `.dependsOn(...)` that keeps their order (an `extraEdges()`
+override in the build). A Makefile prerequisite becomes `.dependsOn(...)`.
+Anything too shell-specific to translate (pipes, redirects, env assignments,
+comments) is preserved behind a `// TODO` so the file still compiles. The
+generated file is not in the project's style: when import names a formatter or
+linter in its notes, run it on the build file before committing. It scaffolds
+the rest exactly like `setup`, on the same runtime — Node, with `package.json`,
+for a new project, or the project's own — and takes the same `--dir`, `--name`,
+`--force`, `--yes`, `--runtime`, `--bootstrap` / `--no-bootstrap`, `--mcp` and
 `--allow-run` flags. Afterwards, use the **zuke-write-build** skill to finish
 replacing any remaining generated `CmdTasks.exec` calls with typed `*Tasks`
 wrappers.

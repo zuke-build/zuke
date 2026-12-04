@@ -347,10 +347,11 @@ test("main import scaffolds a Node project by default", async () => {
   assertEquals(JSON.parse(host.files.get("zuke.json") ?? "").runtime, "node");
   assertEquals(host.files.has("deno.json"), false);
   assertEquals(/deno/i.test(host.files.get("zuke") ?? ""), false);
-  // The generated build runs a command, so it needs @zuke/cmd as well.
+  // The generated build runs tsc through its typed wrapper, so it needs
+  // @zuke/tsc as well.
   assertEquals(JSON.parse(host.files.get("package.json") ?? "").dependencies, {
     "@zuke/core": "npm:@zuke-build/core@^1",
-    "@zuke/cmd": "npm:@zuke-build/cmd@^1",
+    "@zuke/tsc": "npm:@zuke-build/tsc@^1",
   });
 });
 

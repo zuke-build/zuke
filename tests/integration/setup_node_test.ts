@@ -184,9 +184,10 @@ test("zuke import scaffolds a Node project by default", async () => {
       await FileTasks.readText(`${dir}/package.json`),
     );
     assertEquals(manifest.scripts, { build: "tsc" });
+    // `tsc` runs through its typed wrapper, so the build needs @zuke/tsc.
     assertEquals(manifest.dependencies, {
       "@zuke/core": "npm:@zuke-build/core@^1",
-      "@zuke/cmd": "npm:@zuke-build/cmd@^1",
+      "@zuke/tsc": "npm:@zuke-build/tsc@^1",
     });
   } finally {
     await FileTasks.remove(dir, { recursive: true });

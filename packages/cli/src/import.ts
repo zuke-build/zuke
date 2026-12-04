@@ -7,11 +7,16 @@
  * task table — and scaffold an equivalent build, so migrating to Zuke starts
  * from a working translation instead of a blank page.
  *
- * Each discovered task becomes a `target()`. A command maps to
- * {@link https://jsr.io/@zuke/cmd CmdTasks.exec} (typed, injection-safe); an
- * `&&` chain becomes sequential steps; a reference to another task becomes a
- * `dependsOn`; and a command too shell-specific to translate faithfully (pipes,
- * redirects, substitutions, env assignments) is preserved verbatim behind a
+ * Each discovered task becomes a `target()`. A command whose tool has a typed
+ * wrapper becomes that wrapper's task (`eslint src` is `EslintTasks.lint`, see
+ * `./import_wrappers.ts`), and any other command maps to
+ * {@link https://jsr.io/@zuke/cmd CmdTasks.exec} (typed, injection-safe). A
+ * `package.json` script's tools resolve as `npm run` resolves them,
+ * `node_modules/.bin` first and then `PATH`. An `&&` chain becomes sequential
+ * steps; a script's leading `npm run x` delegations become a `dependsOn` that
+ * keeps their order (through `extraEdges()`, see `./sequence.ts`); and a
+ * command too shell-specific to translate faithfully (pipes, redirects,
+ * substitutions, env assignments, comments) is preserved verbatim behind a
  * `// TODO` so the file still compiles and the few tricky scripts are flagged.
  *
  * A `pyproject.toml` (the first of `[tool.poe.tasks]`, `[tool.pdm.scripts]`,
@@ -39,6 +44,7 @@ import {
   type SetupHost,
   type SetupResult,
 } from "./setup.ts";
+import { Build } from "@zuke/core";
 import { STARTER_IMPORTS, zukeDependency } from "./starter.ts";
 import {
   literal,
@@ -49,6 +55,9 @@ import {
   splitChain,
   tokenize,
 } from "./translate.ts";
+import { type Resolution, wrapperFor } from "./import_wrappers.ts";
+import { sequenceEdges } from "./sequence.ts";
+import { formatterNote } from "./import_style.ts";
 
 /** A task discovered in an existing project, before identifier normalisation. */
 export interface RawTask {
@@ -58,18 +67,47 @@ export interface RawTask {
   readonly command: string;
   /** Names of other tasks this one depends on / delegates to. */
   readonly deps: readonly string[];
+  /**
+   * Whether {@link RawTask.deps} must run one after another in the order
+   * listed, as the `npm run a && npm run b` chain they came from did. A
+   * Makefile's prerequisites carry no such promise (`make -j` runs them at
+   * once), so theirs is `false`.
+   */
+  readonly sequential: boolean;
 }
 
 // --- package.json ---------------------------------------------------------
 
-/** The package managers whose `run` delegations become dependencies. */
-const RUNNERS = ["npm", "pnpm", "yarn", "bun", "deno"];
+/**
+ * How each package manager runs a script: the subcommands that take a script
+ * name, and whether the bare `<runner> <script>` form does too. npm runs a
+ * script only through `run` (or `run-script`) and its four lifecycle
+ * shorthands, so `npm lint` is not a delegation. pnpm and yarn run a script
+ * named bare. bun's bare form runs a file or its own commands (`bun test` is
+ * bun's test runner), so only `bun run` delegates. Deno is not a runner here:
+ * `deno task x` runs `deno.json`'s task `x` before any `package.json` script of
+ * that name, so the command stays as written.
+ */
+const RUNNERS: Readonly<
+  Record<string, { readonly run: readonly string[]; readonly bare: boolean }>
+> = {
+  npm: { run: ["run", "run-script"], bare: false },
+  pnpm: { run: ["run"], bare: true },
+  yarn: { run: ["run"], bare: true },
+  bun: { run: ["run"], bare: false },
+};
+
+/** The scripts npm runs by name without `run`. */
+const NPM_SHORTHANDS = ["test", "start", "stop", "restart"];
 
 /**
  * Parse the `scripts` block of a `package.json` document into tasks, in
- * declaration order. A script segment that merely delegates to another script
- * (`npm run lint`, `pnpm test`, …) is recorded as a dependency rather than an
- * inlined command.
+ * declaration order. The delegations a script opens with (`npm run lint &&
+ * pnpm test && …`) become its dependencies, which run before the rest and in
+ * the order listed ({@link RawTask.sequential}). Once the chain has run a
+ * command of its own, a later delegation stays a command — a dependency would
+ * run it before that command, not after it — as does one naming the script
+ * itself or one it already delegated to.
  */
 export function parsePackageJson(text: string): RawTask[] {
   const parsed: unknown = JSON.parse(text);
@@ -82,10 +120,12 @@ export function parsePackageJson(text: string): RawTask[] {
     const kept: string[] = [];
     for (const segment of splitChain(value)) {
       const target = delegatedScript(segment, names);
-      if (target !== undefined && target !== name) deps.push(target);
+      const leading = kept.length === 0 && target !== undefined &&
+        target !== name && !deps.includes(target);
+      if (leading) deps.push(target);
       else kept.push(segment.trim());
     }
-    tasks.push({ name, command: kept.join(" && "), deps });
+    tasks.push({ name, command: kept.join(" && "), deps, sequential: true });
   }
   return tasks;
 }
@@ -96,11 +136,18 @@ function delegatedScript(
   scripts: Set<string>,
 ): string | undefined {
   const tokens = tokenize(segment.trim());
-  if (tokens === undefined) return undefined;
-  if (tokens.length === 0 || !RUNNERS.includes(tokens[0])) return undefined;
-  const rest = tokens[1] === "run" ? tokens.slice(2) : tokens.slice(1);
+  if (tokens === undefined || tokens.length === 0) return undefined;
+  const [bin, ...args] = tokens;
+  const runner = Object.hasOwn(RUNNERS, bin) ? RUNNERS[bin] : undefined;
+  if (runner === undefined) return undefined;
+  const named = runner.run.includes(args[0]) ? args.slice(1) : undefined;
+  const bare =
+    runner.bare || (bin === "npm" && NPM_SHORTHANDS.includes(args[0]))
+      ? args
+      : undefined;
+  const rest = named ?? bare;
   // A pure delegation is exactly the runner and one known script name.
-  if (rest.length === 1 && scripts.has(rest[0])) return rest[0];
+  if (rest?.length === 1 && scripts.has(rest[0])) return rest[0];
   return undefined;
 }
 
@@ -122,6 +169,7 @@ export function parseMakefile(text: string): RawTask[] {
         name: current.name,
         command: current.recipe.join(" && "),
         deps: current.deps,
+        sequential: false,
       });
     }
     current = undefined;
@@ -159,35 +207,81 @@ function stripRecipePrefix(recipe: string): string {
 
 // --- command translation --------------------------------------------------
 
+/** A name a generated build imports, and the package it comes from. */
+export interface ImportedName {
+  /** The bare specifier (`@zuke/eslint`). */
+  readonly specifier: string;
+  /** The exported name (`EslintTasks`). */
+  readonly name: string;
+}
+
 /** One statement in a generated target body. */
-interface BodyItem {
-  /** The code — a `CmdTasks.exec(...)` call or a `// TODO` comment. */
+export interface BodyItem {
+  /** The code — a task call, or a `// TODO` comment. */
   readonly code: string;
-  /** Whether this is a runnable command (vs. a comment placeholder). */
+  /** Whether this is a runnable call (vs. a comment placeholder). */
   readonly runnable: boolean;
+  /** The names its code imports. */
+  readonly uses: readonly ImportedName[];
+}
+
+/**
+ * The call that runs `argv` with its tool found as `resolution` says: a typed
+ * wrapper's task when one runs the command, else `CmdTasks.exec`. A setting
+ * appears only where it changes something: the wrapper's own resolution is not
+ * repeated, and a command with no arguments takes no `.args()`.
+ */
+function runCall(argv: readonly string[], resolution: Resolution): BodyItem {
+  const match = wrapperFor(argv);
+  const [bin, ...args] = argv;
+  const [callee, own, rest, head] = match === undefined
+    ? ["CmdTasks.exec", "path", args, [literal(bin)]]
+    : [
+      `${match.row.object}.${match.row.method}`,
+      match.row.resolution,
+      match.rest,
+      [],
+    ];
+  const settings: string[] = [];
+  if (own !== resolution) {
+    settings.push(
+      resolution === "node_modules" ? "fromNodeModules()" : "fromPath()",
+    );
+  }
+  if (rest.length > 0) settings.push(`args(${rest.map(literal).join(", ")})`);
+  const params = settings.length === 0
+    ? head
+    : [...head, `(s) => s.${settings.join(".")}`];
+  const uses = match === undefined
+    ? { specifier: "@zuke/cmd", name: "CmdTasks" }
+    : { specifier: `@zuke/${match.row.pkg}`, name: match.row.object };
+  return {
+    code: `${callee}(${params.join(", ")})`,
+    runnable: true,
+    uses: [uses],
+  };
 }
 
 /**
  * Translate a shell command into target-body statements: each `&&`-separated
- * segment becomes a `CmdTasks.exec(...)` call, or a `// TODO` comment
- * preserving the raw text when it is too shell-specific to translate.
+ * segment becomes a typed wrapper's task or a `CmdTasks.exec(...)` call whose
+ * tool resolves as `resolution` says (`"node_modules"` for a `package.json`
+ * script, as `npm run` finds it; `"path"` for a Makefile), or a `// TODO`
+ * comment preserving the raw text when it is too shell-specific to translate.
  */
-export function translateCommand(command: string): BodyItem[] {
-  return segments(command).map((segment) => {
-    if ("raw" in segment) {
-      return {
+export function translateCommand(
+  command: string,
+  resolution: Resolution,
+): BodyItem[] {
+  return segments(command).map((segment) =>
+    "raw" in segment
+      ? {
         code: `// TODO: translate this shell command: ${oneLine(segment.raw)}`,
         runnable: false,
-      };
-    }
-    const [bin, ...args] = segment.argv;
-    const call = args.length === 0
-      ? `CmdTasks.exec(${literal(bin)})`
-      : `CmdTasks.exec(${literal(bin)}, (s) => s.args(${
-        args.map(literal).join(", ")
-      }))`;
-    return { code: call, runnable: true };
-  });
+        uses: [],
+      }
+      : runCall(segment.argv, resolution)
+  );
 }
 
 // --- identifiers ----------------------------------------------------------
@@ -221,63 +315,125 @@ function renderBody(items: readonly BodyItem[]): string {
   return `${runnable ? "async " : ""}() => {\n${lines}\n    }`;
 }
 
+/**
+ * The names a target field cannot take: every member a build inherits from
+ * {@link Build} (`extraEdges`, `onStart`, …, and `constructor`), since a field
+ * of that name would shadow it — or, for `extraEdges`, collide with the
+ * override the generator writes.
+ */
+const RESERVED: ReadonlySet<string> = new Set(
+  Object.getOwnPropertyNames(Build.prototype),
+);
+
+/** The import statements for `uses`: `@zuke/core` first, then by specifier. */
+function importStatements(
+  uses: readonly ImportedName[],
+  typeOnly: readonly ImportedName[],
+): string[] {
+  const names = new Map<string, Set<string>>([
+    ["@zuke/core", new Set(["Build", "run", "target"])],
+  ]);
+  for (const use of uses) {
+    const set = names.get(use.specifier) ?? new Set<string>();
+    set.add(use.name);
+    names.set(use.specifier, set);
+  }
+  for (const use of typeOnly) names.get(use.specifier)?.add(`type ${use.name}`);
+  const bare = (name: string) => name.replace(/^type /, "");
+  const specifiers = [...names.keys()].filter((s) => s !== "@zuke/core").sort();
+  return ["@zuke/core", ...specifiers].map((specifier) => {
+    const list = [...(names.get(specifier) ?? [])]
+      .sort((a, b) => bare(a) < bare(b) ? -1 : bare(a) > bare(b) ? 1 : 0);
+    return `import { ${list.join(", ")} } from "${specifier}";`;
+  });
+}
+
 /** A generated `zuke.ts`, with the import map its bare specifiers need. */
 export interface GeneratedBuild {
   /** The `zuke.ts` source text. */
   readonly source: string;
   /**
    * The `deno.json` `imports` entries {@link GeneratedBuild.source} resolves
-   * through — always `@zuke/core`, plus `@zuke/cmd` when a task translated to a
-   * command. {@link runImport} hands these to the scaffolder, which merges them
+   * through — always `@zuke/core`, plus `@zuke/cmd` and each typed wrapper's
+   * package that a translated command runs through. {@link runImport} hands these to the scaffolder, which merges them
    * into `deno.json`.
    */
   readonly imports: ScaffoldImports;
 }
 
 /**
- * Generate a `zuke.ts` build class named `className` from imported tasks.
+ * Generate a `zuke.ts` build class named `className` from imported tasks, each
+ * command's tool resolved as `resolution` says (see {@link translateCommand}).
  * Exposed for tools and tests; {@link runImport} writes the result to disk.
  */
 export function generateBuild(
   className: string,
   raw: readonly RawTask[],
+  resolution: Resolution,
 ): GeneratedBuild {
-  const { ordered, dropped } = order(normalize(raw, toIdentifier, new Set()));
+  const { ordered, dropped } = order(normalize(raw, toIdentifier, RESERVED));
+  const sequence = sequenceEdges(ordered);
   const bodies = new Map(
-    ordered.map((t) => [t.id, translateCommand(t.task.command)]),
+    ordered.map((t) => [t.id, translateCommand(t.task.command, resolution)]),
   );
-  const usesCmd = [...bodies.values()].some((b) => b.some((i) => i.runnable));
+  const uses = [...bodies.values()].flatMap((b) => b.flatMap((i) => i.uses));
+  const ref = (id: string) => `this.${id}`;
 
   const fields = ordered.map((task) => {
     const body = bodies.get(task.id) ?? [];
     const chain = [`  ${task.id} = target()`];
     chain.push(`    .description(${literal(`imported: ${task.task.name}`)})`);
     if (task.deps.length > 0) {
-      const refs = task.deps.map((d) => `this.${d}`).join(", ");
-      chain.push(`    .dependsOn(${refs})`);
+      chain.push(`    .dependsOn(${task.deps.map(ref).join(", ")})`);
     }
     const skipped = dropped.get(task.id);
     if (skipped !== undefined && skipped.length > 0) {
       chain.push(
         `    // TODO: dependency cycle — dropped .dependsOn(${
-          skipped.map((d) => `this.${d}`).join(", ")
+          skipped.map(ref).join(", ")
         })`,
+      );
+    }
+    for (const { edge: [before, after] } of sequence.dropped.filter((d) =>
+      d.task === task.id
+    )) {
+      chain.push(
+        `    // TODO: ordering cycle — another script runs ${after} before ` +
+          `${before}, so ${before} is not kept before ${after} here`,
       );
     }
     chain.push(`    .executes(${renderBody(body)});`);
     return chain.join("\n");
   });
 
+  if (sequence.kept.length > 0) {
+    const pairs = sequence.kept
+      .map(([before, after]) => `      [${ref(before)}, ${ref(after)}],`)
+      .join("\n");
+    fields.push(
+      `  /** Run each imported \`&&\` chain's scripts in the order it lists them. */
+  override extraEdges(): OrderingEdge[] {
+    return [
+${pairs}
+    ];
+  }`,
+    );
+  }
+
   // Import by bare specifier and declare the `jsr:` dependency in `deno.json`,
   // exactly as `zuke setup` scaffolds it — an inline `jsr:` specifier trips
   // Deno's default `no-import-prefix` lint rule on the generated file. The
   // caret-major pin lives in the map, via the one definition of it.
   const imports: Record<string, string> = { ...STARTER_IMPORTS };
-  const lines = [`import { Build, run, target } from "@zuke/core";`];
-  if (usesCmd) {
-    imports["@zuke/cmd"] = zukeDependency("cmd");
-    lines.push(`import { CmdTasks } from "@zuke/cmd";`);
+  for (const { specifier } of uses) {
+    imports[specifier] = zukeDependency(specifier.replace(/^@zuke\//, ""));
   }
+  const lines = importStatements(
+    uses,
+    sequence.kept.length > 0
+      ? [{ specifier: "@zuke/core", name: "OrderingEdge" }]
+      : [],
+  );
 
   const body = fields.length > 0
     ? fields.join("\n\n")
@@ -353,9 +509,13 @@ interface Translation {
   readonly python: boolean;
 }
 
-/** Translate tasks into a `zuke.ts`. */
-function typescript(tasks: readonly RawTask[], name: string): Translation {
-  const generated = generateBuild(name, tasks);
+/** Translate tasks into a `zuke.ts`, their tools resolved as `resolution` says. */
+function typescript(
+  tasks: readonly RawTask[],
+  name: string,
+  resolution: Resolution,
+): Translation {
+  const generated = generateBuild(name, tasks, resolution);
   return {
     taskCount: tasks.length,
     buildContent: generated.source,
@@ -373,12 +533,14 @@ const SOURCE_FILES: ReadonlyArray<{
   {
     source: "package.json",
     file: "package.json",
-    translate: (text, name) => typescript(parsePackageJson(text), name),
+    // `npm run` puts node_modules/.bin ahead of PATH; make does not.
+    translate: (text, name) =>
+      typescript(parsePackageJson(text), name, "node_modules"),
   },
   {
     source: "Makefile",
     file: "Makefile",
-    translate: (text, name) => typescript(parseMakefile(text), name),
+    translate: (text, name) => typescript(parseMakefile(text), name, "path"),
   },
   {
     source: "pyproject.toml",
@@ -446,8 +608,14 @@ export async function runImport(
       runtime: translation.python ? undefined : options.runtime,
       sdk: translation.python ? { pin: await options.pin() } : undefined,
     }, host);
+    // The build file is scaffolded first; only a file import wrote is news.
+    const [written] = setup.files;
+    const note = translation.python || written.status === "skipped"
+      ? undefined
+      : await formatterNote(options.dir, written.path, host);
     return {
       ...setup,
+      notes: note === undefined ? setup.notes : [...setup.notes, note],
       source: candidate.source,
       taskCount: translation.taskCount,
     };
