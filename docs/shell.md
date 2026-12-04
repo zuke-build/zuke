@@ -16,19 +16,20 @@ const code = await $`flaky-cmd`.noThrow().code(); // exit code, never throws
 await $`build`.env({ NODE_ENV: "prod" }).cwd("./app").quiet();
 ```
 
-| Member           | Behaviour                                                                                                      |
-| ---------------- | -------------------------------------------------------------------------------------------------------------- |
-| `` $`…` ``       | Builds a lazy command. Awaiting it runs the process and **throws `CommandError` on non-zero exit** by default. |
-| `.text()`        | Run; resolve to trimmed stdout. Throws on non-zero (unless `.noThrow()`).                                      |
-| `.lines()`       | Run; resolve to `string[]` (stdout split on newlines; empty output → `[]`).                                    |
-| `.code()`        | Run; resolve to the numeric exit code. **Never throws** on non-zero.                                           |
-| `.noThrow()`     | Suppress throwing on non-zero exit.                                                                            |
-| `.env(record)`   | Merge environment variables.                                                                                   |
-| `.cwd(path)`     | Set the working directory.                                                                                     |
-| `.quiet()`       | Suppress live stdout/stderr streaming.                                                                         |
-| `.killAfter(ms)` | Terminate the child if it outlives `ms`, raising `CommandTimeoutError`.                                        |
-| `.signal(sig)`   | The signal used to terminate it (default `SIGTERM`); composes with `.killAfter()` and run cancellation.        |
-| `.spawn()`       | Start the process **without** awaiting it, returning a handle — how [services](./services.md) stay running.    |
+| Member                            | Behaviour                                                                                                              |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `` $`…` ``                        | Builds a lazy command. Awaiting it runs the process and **throws `CommandError` on non-zero exit** by default.         |
+| `.text()`                         | Run; resolve to trimmed stdout. Throws on non-zero (unless `.noThrow()`).                                              |
+| `.lines()`                        | Run; resolve to `string[]` (stdout split on newlines; empty output → `[]`).                                            |
+| `.code()`                         | Run; resolve to the numeric exit code. **Never throws** on non-zero.                                                   |
+| `.noThrow()`                      | Suppress throwing on non-zero exit.                                                                                    |
+| `.env(record)`                    | Merge environment variables.                                                                                           |
+| `.cwd(path)`                      | Set the working directory.                                                                                             |
+| `.quiet()`                        | Suppress live stdout/stderr streaming.                                                                                 |
+| `.stdoutToFile(path, configure?)` | Write stdout to `path` as the shell's `>` does (`(s) => s.append()` for `>>`): raw bytes, neither echoed nor captured. |
+| `.killAfter(ms)`                  | Terminate the child if it outlives `ms`, raising `CommandTimeoutError`.                                                |
+| `.signal(sig)`                    | The signal used to terminate it (default `SIGTERM`); composes with `.killAfter()` and run cancellation.                |
+| `.spawn()`                        | Start the process **without** awaiting it, returning a handle — how [services](./services.md) stay running.            |
 
 Awaiting a command resolves to a `CommandOutput` (`{ code, stdout, stderr,
 truncated }`, plus a `.text()` helper for trimmed stdout).
@@ -42,6 +43,23 @@ the same setting exists on every tool wrapper's settings lambda, so
 tool whose whole output must be parsed. The cap must be a positive whole number
 of bytes; there is no unlimited value, so pass a cap larger than the output you
 expect. Live streaming to the terminal is never capped.
+
+**Stdout to a file:** `.stdoutToFile(path)` is the shell's `cmd > path`. Every
+byte goes to the file as it arrives, so binary output and output past the
+capture cap are written whole; nothing of it is echoed or captured, so `stdout`
+is empty, while stderr streams and is captured as usual. The file is opened
+before the process starts, so a path that cannot be written fails the command
+without running it, with a `StdoutFileError` naming the file (from
+`@zuke/core/shell`), and once open it is replaced even if the command then
+fails, as with the shell. `(s) => s.append()` adds to it, as `>>` does, taking
+the same `WriteSettings` as `FileTasks.writeText`. A relative path resolves
+against the build's working directory, not `.cwd()`. A dry run writes nothing,
+and its echo shows the redirect (`cmd > path`). Whatever reads stdout sees none,
+so a wrapper that parses its tool's output, or registers the secrets a
+credential command prints for redaction, gets nothing: send such output to a
+file only when nothing will print that file. Every tool wrapper's settings have
+it too: `CmdTasks.exec("marked-man", (s) =>
+s.args("in.md").stdoutToFile("out.1"))`.
 
 **Safety:** interpolated values become **discrete argv entries** — they are
 never spliced into a shell string, and no shell is involved at all — so there is

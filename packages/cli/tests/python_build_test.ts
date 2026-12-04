@@ -202,3 +202,19 @@ test("generatePythonBuild renders an empty task list without a Context import", 
   );
   assertStringIncludes(out, "\n\n\nrun(Empty)\n");
 });
+
+test("generatePythonBuild keeps a stdout redirect for a human", () => {
+  // Only the TypeScript generator translates a redirect. Here it stays a TODO,
+  // never a ctx.sh call that would run the command and drop its output.
+  const out = generatePythonBuild("B", [
+    {
+      name: "man",
+      steps: [{ command: "gen a.md > a.1 && echo ok" }],
+      deps: [],
+    },
+  ]);
+  assertStringIncludes(
+    out,
+    '    # TODO: translate this shell command: gen a.md > a.1\n    await ctx.sh("echo", "ok")\n',
+  );
+});

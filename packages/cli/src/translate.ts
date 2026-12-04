@@ -14,10 +14,26 @@
 
 import { splitShellArgs } from "@zuke/core/shell";
 
-/** One `&&`-separated segment of a command: argv to run, or text to keep verbatim. */
+/**
+ * One `&&`-separated segment of a command: argv to run, argv whose stdout the
+ * shell sends to a file, or text to keep verbatim.
+ */
 export type Segment =
   | { readonly argv: readonly string[] }
+  | { readonly redirect: Redirect }
   | { readonly raw: string };
+
+/** A segment of the form `cmd args > file`, or `>> file` to append. */
+export interface Redirect {
+  /** The command, as argv. */
+  readonly argv: readonly string[];
+  /** The file its stdout goes to, as written. */
+  readonly path: string;
+  /** Whether stdout is added to the file (`>>`) rather than replacing it. */
+  readonly append: boolean;
+  /** The segment as written, for a generator that cannot express it. */
+  readonly raw: string;
+}
 
 /** Whether `segment` uses a shell feature a single argv cannot faithfully express. */
 export function needsShell(segment: string): boolean {
@@ -80,10 +96,45 @@ export function segments(command: string): Segment[] {
   for (const raw of splitChain(command)) {
     const segment = raw.trim();
     if (segment === "") continue;
-    const argv = needsShell(segment) ? undefined : tokenize(segment);
-    out.push(argv === undefined ? { raw: segment } : { argv });
+    out.push(parseSegment(segment));
   }
   return out;
+}
+
+/** One non-blank segment, as {@link segments} classifies it. */
+function parseSegment(segment: string): Segment {
+  if (!needsShell(segment)) {
+    const argv = tokenize(segment);
+    return argv === undefined ? { raw: segment } : { argv };
+  }
+  const redirect = redirected(segment);
+  return redirect === undefined ? { raw: segment } : { redirect };
+}
+
+/**
+ * `segment` as a command whose stdout goes to a file, or `undefined` unless
+ * that is all the shell does with it: exactly one unquoted `>` or `>>`, after
+ * whitespace (so neither `2>` nor `&>`), followed by a single plain word that
+ * is the last thing on the line, with a command before it that needs no shell
+ * itself. A target the shell would expand (`$`, `~`, a glob), an fd target
+ * (`>&2`), a clobber (`>|`) or a parenthesis anywhere (a subshell to `sh`)
+ * leaves the segment verbatim.
+ */
+function redirected(segment: string): Redirect | undefined {
+  const at = unquotedIndexes(segment, ">");
+  const append = at.length === 2 && at[1] === at[0] + 1;
+  if (at.length !== 1 && !append) return undefined;
+  const start = at[0];
+  if (start === 0 || !/\s/.test(segment[start - 1])) return undefined;
+  const command = segment.slice(0, start);
+  const target = segment.slice(at[at.length - 1] + 1);
+  if (needsShell(command) || needsShell(target)) return undefined;
+  if (/[~*?[{&]/.test(target) || /[()]/.test(segment)) return undefined;
+  const argv = tokenize(command);
+  const path = tokenize(target);
+  if (argv === undefined) return undefined;
+  if (path === undefined || path.length !== 1) return undefined;
+  return { argv, path: path[0], append, raw: segment };
 }
 
 /** Split a command on top-level `&&`, ignoring `&&` inside quotes. */

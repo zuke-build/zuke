@@ -133,3 +133,32 @@ function decodeChunks(chunks: Uint8Array[], total: number): string {
   }
   return new TextDecoder().decode(merged);
 }
+
+/** A destination for a stream's bytes, such as an open file. */
+export interface ChunkWriter {
+  /** Write `chunk` after the chunks written before it. */
+  write(chunk: Uint8Array): Promise<void>;
+}
+
+/**
+ * Drain `stream` into `to`, byte for byte: nothing is decoded, captured or
+ * echoed. A write that fails stops the read, which closes the pipe on the
+ * process writing it, and the failure is returned rather than thrown, so the
+ * caller can still wait for that process before reporting it.
+ *
+ * @param stream The child's stdout.
+ * @param to Where its bytes go.
+ * @returns The write failure, or `undefined` when every byte was written.
+ */
+export async function drainStream(
+  stream: ReadableStream<Uint8Array>,
+  to: ChunkWriter,
+): Promise<{ readonly failure: unknown } | undefined> {
+  try {
+    // Leaving the loop by a throw cancels the stream.
+    for await (const chunk of stream) await to.write(chunk);
+    return undefined;
+  } catch (failure) {
+    return { failure };
+  }
+}

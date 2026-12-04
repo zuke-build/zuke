@@ -361,7 +361,7 @@ export function writeStream(
   append = false,
 ): Promise<void> {
   return io(async () => {
-    const file = await nodeOpen(path, openFlag(createNew, append), mode).catch(
+    const file = await openHandle(path, mode, createNew, append).catch(
       async (error) => {
         // Nothing will read the stream: release its source, such as a
         // response body still holding its connection.
@@ -370,12 +370,57 @@ export function writeStream(
       },
     );
     try {
-      if (mode !== undefined && !WINDOWS) await file.chmod(mode);
       for await (const chunk of data) await file.writeFile(chunk);
     } finally {
       await file.close();
     }
   });
+}
+
+/** A file open for writing, from {@link openForWrite}. */
+export interface WritableFile {
+  /** Write `chunk` after what was written before. */
+  write(chunk: Uint8Array): Promise<void>;
+  /** Close the file. */
+  close(): Promise<void>;
+}
+
+/**
+ * Open `path` for writing as {@link writeStream} opens it — replacing what is
+ * there, adding to it when `append`, failing if anything is there when
+ * `createNew`, and applying `mode` — and hand back the open file, for a writer
+ * that must know the file opened before it starts what will fill it.
+ */
+export function openForWrite(
+  path: string,
+  mode: number | undefined,
+  createNew: boolean,
+  append: boolean,
+): Promise<WritableFile> {
+  return io(async () => {
+    const file = await openHandle(path, mode, createNew, append);
+    return {
+      write: (chunk) => io(() => file.writeFile(chunk)),
+      close: () => io(() => file.close()),
+    };
+  });
+}
+
+/** Open `path` with {@link openFlag}'s flag and apply `mode` to it. */
+async function openHandle(
+  path: string,
+  mode: number | undefined,
+  createNew: boolean,
+  append: boolean,
+) {
+  const file = await nodeOpen(path, openFlag(createNew, append), mode);
+  try {
+    if (mode !== undefined && !WINDOWS) await file.chmod(mode);
+  } catch (error) {
+    await file.close().catch(() => {});
+    throw error;
+  }
+  return file;
 }
 
 /** The id of the user this process runs as, or `null` on Windows, which has none. */

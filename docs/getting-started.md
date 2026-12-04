@@ -176,9 +176,16 @@ Each script/target becomes a `target()`:
   x` stays a command too: it runs `deno.json`'s task `x` before any
   `package.json` script of that name. A Makefile prerequisite becomes
   `.dependsOn(...)`.
-- A command too shell-specific to translate (pipes, redirects, env assignments,
-  comments) is preserved behind a `// TODO` so the file still compiles and the
-  tricky bits are flagged.
+- A command that writes its stdout to a file, `cmd args > file` (or `>> file` to
+  append), becomes the call with `.stdoutToFile("file")` (`(w) => w.append()`
+  for `>>`): the bytes reach the file as the shell writes them, and stderr still
+  shows. Only that simple form is translated: one `>` or `>>` after a space,
+  then a single plain file name at the end of the command.
+- A command too shell-specific to translate (pipes, any other redirect such as
+  `2>`, `2>&1` or `<`, a target the shell would expand such as `$OUT` or
+  `*.log`, env assignments, comments) is preserved behind a `// TODO` so the
+  file still compiles and the tricky bits are flagged. A Python project's import
+  keeps a `>` redirect as a `# TODO` too.
 
 Two differences from npm remain. A script that several scripts in one chain each
 run first runs once, before the first of them, where npm runs it again for each.

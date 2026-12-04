@@ -171,9 +171,11 @@ function bodyLines(steps: readonly PyStep[]): string[] {
     else if ("argv" in step) run(step.argv);
     else {
       for (const segment of segments(step.command)) {
-        if ("raw" in segment) {
-          todo(`translate this shell command: ${segment.raw}`);
-        } else run(segment.argv);
+        if ("argv" in segment) run(segment.argv);
+        else {
+          const raw = "raw" in segment ? segment.raw : segment.redirect.raw;
+          todo(`translate this shell command: ${raw}`);
+        }
       }
     }
   }
