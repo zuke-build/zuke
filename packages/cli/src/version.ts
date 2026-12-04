@@ -11,4 +11,4 @@
  * reads it — the annotation is what keeps that from mattering if it is ever
  * exported.
  */
-export const VERSION: string = "2.13.0"; // x-release-please-version
+export const VERSION: string = "2.13.1"; // x-release-please-version
