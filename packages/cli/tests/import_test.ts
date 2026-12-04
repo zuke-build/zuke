@@ -67,6 +67,49 @@ test("parsePackageJson keeps a runner command that is not a script delegation", 
   assertEquals(tasks.find((t) => t.name === "run2")?.deps, []);
 });
 
+test("parsePackageJson keeps an && chain of delegations in order", () => {
+  // marked's `test` script: the build must run before the tests, in order.
+  const tasks = parsePackageJson(JSON.stringify({
+    scripts: {
+      "build:reset": "a",
+      "build:docs": "b",
+      "test:specs": "c",
+      "test:lint": "d",
+      test:
+        "npm run build:reset && npm run build:docs && npm run test:specs && npm run test:lint",
+    },
+  }));
+  const test = tasks.find((t) => t.name === "test");
+  assertEquals(test?.deps, [
+    "build:reset",
+    "build:docs",
+    "test:specs",
+    "test:lint",
+  ]);
+  assertEquals(test?.sequential, true);
+  assertEquals(test?.command, "");
+});
+
+test("parsePackageJson keeps a delegation after a command at its place", () => {
+  // As a dependency, `npm run a` would run before `node pre.js`, not after.
+  const tasks = parsePackageJson(JSON.stringify({
+    scripts: {
+      a: "x",
+      late: "node pre.js && npm run a && node post.js",
+      twice: "npm run a && npm run a",
+      mixed: "npm run a && node post.js && npm run a",
+    },
+  }));
+  const of = (name: string) => tasks.find((t) => t.name === name);
+  assertEquals(of("late")?.deps, []);
+  assertEquals(of("late")?.command, "node pre.js && npm run a && node post.js");
+  // A script run twice runs twice: once as the dependency, once in the body.
+  assertEquals(of("twice")?.deps, ["a"]);
+  assertEquals(of("twice")?.command, "npm run a");
+  assertEquals(of("mixed")?.deps, ["a"]);
+  assertEquals(of("mixed")?.command, "node post.js && npm run a");
+});
+
 // --- parseMakefile ---
 
 test("parseMakefile reads rules, prerequisites, and recipes", () => {
@@ -90,16 +133,22 @@ test("parseMakefile reads rules, prerequisites, and recipes", () => {
   );
   // A prerequisite that is not itself a target (a file) is not a dependency.
   assertEquals(tasks.find((t) => t.name === "test")?.deps, ["build"]);
+  // `make -j` runs prerequisites at once, so their order is not kept.
+  assertEquals(tasks.every((t) => !t.sequential), true);
 });
 
 // --- translateCommand ---
 
 test("translateCommand maps clean commands and chains", () => {
-  assertEquals(translateCommand("tsc -p ."), [
-    { code: `CmdTasks.exec("tsc", (s) => s.args("-p", "."))`, runnable: true },
-  ]);
-  assertEquals(translateCommand("jest").length, 1);
-  const chain = translateCommand("eslint . && prettier -w .");
+  const call = `CmdTasks.exec("rollup", (s) => s.args("-c", "."))`;
+  assertEquals(translateCommand("rollup -c .", "path"), [{
+    lines: [`await ${call};`],
+    call,
+    runnable: true,
+    uses: [{ specifier: "@zuke/cmd", name: "CmdTasks" }],
+  }]);
+  assertEquals(translateCommand("jest", "path").length, 1);
+  const chain = translateCommand("eslint . && prettier -w .", "path");
   assertEquals(chain.length, 2);
   assertEquals(chain.every((i) => i.runnable), true);
 });
@@ -109,52 +158,124 @@ test("translateCommand escapes line separators in generated literals", () => {
   // JavaScript parser — embedded raw by JSON.stringify, it would split the
   // generated string literal across lines. The quotes keep the tokenizer from
   // treating it as argument-separating whitespace, so it reaches the literal.
-  const [item] = translateCommand('echo "a b"');
+  const [item] = translateCommand('echo "a b"', "path");
   assertEquals(item.runnable, true);
-  assertEquals(item.code.includes(" "), false);
-  assertEquals(item.code, 'CmdTasks.exec("echo", (s) => s.args("a\\u2028b"))');
+  assertEquals(item.lines[0].includes(" "), false);
+  assertEquals(item.call, 'CmdTasks.exec("echo", (s) => s.args("a\\u2028b"))');
 });
 
 test("translateCommand flags shell-specific commands as TODO", () => {
   for (
     const shellCmd of [
       "cat x | grep y", // pipe
-      "esbuild in > out.js", // redirect
+      "esbuild < in.js", // input redirect
+      "esbuild in 2> err.log", // descriptor redirect
       "echo `date`", // backtick substitution
       "run $HOME/x", // env expansion
       "NODE_ENV=prod webpack", // env assignment
       "server &", // background
     ]
   ) {
-    const items = translateCommand(shellCmd);
+    const items = translateCommand(shellCmd, "path");
     assertEquals(items.length, 1);
     assertEquals(items[0].runnable, false);
-    assertStringIncludes(items[0].code, "// TODO");
+    assertStringIncludes(items[0].lines[0], "// TODO");
   }
 });
 
 test("translateCommand keeps a newline from breaking out of the TODO comment", () => {
   // A command whose text spans lines must stay on one `//` comment line.
-  const items = translateCommand("cat x | grep y\nmalicious()");
+  const items = translateCommand("cat x | grep y\nmalicious()", "path");
   assertEquals(items.length, 1);
   assertEquals(items[0].runnable, false);
-  assertEquals(items[0].code.includes("\n"), false);
-  assertStringIncludes(items[0].code, "cat x | grep y malicious()");
+  assertEquals(items[0].lines[0].includes("\n"), false);
+  assertStringIncludes(items[0].lines[0], "cat x | grep y malicious()");
+});
+
+test("translateCommand resolves a package.json tool as npm run does", () => {
+  // npm run puts node_modules/.bin first; CmdTasks defaults to PATH.
+  assertEquals(
+    translateCommand("prettier --check .", "node_modules")[0].call,
+    `CmdTasks.exec("prettier", (s) => s.fromNodeModules().args("--check", "."))`,
+  );
+  assertEquals(
+    translateCommand("make", "node_modules")[0].call,
+    `CmdTasks.exec("make", (s) => s.fromNodeModules())`,
+  );
+  // A Makefile's tools come from PATH, CmdTasks' own default.
+  assertEquals(translateCommand("make", "path")[0].call, `CmdTasks.exec("make")`);
+});
+
+test("translateCommand runs a wrapped tool through its typed task", () => {
+  const [lint] = translateCommand("eslint . --max-warnings 0", "node_modules");
+  // eslint's wrapper already resolves through node_modules: nothing to add.
+  assertEquals(
+    lint.call,
+    `EslintTasks.lint((s) => s.args(".", "--max-warnings", "0"))`,
+  );
+  assertEquals(lint.uses, [{ specifier: "@zuke/eslint", name: "EslintTasks" }]);
+  assertEquals(translateCommand("tsc", "node_modules")[0].call, "TscTasks.tsc()");
+  assertEquals(
+    translateCommand("vitest run --coverage", "node_modules")[0].call,
+    `VitestTasks.run((s) => s.args("--coverage"))`,
+  );
+  // git's wrapper resolves on PATH, so an npm script's git is told otherwise…
+  assertEquals(
+    translateCommand("git push --tags", "node_modules")[0].call,
+    `GitTasks.push((s) => s.fromNodeModules().args("--tags"))`,
+  );
+  // …and a Makefile's eslint is told to use PATH, as make does.
+  assertEquals(
+    translateCommand("eslint .", "path")[0].call,
+    `EslintTasks.lint((s) => s.fromPath().args("."))`,
+  );
+});
+
+test("translateCommand writes a redirected command's stdout to its file", () => {
+  const [item] = translateCommand(
+    "marked-man man/marked.1.md > man/marked.1",
+    "node_modules",
+  );
+  assertEquals(item.runnable, true);
+  assertEquals(item.call, undefined);
+  assertEquals(item.lines, [
+    "// marked-man man/marked.1.md > man/marked.1",
+    `const output = await CmdTasks.exec("marked-man", (s) => s.fromNodeModules().args("man/marked.1.md"));`,
+    `if (output.truncated) throw new Error("marked-man printed more than the capture limit, so man/marked.1 would miss its start: raise .maxCapturedBytes().");`,
+    `await FileTasks.writeText("man/marked.1", output.stdout);`,
+  ]);
+  assertEquals(item.uses, [
+    { specifier: "@zuke/cmd", name: "CmdTasks" },
+    { specifier: "@zuke/core", name: "FileTasks" },
+  ]);
+});
+
+test("translateCommand appends for >> and names each captured output apart", () => {
+  const items = translateCommand(
+    "gen a >> log.txt && gen b > b.txt && gen c > c.txt",
+    "path",
+  );
+  assertEquals(
+    items[0].lines[3],
+    `await FileTasks.writeText("log.txt", output.stdout, (s) => s.append());`,
+  );
+  assertStringIncludes(items[1].lines[1], "const output2 = ");
+  assertStringIncludes(items[2].lines[3], "output3.stdout");
 });
 
 test("generateBuild escapes an unusual task name in the description", () => {
   // A name with a quote/newline is emitted through a string literal, so it
   // cannot break out of the generated source.
   const { source: out } = generateBuild("B", [
-    { name: 'weird"\nname', command: "echo hi", deps: [] },
-  ]);
+    { name: 'weird"\nname', command: "echo hi", deps: [], sequential: false },
+  ], "path");
   assertStringIncludes(out, String.raw`imported: weird\"\nname`);
 });
 
 test("translateCommand keeps quoted arguments together", () => {
-  const items = translateCommand(`prettier --write "src/**/*.ts"`);
+  const items = translateCommand(`prettier --write "src/**/*.ts"`, "path");
   assertEquals(
-    items[0].code,
+    items[0].call,
     `CmdTasks.exec("prettier", (s) => s.args("--write", "src/**/*.ts"))`,
   );
 });
@@ -162,10 +283,10 @@ test("translateCommand keeps quoted arguments together", () => {
 test("translateCommand keeps a backslash inside a double-quoted argument", () => {
   // The old hand-rolled splitter had no backslash handling, so `"\d+"` imported
   // as `d+` — a test-selection pattern that silently matches other tests.
-  const items = translateCommand(String.raw`vitest run -t "\d+"`);
+  const items = translateCommand(String.raw`mocha -g "\d+"`, "path");
   assertEquals(
-    items[0].code,
-    String.raw`CmdTasks.exec("vitest", (s) => s.args("run", "-t", "\\d+"))`,
+    items[0].call,
+    String.raw`CmdTasks.exec("mocha", (s) => s.args("-g", "\\d+"))`,
   );
 });
 
@@ -174,29 +295,29 @@ test("translateCommand preserves a segment with an unquoted backslash", () => {
   // backslash as a path separator, while POSIX argv splitting reads it as an
   // escape and drops it, gluing the two path segments together into a silently
   // broken path. Ambiguous, so the segment is preserved for a human instead.
-  const items = translateCommand(String.raw`node scripts\build.js`);
+  const items = translateCommand(String.raw`node scripts\build.js`, "path");
   assertEquals(items.length, 1);
   assertEquals(items[0].runnable, false);
-  assertStringIncludes(items[0].code, String.raw`node scripts\build.js`);
+  assertStringIncludes(items[0].lines[0], String.raw`node scripts\build.js`);
 });
 
 test("translateCommand still translates a backslash that is quoted", () => {
   // Quoting removes the ambiguity, so these must NOT be pushed into a TODO —
   // and the unquoted check must not be fooled by an escaped closing quote.
-  const items = translateCommand(String.raw`grep "a\"b" '\d+'`);
+  const items = translateCommand(String.raw`grep "a\"b" '\d+'`, "path");
   assertEquals(items.length, 1);
   assertEquals(items[0].runnable, true);
   assertEquals(
-    items[0].code,
+    items[0].call,
     String.raw`CmdTasks.exec("grep", (s) => s.args("a\"b", "\\d+"))`,
   );
 });
 
 test("translateCommand preserves a segment whose quoting is unbalanced", () => {
-  const items = translateCommand('echo "oops');
+  const items = translateCommand('echo "oops', "path");
   assertEquals(items.length, 1);
   assertEquals(items[0].runnable, false);
-  assertStringIncludes(items[0].code, `echo "oops`);
+  assertStringIncludes(items[0].lines[0], `echo "oops`);
 });
 
 test("parsePackageJson keeps an unbalanced delegation as a command", () => {
@@ -224,9 +345,9 @@ test("toIdentifier produces valid camelCase field names", () => {
 
 test("generateBuild emits a runnable class with ordered deps", () => {
   const { source: out } = generateBuild("MyBuild", [
-    { name: "test", command: "jest", deps: ["build"] },
-    { name: "build", command: "tsc", deps: [] },
-  ]);
+    { name: "test", command: "mocha", deps: ["build"], sequential: false },
+    { name: "build", command: "rollup", deps: [], sequential: false },
+  ], "path");
   // Bare specifiers, like the `setup` scaffold — an inline `jsr:` one trips
   // Deno's default no-import-prefix lint rule on the generated file.
   assertStringIncludes(out, `import { Build, run, target } from "@zuke/core";`);
@@ -247,7 +368,8 @@ test("generateBuild omits the cmd import when nothing runs", () => {
     name: "aggregate",
     command: "",
     deps: [],
-  }]);
+    sequential: false,
+  }], "path");
   assertEquals(out.includes("@zuke/cmd"), false);
   assertEquals("@zuke/cmd" in imports, false);
   assertStringIncludes(out, ".executes(() => {})");
@@ -257,10 +379,10 @@ test("generateBuild reports the imports its bare specifiers need", () => {
   // The caret major is pinned here, in the map the scaffolder merges into
   // deno.json, rather than inline in the source — an imported build must not
   // silently resolve a future @zuke major either way.
-  const plain = generateBuild("B", [{ name: "a", command: "", deps: [] }]);
+  const plain = generateBuild("B", [{ name: "a", command: "", deps: [], sequential: false }], "path");
   assertEquals(plain.imports, { "@zuke/core": "jsr:@zuke/core@^1" });
 
-  const running = generateBuild("B", [{ name: "a", command: "tsc", deps: [] }]);
+  const running = generateBuild("B", [{ name: "a", command: "rollup", deps: [], sequential: false }], "path");
   assertEquals(running.imports, {
     "@zuke/core": "jsr:@zuke/core@^1",
     "@zuke/cmd": "jsr:@zuke/cmd@^1",
@@ -269,9 +391,9 @@ test("generateBuild reports the imports its bare specifiers need", () => {
 
 test("generateBuild breaks a dependency cycle with a note", () => {
   const { source: out } = generateBuild("B", [
-    { name: "a", command: "", deps: ["b"] },
-    { name: "b", command: "", deps: ["a"] },
-  ]);
+    { name: "a", command: "", deps: ["b"], sequential: false },
+    { name: "b", command: "", deps: ["a"], sequential: false },
+  ], "path");
   assertStringIncludes(out, "dependency cycle");
   // The dropped edge is only in the note: `b` is declared first, so a live
   // `.dependsOn(this.a)` on it would be a forward reference to `undefined`.
@@ -283,35 +405,116 @@ test("generateBuild breaks a dependency cycle with a note", () => {
 test("translateCommand keeps a multi-line script for a human", () => {
   // A newline separates two commands; read as whitespace it would have
   // become one command with the second's words as its arguments.
-  const [item] = translateCommand("echo one\necho two");
+  const [item] = translateCommand("echo one\necho two", "path");
   assertEquals(item.runnable, false);
-  assertStringIncludes(item.code, "echo one echo two");
+  assertStringIncludes(item.lines[0], "echo one echo two");
 });
 
 test("generateBuild de-duplicates colliding identifiers", () => {
   const { source: out } = generateBuild("B", [
-    { name: "build:prod", command: "a", deps: [] },
-    { name: "build-prod", command: "b", deps: [] },
-  ]);
+    { name: "build:prod", command: "a", deps: [], sequential: false },
+    { name: "build-prod", command: "b", deps: [], sequential: false },
+  ], "path");
   assertStringIncludes(out, "buildProd = target()");
   assertStringIncludes(out, "buildProd_ = target()");
 });
 
 test("generateBuild renders a shell-only task as a TODO body without async", () => {
   const { source: out } = generateBuild("B", [
-    { name: "bundle", command: "esbuild in > out.js", deps: [] },
-  ]);
+    { name: "bundle", command: "esbuild < in.js", deps: [], sequential: false },
+  ], "path");
   assertEquals(out.includes("@zuke/cmd"), false); // nothing runnable
   assertStringIncludes(out, ".executes(() => {");
   assertStringIncludes(
     out,
-    "// TODO: translate this shell command: esbuild in > out.js",
+    "// TODO: translate this shell command: esbuild < in.js",
   );
   assertEquals(out.includes("async"), false);
 });
 
+test("generateBuild imports each typed wrapper and declares its package", () => {
+  const { source, imports } = generateBuild("B", [
+    { name: "lint", command: "eslint .", deps: [], sequential: true },
+    { name: "fmt", command: "prettier --check .", deps: [], sequential: true },
+    { name: "man", command: "gen > out", deps: [], sequential: true },
+  ], "node_modules");
+  assertStringIncludes(
+    source,
+    `import { Build, FileTasks, run, target } from "@zuke/core";\n` +
+      `import { CmdTasks } from "@zuke/cmd";\n` +
+      `import { EslintTasks } from "@zuke/eslint";\n`,
+  );
+  assertEquals(imports, {
+    "@zuke/core": "jsr:@zuke/core@^1",
+    "@zuke/eslint": "jsr:@zuke/eslint@^1",
+    "@zuke/cmd": "jsr:@zuke/cmd@^1",
+  });
+  assertStringIncludes(source, "lint = target()");
+  assertStringIncludes(source, `.executes(() => EslintTasks.lint((s) => s.args(".")));`);
+  assertStringIncludes(source, "man = target()");
+  assertStringIncludes(source, "    .executes(async () => {\n      // gen > out\n");
+});
+
+test("generateBuild keeps an && chain's order through extraEdges", () => {
+  const { source } = generateBuild(
+    "B",
+    parsePackageJson(JSON.stringify({
+      scripts: {
+        "build:reset": "a",
+        "build:docs": "b",
+        "test:lint": "c",
+        test: "npm run build:reset && npm run build:docs && npm run test:lint",
+      },
+    })),
+    "node_modules",
+  );
+  assertStringIncludes(
+    source,
+    `import { Build, type OrderingEdge, run, target } from "@zuke/core";`,
+  );
+  assertStringIncludes(
+    source,
+    "    .dependsOn(this.buildReset, this.buildDocs, this.testLint)\n",
+  );
+  assertStringIncludes(
+    source,
+    "  override extraEdges(): OrderingEdge[] {\n" +
+      "    return [\n" +
+      "      [this.buildReset, this.buildDocs],\n" +
+      "      [this.buildDocs, this.testLint],\n" +
+      "    ];\n" +
+      "  }\n",
+  );
+});
+
+test("generateBuild leaves out extraEdges when no chain needs ordering", () => {
+  const { source } = generateBuild("B", [
+    { name: "a", command: "x", deps: [], sequential: true },
+    { name: "all", command: "", deps: ["a"], sequential: true },
+  ], "node_modules");
+  assertEquals(source.includes("extraEdges"), false);
+  assertEquals(source.includes("OrderingEdge"), false);
+});
+
+test("generateBuild notes an order two scripts contradict", () => {
+  const { source } = generateBuild("B", [
+    { name: "a", command: "", deps: [], sequential: true },
+    { name: "b", command: "", deps: [], sequential: true },
+    { name: "x", command: "", deps: ["a", "b"], sequential: true },
+    { name: "y", command: "", deps: ["b", "a"], sequential: true },
+  ], "node_modules");
+  assertStringIncludes(source, "      [this.a, this.b],\n");
+  assertEquals(source.includes("[this.b, this.a]"), false);
+  const y = source.slice(source.indexOf("  y = target()"));
+  assertStringIncludes(
+    y,
+    "    // TODO: ordering cycle — another script runs a before b, so b is " +
+      "not kept before a here\n",
+  );
+});
+
 test("generateBuild handles an empty task list", () => {
-  const { source: out } = generateBuild("Empty", []);
+  const { source: out } = generateBuild("Empty", [], "path");
   assertStringIncludes(out, "No tasks were found to import");
 });
 
@@ -350,6 +553,38 @@ test("runImport keeps a Windows-style script path intact in the scaffold", async
   assertStringIncludes(zuke, String.raw`node scripts\build.js`);
   assertStringIncludes(zuke, "// TODO"); // flagged, not silently mistranslated
   assertEquals(zuke.includes("CmdTasks.exec"), false);
+});
+
+test("runImport notes the project's formatter for the file it wrote", async () => {
+  const host = new FakeHost({
+    "package.json": JSON.stringify({
+      scripts: { "check:format": "prettier --check ." },
+      devDependencies: { prettier: "^3" },
+    }),
+  });
+  const result = await runImport(
+    { dir: ".", force: true, name: "B", pin: noPin },
+    host,
+  );
+  const note = result.notes.find((n) => n.includes("npx prettier --write"));
+  assertStringIncludes(note ?? "", "build.ts is generated in Zuke's layout");
+});
+
+test("runImport adds no formatter note when it kept the existing build file", async () => {
+  const host = new FakeHost({
+    "package.json": JSON.stringify({
+      scripts: { lint: "eslint ." },
+      devDependencies: { eslint: "^9" },
+    }),
+    "build.ts": "// mine",
+    "zuke.json": JSON.stringify({ build: "build.ts", runtime: "node" }),
+  });
+  const result = await runImport(
+    { dir: ".", force: false, name: "B", runtime: "node", pin: noPin },
+    host,
+  );
+  assertEquals(host.files.get("build.ts"), "// mine");
+  assertEquals(result.notes.some((n) => n.includes("npx eslint")), false);
 });
 
 test("runImport falls back to a Makefile", async () => {
