@@ -15571,6 +15571,8 @@ abstract class JsrSettings extends ToolSettings
 
   override protected defaultTool(): string
     The tool binary is `jsr`.
+  override protected defaultResolution(): ToolResolution
+    Resolve the binary from `node_modules/.bin` by default — the jsr CLI is an npm-distributed tool.
 
 interface JsrRegistryOptions
   Options shared by the JSR registry helpers.

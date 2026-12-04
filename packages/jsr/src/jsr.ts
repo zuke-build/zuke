@@ -12,14 +12,21 @@
  * await JsrTasks.add((s) => s.packages("@std/assert"));
  * ```
  *
- * The binary is `jsr` from PATH. Arguments stay a discrete argv array
+ * The binary is `jsr`, resolved from the nearest `node_modules/.bin` (the jsr
+ * CLI ships on npm, so install it as a dev dependency) and otherwise from
+ * PATH; `.toolPath(...)` overrides both. Arguments stay a discrete argv array
  * end-to-end — never a concatenated shell string — so command construction is
  * injection-free.
  *
  * @module
  */
 
-import { type Configure, runSettings, ToolSettings } from "@zuke/core/tooling";
+import {
+  type Configure,
+  runSettings,
+  type ToolResolution,
+  ToolSettings,
+} from "@zuke/core/tooling";
 import type { CommandOutput } from "@zuke/core/shell";
 
 /** Base for all `jsr` subcommand settings: the binary is `jsr`. */
@@ -27,6 +34,11 @@ export abstract class JsrSettings extends ToolSettings {
   /** The tool binary is `jsr`. */
   protected override defaultTool(): string {
     return "jsr";
+  }
+
+  /** Resolve the binary from `node_modules/.bin` by default — the jsr CLI is an npm-distributed tool. */
+  protected override defaultResolution(): ToolResolution {
+    return "node_modules";
   }
 }
 
