@@ -17,11 +17,11 @@
  *   s.token(token).repoUrl("owner/repo").targetBranch("main"));
  * ```
  *
- * The binary is `release-please` from PATH (release-please ships only on npm, so
- * install it first — e.g. with `DenoTasks.install` or `npm` — and point the
- * wrapper at it with `.toolPath(...)`). Arguments stay a discrete argv array
- * end-to-end — never a concatenated shell string — so command construction is
- * injection-free.
+ * The binary is `release-please`, resolved from the nearest `node_modules/.bin`
+ * (release-please ships only on npm, so install it as a dev dependency, or
+ * install it elsewhere and point the wrapper at it with `.toolPath(...)`).
+ * Arguments stay a discrete argv array end-to-end — never a concatenated shell
+ * string — so command construction is injection-free.
  *
  * @module
  */
@@ -30,6 +30,7 @@ import {
   type Configure,
   type PathLike,
   runSettings,
+  type ToolResolution,
   ToolSettings,
 } from "@zuke/core/tooling";
 import type { CommandOutput } from "@zuke/core/shell";
@@ -51,6 +52,11 @@ export abstract class ReleasePleaseSettings extends ToolSettings {
   /** The default binary name, `release-please`. */
   protected override defaultTool(): string {
     return "release-please";
+  }
+
+  /** Resolve the binary from `node_modules/.bin` by default — release-please is an npm-distributed tool. */
+  protected override defaultResolution(): ToolResolution {
+    return "node_modules";
   }
 
   /** The subcommand token, e.g. `release-pr`. */
