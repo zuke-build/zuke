@@ -84,8 +84,9 @@ export interface RawTask {
  * script only through `run` (or `run-script`) and its four lifecycle
  * shorthands, so `npm lint` is not a delegation. pnpm and yarn run a script
  * named bare. bun's bare form runs a file or its own commands (`bun test` is
- * bun's test runner), and deno's runs its own (`deno lint`), so only `bun run`
- * and `deno task` delegate.
+ * bun's test runner), so only `bun run` delegates. Deno is not a runner here:
+ * `deno task x` runs `deno.json`'s task `x` before any `package.json` script of
+ * that name, so the command stays as written.
  */
 const RUNNERS: Readonly<
   Record<string, { readonly run: readonly string[]; readonly bare: boolean }>
@@ -94,7 +95,6 @@ const RUNNERS: Readonly<
   pnpm: { run: ["run"], bare: true },
   yarn: { run: ["run"], bare: true },
   bun: { run: ["run"], bare: false },
-  deno: { run: ["task"], bare: false },
 };
 
 /** The scripts npm runs by name without `run`. */

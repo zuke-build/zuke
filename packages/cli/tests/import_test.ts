@@ -123,9 +123,11 @@ test("parsePackageJson recognises only the forms that run a script", () => {
       pnpmBare: "pnpm lint",
       yarnBare: "yarn lint",
       bunRun: "bun run lint",
-      denoTask: "deno task lint",
       // Not delegations: npm has no `lint` command of its own to run a script,
       // `bun test` is bun's test runner and `deno lint` is deno's linter.
+      // `deno task lint` runs deno.json's `lint` task first, which may not be
+      // the package.json script of that name.
+      denoTask: "deno task lint",
       npmLint: "npm lint",
       bunTest: "bun test",
       denoLint: "deno lint",
@@ -140,11 +142,15 @@ test("parsePackageJson recognises only the forms that run a script", () => {
   assertEquals(deps("pnpmBare"), ["lint"]);
   assertEquals(deps("yarnBare"), ["lint"]);
   assertEquals(deps("bunRun"), ["lint"]);
-  assertEquals(deps("denoTask"), ["lint"]);
   assertEquals(deps("npmLint"), []);
   assertEquals(deps("bunTest"), []);
   assertEquals(deps("denoLint"), []);
   assertEquals(deps("denoRun"), []);
+  assertEquals(deps("denoTask"), []);
+  assertEquals(
+    tasks.find((t) => t.name === "denoTask")?.command,
+    "deno task lint",
+  );
   // A name that is no runner at all, even one an object inherits, is a command.
   assertEquals(
     parsePackageJson(JSON.stringify({

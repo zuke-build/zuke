@@ -50,6 +50,7 @@ import { assertEquals } from "./_assert.ts";
 import { withEnv } from "./_env.ts";
 import { withTemp } from "./_temp.ts";
 import { WRAPPERS } from "../packages/cli/src/import_wrappers.ts";
+import { isRecord } from "../packages/cli/src/setup.ts";
 
 /** Each wrapper package the table names, by its name after `@zuke/`. */
 const MODULES: Readonly<Record<string, object>> = {
@@ -81,11 +82,6 @@ const MODULES: Readonly<Record<string, object>> = {
   vite,
   vitest,
 };
-
-/** Whether `value` is an object whose fields can be read by name. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
 
 /** Thrown from inside a task's settings lambda so nothing is ever spawned. */
 class Stop extends Error {}

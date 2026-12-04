@@ -24,7 +24,11 @@ import { assertEquals, assertStringIncludes } from "../_assert.ts";
 import { RUN_SCRIPT } from "../_eval.ts";
 import { withTempCwd } from "../_temp.ts";
 import { defaultPrompter, main } from "../../packages/cli/mod.ts";
-import { defaultHost, type SetupHost } from "../../packages/cli/src/setup.ts";
+import {
+  defaultHost,
+  isRecord,
+  type SetupHost,
+} from "../../packages/cli/src/setup.ts";
 import { runCli } from "./_harness.ts";
 
 /** The production host with its log captured. */
@@ -74,11 +78,6 @@ async function plantRecorder(dir: string): Promise<void> {
     );
     await FileTasks.chmod(bin, 0o755);
   }
-}
-
-/** Whether `value` is an object whose fields can be read by name. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
 }
 
 /** Whether `value` is a build class the CLI can run. */
