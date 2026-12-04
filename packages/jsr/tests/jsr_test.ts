@@ -89,7 +89,7 @@ test("every JsrTasks function reaches execution", async () => {
 
 test("jsr: conforms to the wrapper contract", async () => {
   await assertWrapperConformance(() => new JsrPublishSettings(), "jsr", {
-    resolution: "path",
+    resolution: "node_modules",
   });
 });
 
