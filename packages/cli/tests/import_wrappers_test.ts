@@ -3,7 +3,7 @@
 
 import { test } from "../../../tests/_testing.ts";
 import { assertEquals } from "../../../tests/_assert.ts";
-import { WRAPPERS, wrapperFor } from "../src/import_wrappers.ts";
+import { wrapperFor, WRAPPERS } from "../src/import_wrappers.ts";
 
 test("wrapperFor maps a bare binary to its typed task", () => {
   const match = wrapperFor(["eslint", "src", "--max-warnings", "0"]);

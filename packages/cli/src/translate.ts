@@ -25,6 +25,14 @@ export function needsShell(segment: string): boolean {
   if (/[|<>;`$\n\r]/.test(segment)) return true;
   if (/(^|\s)&(\s|$)/.test(segment)) return true; // background job
   if (hasUnquotedBackslash(segment)) return true; // escape or Windows separator?
+  // A `#` opening a word starts a comment: the shell ignores the rest.
+  if (
+    unquotedIndexes(segment, "#").some((i) =>
+      i === 0 || /\s/.test(segment[i - 1])
+    )
+  ) {
+    return true;
+  }
   const first = segment.trim().split(/\s+/)[0] ?? "";
   return /^[A-Za-z_][A-Za-z0-9_]*=/.test(first); // leading VAR=value assignment
 }

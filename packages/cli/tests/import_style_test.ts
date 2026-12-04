@@ -36,7 +36,10 @@ test("formatterNote also knows dprint and oxlint", async () => {
 
 test("formatterNote says nothing when there is nothing to say", async () => {
   // No package.json, none of the tools, or a package.json it cannot read.
-  assertEquals(await formatterNote(".", "build.ts", new FakeHost({})), undefined);
+  assertEquals(
+    await formatterNote(".", "build.ts", new FakeHost({})),
+    undefined,
+  );
   for (
     const text of [
       JSON.stringify({ devDependencies: { typescript: "^7" } }),

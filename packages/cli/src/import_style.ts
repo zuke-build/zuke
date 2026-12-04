@@ -36,7 +36,9 @@ export async function formatterNote(
   host: SetupHost,
 ): Promise<string | undefined> {
   const path = joinPath(dir, "package.json");
-  if (!(await host.exists(path)) || await host.isSymlink(path)) return undefined;
+  if (!(await host.exists(path)) || await host.isSymlink(path)) {
+    return undefined;
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(await host.readText(path));
@@ -57,5 +59,7 @@ export async function formatterNote(
   if (fixes.length === 0) return undefined;
   return `${file} is generated in Zuke's layout, not this project's style, ` +
     `so the project's own format and lint checks may flag it. Run ` +
-    `${fixes.map((f) => `\`${f}\``).join(", then ")} before committing it.`;
+    `${fixes.map((f) => `\`${f}\``).join(", then ")} before committing it ` +
+    "(they load the project's own config and plugins, so only in a " +
+    "repository you trust).";
 }

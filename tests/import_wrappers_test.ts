@@ -116,31 +116,37 @@ async function probe(
 }
 
 test("every typed-wrapper row runs its command through a real task", async () => {
-  await withEnv({ ZUKE_TOOL_RESOLUTION: undefined }, () =>
-    withTemp(async (dir) => {
-      // A node_modules/.bin holding every binary, so a wrapper that resolves
-      // through it finds the shim and one that resolves on PATH ignores it.
-      const shim = RuntimeTasks.os() === "windows" ? ".cmd" : "";
-      await FileTasks.createDirectory(`${dir}/node_modules/.bin`);
-      for (const bin of new Set(WRAPPERS.map((r) => r.bin))) {
-        await FileTasks.writeText(`${dir}/node_modules/.bin/${bin}${shim}`, "");
-      }
-      for (const row of WRAPPERS) {
-        const label = `${row.object}.${row.method} for ${
-          [row.bin, ...row.sub].join(" ")
-        }`;
-        const tasks = MODULES[row.pkg];
-        const object = isRecord(tasks) ? tasks[row.object] : undefined;
-        const task = isRecord(object) ? object[row.method] : undefined;
-        const { argv, resolved } = await probe(task, dir);
-        assertEquals(argv, [row.bin, ...row.sub], label);
-        assertEquals(
-          resolved === row.bin ? "path" : "node_modules",
-          row.resolution,
-          label,
-        );
-      }
-    }));
+  await withEnv(
+    { ZUKE_TOOL_RESOLUTION: undefined },
+    () =>
+      withTemp(async (dir) => {
+        // A node_modules/.bin holding every binary, so a wrapper that resolves
+        // through it finds the shim and one that resolves on PATH ignores it.
+        const shim = RuntimeTasks.os() === "windows" ? ".cmd" : "";
+        await FileTasks.createDirectory(`${dir}/node_modules/.bin`);
+        for (const bin of new Set(WRAPPERS.map((r) => r.bin))) {
+          await FileTasks.writeText(
+            `${dir}/node_modules/.bin/${bin}${shim}`,
+            "",
+          );
+        }
+        for (const row of WRAPPERS) {
+          const label = `${row.object}.${row.method} for ${
+            [row.bin, ...row.sub].join(" ")
+          }`;
+          const tasks = MODULES[row.pkg];
+          const object = isRecord(tasks) ? tasks[row.object] : undefined;
+          const task = isRecord(object) ? object[row.method] : undefined;
+          const { argv, resolved } = await probe(task, dir);
+          assertEquals(argv, [row.bin, ...row.sub], label);
+          assertEquals(
+            resolved === row.bin ? "path" : "node_modules",
+            row.resolution,
+            label,
+          );
+        }
+      }),
+  );
 });
 
 test("the table names a package for every wrapper it maps", () => {

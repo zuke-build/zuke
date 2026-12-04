@@ -167,17 +167,22 @@ Each script/target becomes a `target()`:
   `node_modules/.bin` first, then `PATH`. A `CmdTasks.exec` call gets
   `.fromNodeModules()`; a typed wrapper for a JavaScript tool already resolves
   that way. A Makefile's tools come from `PATH`, as `make` finds them.
-- An `&&` chain becomes sequential steps. The `npm run x` delegations a script
-  starts with become `.dependsOn(...)`, and an `extraEdges()` override keeps
-  them in the order written (`npm run build && npm run test` runs `build`
-  first). A delegation after one of the script's own commands stays a command
-  at that point, so it still runs after it. A Makefile prerequisite becomes
-  `.dependsOn(...)`.
-- A command that sends its stdout to a file (`cmd args > file`, or `>>` to
-  append) runs, and its output is written with `FileTasks.writeText`.
-- A command too shell-specific to translate (pipes, other redirects, env
-  assignments) is preserved behind a `// TODO` so the file still compiles and
-  the tricky bits are flagged.
+- An `&&` chain becomes sequential steps. The script delegations a script starts
+  with (`npm run x`, `npm test`, `pnpm x`, `yarn x`, `bun run x`, `deno task x`)
+  become `.dependsOn(...)`, and an `extraEdges()` override keeps them in the
+  order written: `npm run clean && npm run compile` runs `clean`, then `compile`
+  and whatever `compile` runs first. A delegation after one of the script's own
+  commands stays a command at that point, so it still runs after it. A Makefile
+  prerequisite becomes `.dependsOn(...)`.
+- A command too shell-specific to translate (pipes, redirects, env assignments,
+  comments) is preserved behind a `// TODO` so the file still compiles and the
+  tricky bits are flagged.
+
+Two differences from npm remain. A script that several scripts in one chain each
+run first runs once, before the first of them, where npm runs it again for each.
+And the order a chain sets holds in every run that includes both targets, not
+only in that chain's own; when two scripts chain the same pair in opposite
+orders, the import keeps the first and flags the other with a `// TODO`.
 
 The generated build file follows Zuke's layout, not your project's. When the
 project's `package.json` declares Prettier, Biome, dprint, ESLint or Oxlint,

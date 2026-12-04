@@ -11,8 +11,9 @@
  *   the recorder this test plants there is on no `PATH`, so nothing else could
  *   run it;
  * - an `&&` chain of `npm run x` delegations runs in the order written, even
- *   though the scripts are declared in the opposite order;
- * - a `cmd > file` redirect writes the command's stdout to the file.
+ *   though the scripts are declared in the opposite order — and so do the
+ *   dependencies of a later script in the chain, which run after the earlier
+ *   one, as they do under npm.
  *
  * @module
  */
@@ -31,13 +32,14 @@ function quietHost(lines: string[]): SetupHost {
   return { ...defaultHost, log: (message: string) => void lines.push(message) };
 }
 
-/** Appends its word to the log it is given and prints it on stdout. */
-const RECORDER = `import { appendFileSync } from "node:fs";
-import process from "node:process";
-const [log, word] = process.argv.slice(2);
-appendFileSync(log, word + "\\n");
-console.log(word);
-`;
+/** Appends its word to the log it is given. A script this test runs, not code of its own. */
+const RECORDER = [
+  `import { appendFileSync } from "node:fs";`,
+  `import process from "node:process";`,
+  "const [log, word] = process.argv.slice(2);",
+  `appendFileSync(log, word + "\\n");`,
+  "",
+].join("\n");
 
 /** A project whose scripts all run the recorder, declared out of chain order. */
 const PACKAGE_JSON = JSON.stringify({
@@ -48,7 +50,9 @@ const PACKAGE_JSON = JSON.stringify({
     second: "zuke-it-rec second",
     first: "zuke-it-rec first",
     all: "npm run first && npm run second && npm run third",
-    man: "zuke-it-rec page > man.txt",
+    gen: "zuke-it-rec gen",
+    compile: "npm run gen && zuke-it-rec compile",
+    build: "npm run first && npm run compile",
   },
 });
 
@@ -87,12 +91,17 @@ function isBuildClass(value: unknown): value is new () => Build {
  * `@zuke/*` specifiers point at this workspace's packages (the temp project has
  * none installed), and the class is exported instead of run.
  */
-async function loadImported(dir: string, name: string): Promise<new () => Build> {
+async function loadImported(
+  dir: string,
+  name: string,
+): Promise<new () => Build> {
   const source = (await FileTasks.readText(`${dir}/build.ts`))
     .replace(
       /from "@zuke\/([a-z-]+)"/g,
       (_, pkg: string) =>
-        `from "${new URL(`../../packages/${pkg}/mod.ts`, import.meta.url).href}"`,
+        `from "${
+          new URL(`../../packages/${pkg}/mod.ts`, import.meta.url).href
+        }"`,
     )
     .replace(`await run(${name});`, `export { ${name} };`);
   const file = `${dir}/imported_build.ts`;
@@ -130,8 +139,12 @@ test("an imported package.json build runs its scripts as npm run would", async (
       "first\nsecond\nthird\n",
     );
 
-    const man = await runCli(App, ["man"]);
-    assertEquals(man.code, 0, man.err);
-    assertEquals(await FileTasks.readText(`${dir}/man.txt`), "page\n");
+    await FileTasks.remove(`${dir}/log.txt`);
+    const built = await runCli(App, ["build"]);
+    assertEquals(built.code, 0, built.err);
+    assertEquals(
+      await FileTasks.readText(`${dir}/log.txt`),
+      "first\ngen\ncompile\n",
+    );
   }, { prefix: "zuke-it-import-npm-" });
 });

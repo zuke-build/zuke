@@ -67,3 +67,27 @@ test("sequenceEdges drops an edge a hard dependency contradicts", () => {
   assertEquals(kept, []);
   assertEquals(dropped, [{ edge: ["a", "b"], task: "all" }]);
 });
+
+test("sequenceEdges orders the later task's own dependencies too", () => {
+  // `npm run clean && npm run compile`, where compile runs gen first: the
+  // shell runs clean, then gen, so gen must not run before clean.
+  const { kept } = sequenceEdges([
+    task("gen"),
+    task("clean"),
+    task("compile", ["gen"]),
+    task("build", ["clean", "compile"]),
+  ]);
+  assertEquals(kept, [["clean", "compile"], ["clean", "gen"]]);
+});
+
+test("sequenceEdges leaves out what the earlier task needs itself", () => {
+  // gen runs before both; the shell would run it twice, Zuke once, first.
+  const { kept, dropped } = sequenceEdges([
+    task("gen"),
+    task("clean", ["gen"]),
+    task("compile", ["gen"]),
+    task("build", ["clean", "compile"]),
+  ]);
+  assertEquals(kept, [["clean", "compile"]]);
+  assertEquals(dropped, []);
+});

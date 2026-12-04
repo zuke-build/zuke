@@ -110,6 +110,50 @@ test("parsePackageJson keeps a delegation after a command at its place", () => {
   assertEquals(of("mixed")?.command, "node post.js && npm run a");
 });
 
+test("parsePackageJson recognises only the forms that run a script", () => {
+  const tasks = parsePackageJson(JSON.stringify({
+    scripts: {
+      test: "x",
+      lint: "y",
+      start: "z",
+      npmRun: "npm run lint",
+      npmRunScript: "npm run-script lint",
+      npmTest: "npm test",
+      npmStart: "npm start",
+      pnpmBare: "pnpm lint",
+      yarnBare: "yarn lint",
+      bunRun: "bun run lint",
+      denoTask: "deno task lint",
+      // Not delegations: npm has no `lint` command of its own to run a script,
+      // `bun test` is bun's test runner and `deno lint` is deno's linter.
+      npmLint: "npm lint",
+      bunTest: "bun test",
+      denoLint: "deno lint",
+      denoRun: "deno run lint",
+    },
+  }));
+  const deps = (name: string) => tasks.find((t) => t.name === name)?.deps;
+  assertEquals(deps("npmRun"), ["lint"]);
+  assertEquals(deps("npmRunScript"), ["lint"]);
+  assertEquals(deps("npmTest"), ["test"]);
+  assertEquals(deps("npmStart"), ["start"]);
+  assertEquals(deps("pnpmBare"), ["lint"]);
+  assertEquals(deps("yarnBare"), ["lint"]);
+  assertEquals(deps("bunRun"), ["lint"]);
+  assertEquals(deps("denoTask"), ["lint"]);
+  assertEquals(deps("npmLint"), []);
+  assertEquals(deps("bunTest"), []);
+  assertEquals(deps("denoLint"), []);
+  assertEquals(deps("denoRun"), []);
+  // A name that is no runner at all, even one an object inherits, is a command.
+  assertEquals(
+    parsePackageJson(JSON.stringify({
+      scripts: { a: "x", b: "toString a", c: "constructor run a" },
+    })).map((t) => t.deps),
+    [[], [], []],
+  );
+});
+
 // --- parseMakefile ---
 
 test("parseMakefile reads rules, prerequisites, and recipes", () => {
@@ -142,8 +186,7 @@ test("parseMakefile reads rules, prerequisites, and recipes", () => {
 test("translateCommand maps clean commands and chains", () => {
   const call = `CmdTasks.exec("rollup", (s) => s.args("-c", "."))`;
   assertEquals(translateCommand("rollup -c .", "path"), [{
-    lines: [`await ${call};`],
-    call,
+    code: call,
     runnable: true,
     uses: [{ specifier: "@zuke/cmd", name: "CmdTasks" }],
   }]);
@@ -160,8 +203,8 @@ test("translateCommand escapes line separators in generated literals", () => {
   // treating it as argument-separating whitespace, so it reaches the literal.
   const [item] = translateCommand('echo "a b"', "path");
   assertEquals(item.runnable, true);
-  assertEquals(item.lines[0].includes(" "), false);
-  assertEquals(item.call, 'CmdTasks.exec("echo", (s) => s.args("a\\u2028b"))');
+  assertEquals(item.code.includes(" "), false);
+  assertEquals(item.code, 'CmdTasks.exec("echo", (s) => s.args("a\\u2028b"))');
 });
 
 test("translateCommand flags shell-specific commands as TODO", () => {
@@ -179,8 +222,23 @@ test("translateCommand flags shell-specific commands as TODO", () => {
     const items = translateCommand(shellCmd, "path");
     assertEquals(items.length, 1);
     assertEquals(items[0].runnable, false);
-    assertStringIncludes(items[0].lines[0], "// TODO");
+    assertStringIncludes(items[0].code, "// TODO");
   }
+});
+
+test("translateCommand leaves a shell comment for a human", () => {
+  // The shell ignores everything after a `#` that opens a word; read as
+  // arguments, `# > f` would become a file write the script never made.
+  for (const command of ["echo a # > f", "eslint . # lint", "#x"]) {
+    const items = translateCommand(command, "node_modules");
+    assertEquals(items.length, 1, command);
+    assertEquals(items[0].runnable, false, command);
+  }
+  // Inside a word, or quoted, `#` is an ordinary character.
+  assertEquals(
+    translateCommand(`echo a#b "#c" '#d'`, "path")[0].code,
+    `CmdTasks.exec("echo", (s) => s.args("a#b", "#c", "#d"))`,
+  );
 });
 
 test("translateCommand keeps a newline from breaking out of the TODO comment", () => {
@@ -188,79 +246,53 @@ test("translateCommand keeps a newline from breaking out of the TODO comment", (
   const items = translateCommand("cat x | grep y\nmalicious()", "path");
   assertEquals(items.length, 1);
   assertEquals(items[0].runnable, false);
-  assertEquals(items[0].lines[0].includes("\n"), false);
-  assertStringIncludes(items[0].lines[0], "cat x | grep y malicious()");
+  assertEquals(items[0].code.includes("\n"), false);
+  assertStringIncludes(items[0].code, "cat x | grep y malicious()");
 });
 
 test("translateCommand resolves a package.json tool as npm run does", () => {
   // npm run puts node_modules/.bin first; CmdTasks defaults to PATH.
   assertEquals(
-    translateCommand("prettier --check .", "node_modules")[0].call,
+    translateCommand("prettier --check .", "node_modules")[0].code,
     `CmdTasks.exec("prettier", (s) => s.fromNodeModules().args("--check", "."))`,
   );
   assertEquals(
-    translateCommand("make", "node_modules")[0].call,
+    translateCommand("make", "node_modules")[0].code,
     `CmdTasks.exec("make", (s) => s.fromNodeModules())`,
   );
   // A Makefile's tools come from PATH, CmdTasks' own default.
-  assertEquals(translateCommand("make", "path")[0].call, `CmdTasks.exec("make")`);
+  assertEquals(
+    translateCommand("make", "path")[0].code,
+    `CmdTasks.exec("make")`,
+  );
 });
 
 test("translateCommand runs a wrapped tool through its typed task", () => {
   const [lint] = translateCommand("eslint . --max-warnings 0", "node_modules");
   // eslint's wrapper already resolves through node_modules: nothing to add.
   assertEquals(
-    lint.call,
+    lint.code,
     `EslintTasks.lint((s) => s.args(".", "--max-warnings", "0"))`,
   );
   assertEquals(lint.uses, [{ specifier: "@zuke/eslint", name: "EslintTasks" }]);
-  assertEquals(translateCommand("tsc", "node_modules")[0].call, "TscTasks.tsc()");
   assertEquals(
-    translateCommand("vitest run --coverage", "node_modules")[0].call,
+    translateCommand("tsc", "node_modules")[0].code,
+    "TscTasks.tsc()",
+  );
+  assertEquals(
+    translateCommand("vitest run --coverage", "node_modules")[0].code,
     `VitestTasks.run((s) => s.args("--coverage"))`,
   );
   // git's wrapper resolves on PATH, so an npm script's git is told otherwise…
   assertEquals(
-    translateCommand("git push --tags", "node_modules")[0].call,
+    translateCommand("git push --tags", "node_modules")[0].code,
     `GitTasks.push((s) => s.fromNodeModules().args("--tags"))`,
   );
   // …and a Makefile's eslint is told to use PATH, as make does.
   assertEquals(
-    translateCommand("eslint .", "path")[0].call,
+    translateCommand("eslint .", "path")[0].code,
     `EslintTasks.lint((s) => s.fromPath().args("."))`,
   );
-});
-
-test("translateCommand writes a redirected command's stdout to its file", () => {
-  const [item] = translateCommand(
-    "marked-man man/marked.1.md > man/marked.1",
-    "node_modules",
-  );
-  assertEquals(item.runnable, true);
-  assertEquals(item.call, undefined);
-  assertEquals(item.lines, [
-    "// marked-man man/marked.1.md > man/marked.1",
-    `const output = await CmdTasks.exec("marked-man", (s) => s.fromNodeModules().args("man/marked.1.md"));`,
-    `if (output.truncated) throw new Error("marked-man printed more than the capture limit, so man/marked.1 would miss its start: raise .maxCapturedBytes().");`,
-    `await FileTasks.writeText("man/marked.1", output.stdout);`,
-  ]);
-  assertEquals(item.uses, [
-    { specifier: "@zuke/cmd", name: "CmdTasks" },
-    { specifier: "@zuke/core", name: "FileTasks" },
-  ]);
-});
-
-test("translateCommand appends for >> and names each captured output apart", () => {
-  const items = translateCommand(
-    "gen a >> log.txt && gen b > b.txt && gen c > c.txt",
-    "path",
-  );
-  assertEquals(
-    items[0].lines[3],
-    `await FileTasks.writeText("log.txt", output.stdout, (s) => s.append());`,
-  );
-  assertStringIncludes(items[1].lines[1], "const output2 = ");
-  assertStringIncludes(items[2].lines[3], "output3.stdout");
 });
 
 test("generateBuild escapes an unusual task name in the description", () => {
@@ -275,7 +307,7 @@ test("generateBuild escapes an unusual task name in the description", () => {
 test("translateCommand keeps quoted arguments together", () => {
   const items = translateCommand(`prettier --write "src/**/*.ts"`, "path");
   assertEquals(
-    items[0].call,
+    items[0].code,
     `CmdTasks.exec("prettier", (s) => s.args("--write", "src/**/*.ts"))`,
   );
 });
@@ -285,7 +317,7 @@ test("translateCommand keeps a backslash inside a double-quoted argument", () =>
   // as `d+` — a test-selection pattern that silently matches other tests.
   const items = translateCommand(String.raw`mocha -g "\d+"`, "path");
   assertEquals(
-    items[0].call,
+    items[0].code,
     String.raw`CmdTasks.exec("mocha", (s) => s.args("-g", "\\d+"))`,
   );
 });
@@ -298,7 +330,7 @@ test("translateCommand preserves a segment with an unquoted backslash", () => {
   const items = translateCommand(String.raw`node scripts\build.js`, "path");
   assertEquals(items.length, 1);
   assertEquals(items[0].runnable, false);
-  assertStringIncludes(items[0].lines[0], String.raw`node scripts\build.js`);
+  assertStringIncludes(items[0].code, String.raw`node scripts\build.js`);
 });
 
 test("translateCommand still translates a backslash that is quoted", () => {
@@ -308,7 +340,7 @@ test("translateCommand still translates a backslash that is quoted", () => {
   assertEquals(items.length, 1);
   assertEquals(items[0].runnable, true);
   assertEquals(
-    items[0].call,
+    items[0].code,
     String.raw`CmdTasks.exec("grep", (s) => s.args("a\"b", "\\d+"))`,
   );
 });
@@ -317,7 +349,7 @@ test("translateCommand preserves a segment whose quoting is unbalanced", () => {
   const items = translateCommand('echo "oops', "path");
   assertEquals(items.length, 1);
   assertEquals(items[0].runnable, false);
-  assertStringIncludes(items[0].lines[0], `echo "oops`);
+  assertStringIncludes(items[0].code, `echo "oops`);
 });
 
 test("parsePackageJson keeps an unbalanced delegation as a command", () => {
@@ -379,10 +411,20 @@ test("generateBuild reports the imports its bare specifiers need", () => {
   // The caret major is pinned here, in the map the scaffolder merges into
   // deno.json, rather than inline in the source — an imported build must not
   // silently resolve a future @zuke major either way.
-  const plain = generateBuild("B", [{ name: "a", command: "", deps: [], sequential: false }], "path");
+  const plain = generateBuild("B", [{
+    name: "a",
+    command: "",
+    deps: [],
+    sequential: false,
+  }], "path");
   assertEquals(plain.imports, { "@zuke/core": "jsr:@zuke/core@^1" });
 
-  const running = generateBuild("B", [{ name: "a", command: "rollup", deps: [], sequential: false }], "path");
+  const running = generateBuild("B", [{
+    name: "a",
+    command: "rollup",
+    deps: [],
+    sequential: false,
+  }], "path");
   assertEquals(running.imports, {
     "@zuke/core": "jsr:@zuke/core@^1",
     "@zuke/cmd": "jsr:@zuke/cmd@^1",
@@ -407,7 +449,7 @@ test("translateCommand keeps a multi-line script for a human", () => {
   // become one command with the second's words as its arguments.
   const [item] = translateCommand("echo one\necho two", "path");
   assertEquals(item.runnable, false);
-  assertStringIncludes(item.lines[0], "echo one echo two");
+  assertStringIncludes(item.code, "echo one echo two");
 });
 
 test("generateBuild de-duplicates colliding identifiers", () => {
@@ -436,11 +478,10 @@ test("generateBuild imports each typed wrapper and declares its package", () => 
   const { source, imports } = generateBuild("B", [
     { name: "lint", command: "eslint .", deps: [], sequential: true },
     { name: "fmt", command: "prettier --check .", deps: [], sequential: true },
-    { name: "man", command: "gen > out", deps: [], sequential: true },
   ], "node_modules");
   assertStringIncludes(
     source,
-    `import { Build, FileTasks, run, target } from "@zuke/core";\n` +
+    `import { Build, run, target } from "@zuke/core";\n` +
       `import { CmdTasks } from "@zuke/cmd";\n` +
       `import { EslintTasks } from "@zuke/eslint";\n`,
   );
@@ -450,9 +491,27 @@ test("generateBuild imports each typed wrapper and declares its package", () => 
     "@zuke/cmd": "jsr:@zuke/cmd@^1",
   });
   assertStringIncludes(source, "lint = target()");
-  assertStringIncludes(source, `.executes(() => EslintTasks.lint((s) => s.args(".")));`);
-  assertStringIncludes(source, "man = target()");
-  assertStringIncludes(source, "    .executes(async () => {\n      // gen > out\n");
+  assertStringIncludes(
+    source,
+    `.executes(() => EslintTasks.lint((s) => s.args(".")));`,
+  );
+});
+
+test("generateBuild never names a field after a member of Build", () => {
+  // A field `extraEdges` would collide with the generated override, and one
+  // named `constructor` is not a field at all.
+  const { source } = generateBuild("B", [
+    { name: "extra-edges", command: "x", deps: [], sequential: true },
+    { name: "constructor", command: "y", deps: [], sequential: true },
+    { name: "onStart", command: "z", deps: [], sequential: true },
+    { name: "b", command: "", deps: [], sequential: true },
+    { name: "c", command: "", deps: [], sequential: true },
+    { name: "all", command: "", deps: ["b", "c"], sequential: true },
+  ], "node_modules");
+  assertStringIncludes(source, "  extraEdges_ = target()");
+  assertStringIncludes(source, "  constructor_ = target()");
+  assertStringIncludes(source, "  onStart_ = target()");
+  assertStringIncludes(source, "  override extraEdges(): OrderingEdge[] {");
 });
 
 test("generateBuild keeps an && chain's order through extraEdges", () => {

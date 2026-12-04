@@ -14,12 +14,10 @@
  * `package.json` script's tools resolve as `npm run` resolves them,
  * `node_modules/.bin` first and then `PATH`. An `&&` chain becomes sequential
  * steps; a script's leading `npm run x` delegations become a `dependsOn` that
- * keeps their order (through `extraEdges()`, see `./sequence.ts`); a command
- * whose stdout is redirected to a file captures it and writes the file (see
- * `./redirect.ts`); and a command too shell-specific to translate faithfully
- * (pipes, other redirects, substitutions, env assignments) is preserved
- * verbatim behind a `// TODO` so the file still compiles and the few tricky
- * scripts are flagged.
+ * keeps their order (through `extraEdges()`, see `./sequence.ts`); and a
+ * command too shell-specific to translate faithfully (pipes, redirects,
+ * substitutions, env assignments, comments) is preserved verbatim behind a
+ * `// TODO` so the file still compiles and the few tricky scripts are flagged.
  *
  * A `pyproject.toml` (the first of `[tool.poe.tasks]`, `[tool.pdm.scripts]`,
  * `[tool.hatch.envs.default.scripts]`, `[tool.taskipy.tasks]` and
@@ -46,6 +44,7 @@ import {
   type SetupHost,
   type SetupResult,
 } from "./setup.ts";
+import { Build } from "@zuke/core";
 import { STARTER_IMPORTS, zukeDependency } from "./starter.ts";
 import {
   literal,
@@ -57,7 +56,6 @@ import {
   tokenize,
 } from "./translate.ts";
 import { type Resolution, wrapperFor } from "./import_wrappers.ts";
-import { stdoutRedirect } from "./redirect.ts";
 import { sequenceEdges } from "./sequence.ts";
 import { formatterNote } from "./import_style.ts";
 
@@ -80,8 +78,27 @@ export interface RawTask {
 
 // --- package.json ---------------------------------------------------------
 
-/** The package managers whose `run` delegations become dependencies. */
-const RUNNERS = ["npm", "pnpm", "yarn", "bun", "deno"];
+/**
+ * How each package manager runs a script: the subcommands that take a script
+ * name, and whether the bare `<runner> <script>` form does too. npm runs a
+ * script only through `run` (or `run-script`) and its four lifecycle
+ * shorthands, so `npm lint` is not a delegation. pnpm and yarn run a script
+ * named bare. bun's bare form runs a file or its own commands (`bun test` is
+ * bun's test runner), and deno's runs its own (`deno lint`), so only `bun run`
+ * and `deno task` delegate.
+ */
+const RUNNERS: Readonly<
+  Record<string, { readonly run: readonly string[]; readonly bare: boolean }>
+> = {
+  npm: { run: ["run", "run-script"], bare: false },
+  pnpm: { run: ["run"], bare: true },
+  yarn: { run: ["run"], bare: true },
+  bun: { run: ["run"], bare: false },
+  deno: { run: ["task"], bare: false },
+};
+
+/** The scripts npm runs by name without `run`. */
+const NPM_SHORTHANDS = ["test", "start", "stop", "restart"];
 
 /**
  * Parse the `scripts` block of a `package.json` document into tasks, in
@@ -119,11 +136,18 @@ function delegatedScript(
   scripts: Set<string>,
 ): string | undefined {
   const tokens = tokenize(segment.trim());
-  if (tokens === undefined) return undefined;
-  if (tokens.length === 0 || !RUNNERS.includes(tokens[0])) return undefined;
-  const rest = tokens[1] === "run" ? tokens.slice(2) : tokens.slice(1);
+  if (tokens === undefined || tokens.length === 0) return undefined;
+  const [bin, ...args] = tokens;
+  const runner = Object.hasOwn(RUNNERS, bin) ? RUNNERS[bin] : undefined;
+  if (runner === undefined) return undefined;
+  const named = runner.run.includes(args[0]) ? args.slice(1) : undefined;
+  const bare =
+    runner.bare || (bin === "npm" && NPM_SHORTHANDS.includes(args[0]))
+      ? args
+      : undefined;
+  const rest = named ?? bare;
   // A pure delegation is exactly the runner and one known script name.
-  if (rest.length === 1 && scripts.has(rest[0])) return rest[0];
+  if (rest?.length === 1 && scripts.has(rest[0])) return rest[0];
   return undefined;
 }
 
@@ -191,26 +215,15 @@ export interface ImportedName {
   readonly name: string;
 }
 
-/** One statement (or a few) in a generated target body. */
+/** One statement in a generated target body. */
 export interface BodyItem {
-  /**
-   * The statements, each complete with its `await` and `;` — or the one
-   * `// TODO` comment when {@link BodyItem.runnable} is `false`.
-   */
-  readonly lines: readonly string[];
-  /**
-   * The bare call when the item is a single one, which a body holding only it
-   * renders as `() => <call>`; `undefined` for anything else.
-   */
-  readonly call: string | undefined;
-  /** Whether this runs anything (vs. a comment placeholder). */
+  /** The code — a task call, or a `// TODO` comment. */
+  readonly code: string;
+  /** Whether this is a runnable call (vs. a comment placeholder). */
   readonly runnable: boolean;
   /** The names its code imports. */
   readonly uses: readonly ImportedName[];
 }
-
-/** The `@zuke/core` file tasks a redirect writes through. */
-const FILE_TASKS: ImportedName = { specifier: "@zuke/core", name: "FileTasks" };
 
 /**
  * The call that runs `argv` with its tool found as `resolution` says: a typed
@@ -218,10 +231,7 @@ const FILE_TASKS: ImportedName = { specifier: "@zuke/core", name: "FileTasks" };
  * appears only where it changes something: the wrapper's own resolution is not
  * repeated, and a command with no arguments takes no `.args()`.
  */
-function runCall(
-  argv: readonly string[],
-  resolution: Resolution,
-): { code: string; uses: ImportedName } {
+function runCall(argv: readonly string[], resolution: Resolution): BodyItem {
   const match = wrapperFor(argv);
   const [bin, ...args] = argv;
   const [callee, own, rest, head] = match === undefined
@@ -245,60 +255,33 @@ function runCall(
   const uses = match === undefined
     ? { specifier: "@zuke/cmd", name: "CmdTasks" }
     : { specifier: `@zuke/${match.row.pkg}`, name: match.row.object };
-  return { code: `${callee}(${params.join(", ")})`, uses };
+  return {
+    code: `${callee}(${params.join(", ")})`,
+    runnable: true,
+    uses: [uses],
+  };
 }
 
 /**
  * Translate a shell command into target-body statements: each `&&`-separated
  * segment becomes a typed wrapper's task or a `CmdTasks.exec(...)` call whose
  * tool resolves as `resolution` says (`"node_modules"` for a `package.json`
- * script, as `npm run` finds it; `"path"` for a Makefile). A segment that
- * redirects its stdout to a file runs, then writes what it printed. Anything
- * else too shell-specific to translate becomes a `// TODO` comment preserving
- * the raw text.
+ * script, as `npm run` finds it; `"path"` for a Makefile), or a `// TODO`
+ * comment preserving the raw text when it is too shell-specific to translate.
  */
 export function translateCommand(
   command: string,
   resolution: Resolution,
 ): BodyItem[] {
-  let outputs = 0;
-  return segments(command).map((segment): BodyItem => {
-    if ("argv" in segment) {
-      const { code, uses } = runCall(segment.argv, resolution);
-      return { lines: [`await ${code};`], call: code, runnable: true, uses: [uses] };
-    }
-    const redirect = stdoutRedirect(segment.raw);
-    if (redirect === undefined) {
-      return {
-        lines: [`// TODO: translate this shell command: ${oneLine(segment.raw)}`],
-        call: undefined,
+  return segments(command).map((segment) =>
+    "raw" in segment
+      ? {
+        code: `// TODO: translate this shell command: ${oneLine(segment.raw)}`,
         runnable: false,
         uses: [],
-      };
-    }
-    outputs++;
-    const out = outputs === 1 ? "output" : `output${outputs}`;
-    const { code, uses } = runCall(redirect.argv, resolution);
-    const path = literal(redirect.path);
-    const limit = literal(
-      `${redirect.argv[0]} printed more than the capture limit, so ` +
-        `${redirect.path} would miss its start: raise .maxCapturedBytes().`,
-    );
-    const write = redirect.append
-      ? `await FileTasks.writeText(${path}, ${out}.stdout, (s) => s.append());`
-      : `await FileTasks.writeText(${path}, ${out}.stdout);`;
-    return {
-      lines: [
-        `// ${oneLine(segment.raw)}`,
-        `const ${out} = await ${code};`,
-        `if (${out}.truncated) throw new Error(${limit});`,
-        write,
-      ],
-      call: undefined,
-      runnable: true,
-      uses: [uses, FILE_TASKS],
-    };
-  });
+      }
+      : runCall(segment.argv, resolution)
+  );
 }
 
 // --- identifiers ----------------------------------------------------------
@@ -324,13 +307,23 @@ export function toIdentifier(name: string): string {
 /** Render a target body from its statements (single-expression when it can). */
 function renderBody(items: readonly BodyItem[]): string {
   if (items.length === 0) return "() => {}";
-  const only = items.length === 1 ? items[0].call : undefined;
-  if (only !== undefined) return `() => ${only}`;
+  if (items.length === 1 && items[0].runnable) return `() => ${items[0].code}`;
   const runnable = items.some((i) => i.runnable);
-  const lines = items.flatMap((i) => i.lines).map((l) => `      ${l}`)
+  const lines = items
+    .map((i) => `      ${i.runnable ? `await ${i.code};` : i.code}`)
     .join("\n");
   return `${runnable ? "async " : ""}() => {\n${lines}\n    }`;
 }
+
+/**
+ * The names a target field cannot take: every member a build inherits from
+ * {@link Build} (`extraEdges`, `onStart`, …, and `constructor`), since a field
+ * of that name would shadow it — or, for `extraEdges`, collide with the
+ * override the generator writes.
+ */
+const RESERVED: ReadonlySet<string> = new Set(
+  Object.getOwnPropertyNames(Build.prototype),
+);
 
 /** The import statements for `uses`: `@zuke/core` first, then by specifier. */
 function importStatements(
@@ -378,7 +371,7 @@ export function generateBuild(
   raw: readonly RawTask[],
   resolution: Resolution,
 ): GeneratedBuild {
-  const { ordered, dropped } = order(normalize(raw, toIdentifier, new Set()));
+  const { ordered, dropped } = order(normalize(raw, toIdentifier, RESERVED));
   const sequence = sequenceEdges(ordered);
   const bodies = new Map(
     ordered.map((t) => [t.id, translateCommand(t.task.command, resolution)]),
