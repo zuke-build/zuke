@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.90.0](https://github.com/zuke-build/zuke/compare/core-v1.89.2...core-v1.90.0) (2026-12-04)
+
+
+### Features
+
+* **core:** write a command's stdout to a file, and import redirects with it ([#1273](https://github.com/zuke-build/zuke/issues/1273)) ([7b99159](https://github.com/zuke-build/zuke/commit/7b9915900033d27c84d961281d97f825d194bafe))
+
 ## [1.89.2](https://github.com/zuke-build/zuke/compare/core-v1.89.1...core-v1.89.2) (2026-12-04)
 
 

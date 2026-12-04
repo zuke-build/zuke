@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.14.0](https://github.com/zuke-build/zuke/compare/cli-v2.13.1...cli-v2.14.0) (2026-12-04)
+
+
+### Features
+
+* **core:** write a command's stdout to a file, and import redirects with it ([#1273](https://github.com/zuke-build/zuke/issues/1273)) ([7b99159](https://github.com/zuke-build/zuke/commit/7b9915900033d27c84d961281d97f825d194bafe))
+
 ## [2.13.1](https://github.com/zuke-build/zuke/compare/cli-v2.13.0...cli-v2.13.1) (2026-12-04)
 
 
