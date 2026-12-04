@@ -15,9 +15,9 @@ await ReleasePleaseTasks.githubRelease((s) =>
 );
 ```
 
-release-please ships only on npm, so install it first (e.g. with
-`DenoTasks.install` or `npm`) and point the wrapper at the binary with
-`.toolPath(...)`.
+release-please ships only on npm. Install it as a dev dependency and the wrapper
+resolves it from the nearest `node_modules/.bin`; if you install it elsewhere,
+point the wrapper at the binary with `.toolPath(...)`.
 
 <!-- ZUKE:API:START -->
 
@@ -63,6 +63,8 @@ abstract class ReleasePleaseSettings extends ToolSettings
 
   override protected defaultTool(): string
     The default binary name, `release-please`.
+  override protected defaultResolution(): ToolResolution
+    Resolve the binary from `node_modules/.bin` by default — release-please is an npm-distributed tool.
   abstract protected subcommand(): string
     The subcommand token, e.g. `release-pr`.
   token(value: string): this

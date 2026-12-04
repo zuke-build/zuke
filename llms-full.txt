@@ -27879,6 +27879,8 @@ abstract class ReleasePleaseSettings extends ToolSettings
 
   override protected defaultTool(): string
     The default binary name, `release-please`.
+  override protected defaultResolution(): ToolResolution
+    Resolve the binary from `node_modules/.bin` by default — release-please is an npm-distributed tool.
   abstract protected subcommand(): string
     The subcommand token, e.g. `release-pr`.
   token(value: string): this

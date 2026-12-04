@@ -78,7 +78,7 @@ test("release-please: conforms to the wrapper contract", async () => {
     () => new ReleasePleaseReleasePrSettings(),
     "release-please",
     {
-      resolution: "path",
+      resolution: "node_modules",
     },
   );
 });
