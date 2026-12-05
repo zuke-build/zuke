@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.14.1](https://github.com/zuke-build/zuke/compare/cli-v2.14.0...cli-v2.14.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **cli:** print a command's usage on --help instead of running it ([#1276](https://github.com/zuke-build/zuke/issues/1276)) ([e6ee628](https://github.com/zuke-build/zuke/commit/e6ee628d0b1b87b1d763a016756751d80fd97ebb))
+
 ## [2.14.0](https://github.com/zuke-build/zuke/compare/cli-v2.13.1...cli-v2.14.0) (2026-12-04)
 
 
