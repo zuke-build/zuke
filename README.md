@@ -399,7 +399,8 @@ That is the gate the `ci` job in
 pull request, on all three OSes. The Deno lane is still there: `deno task test`,
 `deno task cov` (the suite with Deno's 95% coverage gate), `deno task check`,
 and `deno task ci` or `./zuke ci` for the same gate on Deno. See
-[`AGENTS.md`](./AGENTS.md#commands) for the full check list.
+[`MAINTAINING.md`](./MAINTAINING.md#toolchain-and-the-gate) for the full check
+list.
 
 ## Contributing
 
