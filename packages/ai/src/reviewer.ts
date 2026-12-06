@@ -1573,13 +1573,14 @@ export class Reviewer implements Validation {
     // Every fallback that answers a call is said in the report, once per
     // reason, so a stand-in review is never mistaken for the primary's.
     const fallbackNotes: string[] = [];
-    // Assigned once the route is built, below; until then nothing can fall
+    // Holds the route once it is built, below; until then nothing can fall
     // back but the missing key, which needs no switch.
-    let route: ReviewRoute | undefined;
+    const sticky: { route?: ReviewRoute } = {};
     const noteFallback = (used: { route: Route; reason: string }): void => {
       // Sticky: once the primary has failed, the rest of this review goes to
       // the fallback directly. A primary that fails slowly — a CLI waiting out
       // a revoked token, say — then costs its wait once, not once per call.
+      const route = sticky.route;
       if (route !== undefined && route.fallback !== undefined) {
         route.provider = used.route.provider;
         route.key = used.route.key;
@@ -1765,7 +1766,7 @@ export class Reviewer implements Validation {
     };
     // Every call of this review goes the same way: the primary route, falling
     // back to the same backup.
-    route = {
+    const route: ReviewRoute = {
       provider,
       key,
       model,
@@ -1773,6 +1774,7 @@ export class Reviewer implements Validation {
       ...(backup !== undefined ? { fallback: backup } : {}),
       onFallback: noteFallback,
     };
+    sticky.route = route;
     // Cost cache: an identical review (same provider, model, effort, and prompt)
     // reuses the prior response instead of paying for another call.
     let call: CachedResult<Assessment> | BudgetExhausted;

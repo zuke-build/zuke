@@ -476,7 +476,7 @@ test("after one fallback, the rest of the review skips the failing primary", asy
   // The assessment falls back; the verify pass must then go straight to the
   // fallback rather than wait out the failing CLI a second time.
   const cli = fakeCli([new CommandOutput(1, "", "token rejected")]);
-  const finding = { title: "Eval of input", severity: "low" };
+  const finding = { title: "Eval of input", severity: "low" as const };
   const responses = [
     openai({ score: 2, severity: "low", summary: "s", findings: [finding] }),
     JSON.stringify({
@@ -484,10 +484,10 @@ test("after one fallback, the rest of the review skips the failing primary", asy
     }),
   ];
   let served = 0;
-  const fetch = (() =>
+  const fetch: typeof globalThis.fetch = () =>
     Promise.resolve(
       new Response(responses[Math.min(served++, 1)], { status: 200 }),
-    )) as typeof fetch;
+    );
   const lines = await quietly(() =>
     securityReviewer((r) =>
       r.provider("claude-code").apiKey(TOKEN)
@@ -508,7 +508,7 @@ test("after one fallback, the rest of the review skips the failing primary", asy
 test("a verify call's own fallback is noted and recorded", async () => {
   // The assessment succeeds on the CLI, then the CLI fails on verify: verify
   // falls back on its own.
-  const finding = { title: "Eval of input", severity: "low" };
+  const finding = { title: "Eval of input", severity: "low" as const };
   const cli = fakeCli([
     ok(cliSuccess({
       score: 2,
