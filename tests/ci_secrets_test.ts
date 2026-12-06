@@ -74,7 +74,10 @@ test("the ai-review jobs hold only what posting a review needs", () => {
   // pull-request job is the widening `docs/assurance-case.md` records under
   // the write-access adversary: maintainers can already read every repository
   // secret from a branch they push, and a fork's run receives none.
+  // The reviewers run on the Claude subscription token and fall back to the
+  // OpenAI key, so the job holds both.
   const expected = [
+    "CLAUDE_CODE_OAUTH_TOKEN",
     "GITHUB_TOKEN",
     "OPENAI_API_KEY",
     "ZUKE_BUILD_APP_ID",
@@ -128,9 +131,10 @@ test("the gate and both review jobs block egress", () => {
   // change with it.
   const gate = JSON.stringify(jobs(CI).get("ci") ?? {});
   assertEquals(gate.includes('"egress-policy":"block"'), true);
-  // The launcher's bootstrap and GitHub, then the one provider Zuke's
-  // reviewers call — compared whole, so an endpoint arriving or leaving is a
-  // deliberate edit here too.
+  // The launcher's bootstrap and GitHub, then the reviewers' providers — the
+  // Claude subscription and its OpenAI fallback — and the npm registry the
+  // Claude Code CLI installs from. Compared whole, so an endpoint arriving or
+  // leaving is a deliberate edit here too.
   const expected = [
     "deno.land:443",
     "dl.deno.land:443",
@@ -140,7 +144,9 @@ test("the gate and both review jobs block egress", () => {
     "codeload.github.com:443",
     "objects.githubusercontent.com:443",
     "release-assets.githubusercontent.com:443",
+    "api.anthropic.com:443",
     "api.openai.com:443",
+    "registry.npmjs.org:443",
   ];
   for (const id of ["review", "commandReview"]) {
     const [prelude] = stepsOf(jobs(AI_REVIEW).get(id) ?? {});
