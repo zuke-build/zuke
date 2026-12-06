@@ -50,8 +50,8 @@ this PR. See AGENTS.md. -->
       dependencies on the injectable seam (`StateHost`, an injected `fetch`,
       `EnvReader`) rather than `Deno.*` or a global.
 - [ ] A new package was wired into all six places (see
-      [MAINTAINING.md](../blob/master/MAINTAINING.md#adding-a-package)),
-      if applicable.
+      [MAINTAINING.md](../blob/master/MAINTAINING.md#adding-a-package)), if
+      applicable.
 - [ ] The code is written using AI assisted coding.
 
 <!-- Keep illustrative code in this description, not in commit message bodies:
