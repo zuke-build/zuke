@@ -32,7 +32,68 @@ test("run: a prompt is required", () => {
   assertThrows(
     () => new ClaudeRunSettings().argv(),
     Error,
-    ".prompt() is required",
+    ".prompt() or .stdinPrompt() is required",
+  );
+});
+
+/** Exposes the stdin core would attach to the child. */
+class SpyRun extends ClaudeRunSettings {
+  peekStdin(): string | undefined {
+    return this.stdinInput();
+  }
+}
+
+test("run: stdinPrompt pipes the prompt and keeps it out of argv", () => {
+  const settings = new SpyRun().stdinPrompt("a very long diff");
+  assertEquals(settings.argv(), ["claude", "--print"]);
+  assertEquals(settings.peekStdin(), "a very long diff");
+});
+
+test("run: stdinPrompt takes precedence over prompt", () => {
+  const settings = new SpyRun().prompt("argv one").stdinPrompt("stdin one");
+  assertEquals(settings.argv(), ["claude", "--print"]);
+  assertEquals(settings.peekStdin(), "stdin one");
+});
+
+test("run: a prompt operand leaves stdin inherited", () => {
+  assertEquals(new SpyRun().prompt("hi").peekStdin(), undefined);
+});
+
+test("run: the headless review flags render in order", () => {
+  const argv = new ClaudeRunSettings()
+    .stdinPrompt("diff")
+    .outputFormat("json")
+    .systemPrompt("You review code.")
+    .jsonSchema('{"type":"object"}')
+    .tools()
+    .effort("high")
+    .safeMode()
+    .noSessionPersistence()
+    .strictMcpConfig()
+    .argv();
+  assertEquals(argv, [
+    "claude",
+    "--print",
+    "--output-format",
+    "json",
+    "--system-prompt",
+    "You review code.",
+    "--json-schema",
+    '{"type":"object"}',
+    "--tools",
+    "",
+    "--effort",
+    "high",
+    "--safe-mode",
+    "--no-session-persistence",
+    "--strict-mcp-config",
+  ]);
+});
+
+test("run: tools names are joined with commas", () => {
+  assertEquals(
+    new ClaudeRunSettings().prompt("p").tools("Read", "Grep").argv(),
+    ["claude", "--print", "p", "--tools", "Read,Grep"],
   );
 });
 

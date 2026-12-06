@@ -11,6 +11,7 @@
 
 import type { AnyParameter } from "@zuke/core";
 import type { Effort, Provider, Usage } from "./types.ts";
+import { callClaudeCode, type ToolRunner } from "./claude_code.ts";
 import { AiReviewError } from "./errors.ts";
 import { dig, expectString } from "./json.ts";
 import { retryingFetch, type RetryOptions } from "./retry.ts";
@@ -25,6 +26,7 @@ export const PROVIDER_HOSTS: Record<Provider, string> = {
   claude: "api.anthropic.com",
   openai: "api.openai.com",
   gemini: "generativelanguage.googleapis.com",
+  "claude-code": "api.anthropic.com",
 };
 
 /** Default model per provider, used when `.model(...)` is not set. */
@@ -32,7 +34,24 @@ export const DEFAULT_MODELS: Record<Provider, string> = {
   claude: "claude-opus-5-5",
   openai: "gpt-6-luna",
   gemini: "gemini-3.8-flash",
+  "claude-code": "claude-opus-5-5",
 };
+
+/**
+ * The providers that run a local CLI rather than calling an HTTP API — the ones
+ * a generated workflow must install a CLI for.
+ */
+export const CLI_PROVIDERS: ReadonlySet<Provider> = new Set(["claude-code"]);
+
+/** Where a call is sent: a provider, its resolved key, and the model. */
+export interface Route {
+  /** The provider. */
+  provider: Provider;
+  /** The resolved API key or subscription token. */
+  key: string;
+  /** The model name. */
+  model: string;
+}
 
 /** Options threaded through {@link callProvider}. */
 export interface CallOptions {
@@ -54,6 +73,15 @@ export interface CallOptions {
    * against it, and current Claude models always think.
    */
   maxTokens?: number;
+  /** How a CLI provider's tool is run (test seam; `settings.run()` otherwise). */
+  runTool?: ToolRunner;
+  /**
+   * Where to send the call when the primary one fails — a subscription out of
+   * quota, a CLI that is missing or errors, an API that keeps failing after
+   * its retries. Its answer is returned as the primary's would be, with
+   * {@link ProviderResult.fallback} saying it stood in.
+   */
+  fallback?: Route;
 }
 
 /** A provider's raw text plus the token usage it reported, if any. */
@@ -62,6 +90,11 @@ export interface ProviderResult {
   text: string;
   /** Token counts from the response, when the provider reported them. */
   usage?: Usage;
+  /**
+   * Set when the primary call failed and the fallback route answered: the
+   * route that did, and why the primary failed.
+   */
+  fallback?: { route: Route; reason: string };
 }
 
 /** A finite number, or `undefined` for anything else. */
@@ -135,8 +168,41 @@ async function ensureOk(response: Response, provider: Provider): Promise<void> {
   }
 }
 
-/** POST the prompt to the provider and return its text and token usage. */
+/**
+ * Send the prompt to the provider and return its text and token usage; when
+ * that fails and {@link CallOptions.fallback} names a route, send it there
+ * instead and say so in the result.
+ */
 export async function callProvider(
+  provider: Provider,
+  key: string,
+  model: string,
+  system: string,
+  user: string,
+  options: CallOptions,
+): Promise<ProviderResult> {
+  const fallback = options.fallback;
+  if (fallback === undefined) {
+    return await callOne(provider, key, model, system, user, options);
+  }
+  try {
+    return await callOne(provider, key, model, system, user, options);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    const result = await callOne(
+      fallback.provider,
+      fallback.key,
+      fallback.model,
+      system,
+      user,
+      options,
+    );
+    return { ...result, fallback: { route: fallback, reason } };
+  }
+}
+
+/** Send the prompt to one provider and return its text and token usage. */
+async function callOne(
   provider: Provider,
   key: string,
   model: string,
@@ -149,6 +215,18 @@ export async function callProvider(
   const geminiSchema = options.schema?.gemini ?? ASSESSMENT_GEMINI_SCHEMA;
   const schemaName = options.schemaName ?? "assessment";
   const maxTokens = options.maxTokens ?? 16000;
+  if (provider === "claude-code") {
+    return await callClaudeCode({
+      token: key,
+      model,
+      system,
+      user,
+      schema: jsonSchema,
+      maxTokens,
+      ...(options.effort !== undefined ? { effort: options.effort } : {}),
+      ...(options.runTool !== undefined ? { runTool: options.runTool } : {}),
+    });
+  }
   if (provider === "claude") {
     // `output_config.format` enforces the JSON shape server-side.
     const outputConfig: Record<string, unknown> = {

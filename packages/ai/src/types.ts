@@ -8,8 +8,12 @@
  * @module
  */
 
-/** A supported model provider. */
-export type Provider = "claude" | "openai" | "gemini";
+/**
+ * A supported model provider. `claude`, `openai` and `gemini` call the vendor's
+ * HTTP API with an API key; `claude-code` runs the Claude Code CLI with a
+ * Claude subscription's token (`claude setup-token`) instead of API credits.
+ */
+export type Provider = "claude" | "openai" | "gemini" | "claude-code";
 
 /** The kind of review an assessment performs. */
 export type AssessmentType =

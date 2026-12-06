@@ -42,12 +42,13 @@ import {
   type CiPinResolver,
   type CiPipeline,
   type CiProvider,
+  type CiStep,
   envVarName,
   generateCi,
   ZUKE_ACTION,
 } from "@zuke/core";
 import { REVIEW_PR_ENV } from "./diff.ts";
-import { PROVIDER_HOSTS } from "./provider.ts";
+import { CLI_PROVIDERS, PROVIDER_HOSTS } from "./provider.ts";
 import { REVIEW_COMMENT_ENV } from "./hosts/github.ts";
 import { GITHUB_LOGIN } from "@zuke/gh";
 import {
@@ -122,6 +123,23 @@ const DEFAULT_TARGET = "review";
 
 /** Per-job time cap (matches the original hand-written GitHub workflow). */
 const DEFAULT_TIMEOUT_MINUTES = 15;
+
+/**
+ * The Claude Code CLI release the generated workflow installs for a
+ * `claude-code` reviewer, unless {@link AiReviewWorkflowSpec.claudeCodeVersion}
+ * names another. Pinned, so a workflow regenerated from the same build installs
+ * the same CLI.
+ */
+const CLAUDE_CODE_VERSION = "2.1.337";
+
+/** The npm package the Claude Code CLI is installed from. */
+const CLAUDE_CODE_PACKAGE = "@anthropic-ai/claude-code";
+
+/** The npm registry the CLI install reaches, for a blocking egress policy. */
+const NPM_REGISTRY_ENDPOINT = "registry.npmjs.org:443";
+
+/** A version spec safe to interpolate into the install command. */
+const SAFE_VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]*$/;
 
 /**
  * A comment command safe to quote inside the generated `if:` expression: words
@@ -365,6 +383,15 @@ export interface AiReviewWorkflowSpec {
    */
   allowedEndpoints?: readonly string[];
   /**
+   * The Claude Code CLI release to install when a reviewer — or its fallback —
+   * uses the `claude-code` provider: an npm version of
+   * `@anthropic-ai/claude-code`, such as `"2.1.337"`. Defaults to the release
+   * this version of `@zuke/ai` was tested against. The install step, and the
+   * npm registry under a blocking {@link egress}, are only generated when a
+   * reviewer needs the CLI.
+   */
+  claudeCodeVersion?: string;
+  /**
    * Refine the job that runs the review on demand when a maintainer comments
    * a command on a pull request — any pull request, a fork's included. The
    * job is generated whenever a reviewer takes commands, with that reviewer's
@@ -544,16 +571,26 @@ function reviewerEnv(
   const commentEnvs: string[] = [];
   const providers: Provider[] = [];
   let commentEnabled = false;
-  for (const reviewer of reviewers) {
-    const provider = reviewer.provider_;
+  // A reviewer's fallback is a route like its primary: its provider's host
+  // must be reachable and its key's secret mapped in, or the fallback fails
+  // exactly when it is needed.
+  const routes = reviewers.flatMap((reviewer) => [
+    { provider: reviewer.provider_, key: reviewer.apiKey_ },
+    {
+      provider: reviewer.fallback_?.provider_,
+      key: reviewer.fallback_?.apiKey_,
+    },
+  ]);
+  for (const { provider, key } of routes) {
     if (provider !== undefined && !providers.includes(provider)) {
       providers.push(provider);
     }
-    const key = reviewer.apiKey_;
     if (typeof key === "object") {
       const name = envOf(key);
       if (name !== undefined && !keyEnvs.includes(name)) keyEnvs.push(name);
     }
+  }
+  for (const reviewer of reviewers) {
     if (reviewer.commentEnabled_) {
       commentEnabled = true;
       const token = reviewer.commentToken_;
@@ -599,6 +636,16 @@ class AiReviewWorkflow extends CiFile {
       assertSafeRef(spec.baseBranch, "baseBranch");
     }
     if (spec.target !== undefined) assertSafeRef(spec.target, "target");
+    if (
+      spec.claudeCodeVersion !== undefined &&
+      !SAFE_VERSION.test(spec.claudeCodeVersion)
+    ) {
+      throw new Error(
+        `aiReviewWorkflow: claudeCodeVersion ${
+          JSON.stringify(spec.claudeCodeVersion)
+        } is not an npm version; use one such as "${CLAUDE_CODE_VERSION}".`,
+      );
+    }
     this.#spec = spec;
   }
 
@@ -649,6 +696,27 @@ class AiReviewWorkflow extends CiFile {
   }
 
   /**
+   * The steps that install the CLIs the reviewers run — none unless a
+   * reviewer or its fallback uses a CLI provider. `when` is the `if:` of the
+   * review step they precede, so an install never runs for a review that
+   * will not.
+   */
+  #installSteps(when?: string): CiStep[] {
+    const providers = reviewerEnv(this.#spec.reviewers).providers;
+    if (!providers.some((provider) => CLI_PROVIDERS.has(provider))) return [];
+    const version = this.#spec.claudeCodeVersion ?? CLAUDE_CODE_VERSION;
+    return [{
+      name: "Install the Claude Code CLI",
+      ...(when !== undefined ? { if: when } : {}),
+      run: "npm install --global --no-fund --no-audit " +
+        `${CLAUDE_CODE_PACKAGE}@${version}`,
+      // A failed install must not cost the review: the reviewer then finds no
+      // CLI, and a reviewer with a fallback reviews on it instead.
+      continueOnError: true,
+    }];
+  }
+
+  /**
    * The GitHub jobs' hardening: the policy the spec asks for, and under
    * `"block"` the allow-list — the build's own endpoints first, then each
    * reviewer's provider host, which the generator adds so a policy that
@@ -661,9 +729,16 @@ class AiReviewWorkflow extends CiFile {
       return { egress, action: this.#spec.hardenRunner };
     }
     const allowedEndpoints = [...(this.#spec.allowedEndpoints ?? [])];
-    for (const provider of reviewerEnv(this.#spec.reviewers).providers) {
+    const providers = reviewerEnv(this.#spec.reviewers).providers;
+    for (const provider of providers) {
       const endpoint = `${PROVIDER_HOSTS[provider]}:443`;
       if (!allowedEndpoints.includes(endpoint)) allowedEndpoints.push(endpoint);
+    }
+    if (
+      providers.some((provider) => CLI_PROVIDERS.has(provider)) &&
+      !allowedEndpoints.includes(NPM_REGISTRY_ENDPOINT)
+    ) {
+      allowedEndpoints.push(NPM_REGISTRY_ENDPOINT);
     }
     return { egress, allowedEndpoints, action: this.#spec.hardenRunner };
   }
@@ -807,6 +882,7 @@ class AiReviewWorkflow extends CiFile {
           run: `git fetch --no-tags --depth=1 origin ${baseBranch}`,
         }]
         : []),
+      ...this.#installSteps(),
       {
         name: "AI review with Zuke",
         run: `./zuke ${target}`,
@@ -852,6 +928,9 @@ class AiReviewWorkflow extends CiFile {
       // review applies. So the re-run is only generated when the push job
       // holds every secret the command adds.
       const canRerun = command.secrets.every((name) => name in env);
+      const reviewWhen = canRerun
+        ? `steps.${CALLERS_STEP_ID}.outcome == 'success' && steps.${RERUN_STEP_ID}.outputs.rerun != 'true'`
+        : `steps.${CALLERS_STEP_ID}.outcome == 'success'`;
       jobs.push(this.#githubJob(
         "commandReview",
         "AI review on command",
@@ -890,11 +969,10 @@ class AiReviewWorkflow extends CiFile {
               },
             }]
             : []),
+          ...this.#installSteps(reviewWhen),
           {
             name: "AI review with Zuke",
-            if: canRerun
-              ? `steps.${CALLERS_STEP_ID}.outcome == 'success' && steps.${RERUN_STEP_ID}.outputs.rerun != 'true'`
-              : `steps.${CALLERS_STEP_ID}.outcome == 'success'`,
+            if: reviewWhen,
             run: `./zuke ${target}`,
             env: commandEnv,
           },
@@ -934,7 +1012,10 @@ class AiReviewWorkflow extends CiFile {
         name: "AI review",
         runsOn: REVIEW_IMAGE,
         timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
-        steps: [{ name: "AI review with Zuke", run: `./zuke ${target}` }],
+        steps: [
+          ...this.#installSteps(),
+          { name: "AI review with Zuke", run: `./zuke ${target}` },
+        ],
       }],
     };
   }
@@ -956,7 +1037,10 @@ class AiReviewWorkflow extends CiFile {
         name: "AI review",
         runsOn: REVIEW_IMAGE,
         timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
-        steps: [{ name: "AI review with Zuke", run: `./zuke ${target}` }],
+        steps: [
+          ...this.#installSteps(),
+          { name: "AI review with Zuke", run: `./zuke ${target}` },
+        ],
       }],
     };
   }
@@ -982,7 +1066,10 @@ class AiReviewWorkflow extends CiFile {
         name: "AI review",
         runsOn: "ubuntu-latest",
         timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
-        steps: [{ name: "AI review with Zuke", run: `./zuke ${target}`, env }],
+        steps: [
+          ...this.#installSteps(),
+          { name: "AI review with Zuke", run: `./zuke ${target}`, env },
+        ],
       }],
     };
   }

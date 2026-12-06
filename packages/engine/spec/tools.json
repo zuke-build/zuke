@@ -65404,7 +65404,7 @@
           "setters": [
             {
               "name": "prompt",
-              "doc": "The prompt to run non-interactively. Required.",
+              "doc": "The prompt to run non-interactively, as the `--print` argument. One of\nthis or stdinPrompt is required.",
               "params": [
                 {
                   "name": "text",
@@ -65718,6 +65718,137 @@
             {
               "name": "verbose",
               "doc": "Emit verbose logging (`--verbose`).",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "stdinPrompt",
+              "doc": "Send the prompt on standard input instead of as an argument — `claude\n--print` with no prompt operand reads it from stdin. For a prompt too\nlarge for a command line, or one that should not appear in the process\ntable. Takes precedence over prompt.",
+              "params": [
+                {
+                  "name": "text",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "systemPrompt",
+              "doc": "Replace the default system prompt entirely (`--system-prompt`).",
+              "params": [
+                {
+                  "name": "text",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "jsonSchema",
+              "doc": "Validate the final answer against a JSON Schema, given as JSON text\n(`--json-schema`). With `outputFormat(\"json\")` the validated value is the\nresult's `structured_output` field.",
+              "params": [
+                {
+                  "name": "schema",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "tools",
+              "doc": "The built-in tools to make available (`--tools`). Called with no names it\nrenders `--tools \"\"`, which makes none available.",
+              "params": [
+                {
+                  "name": "names",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": true,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "effort",
+              "doc": "The effort level for the session (`--effort`).",
+              "params": [
+                {
+                  "name": "level",
+                  "type": {
+                    "kind": "union",
+                    "members": [
+                      {
+                        "kind": "literal",
+                        "value": "low"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "medium"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "high"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "xhigh"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "max"
+                      }
+                    ]
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "safeMode",
+              "doc": "Start with every customization — CLAUDE.md, skills, plugins, hooks, MCP\nservers, custom agents — disabled (`--safe-mode`). Unlike `--bare`,\nsubscription (OAuth) authentication keeps working.",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "noSessionPersistence",
+              "doc": "Don't save the session to disk (`--no-session-persistence`).",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "strictMcpConfig",
+              "doc": "Only use MCP servers from `--mcp-config` (`--strict-mcp-config`).",
               "params": [],
               "returns": {
                 "kind": "self"
@@ -68342,6 +68473,82 @@
       ],
       "settings": [
         {
+          "name": "FallbackSettings",
+          "doc": "Settings for a reviewer's fallback, configured through\n`Reviewer.fallback((f) => …)`. `.provider(...)` and `.apiKey(...)` are\nrequired for the fallback to be used; the model defaults to the provider's\nrecommended one.",
+          "extends": null,
+          "setters": [
+            {
+              "name": "provider",
+              "doc": "Set the fallback's provider.",
+              "params": [
+                {
+                  "name": "provider",
+                  "type": {
+                    "kind": "union",
+                    "members": [
+                      {
+                        "kind": "literal",
+                        "value": "claude"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "openai"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "gemini"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "claude-code"
+                      }
+                    ]
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "apiKey",
+              "doc": "Set the fallback's key, from a secret parameter or a literal string.",
+              "params": [
+                {
+                  "name": "apiKey",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "model",
+              "doc": "Override the fallback's model (default: the provider's recommended).",
+              "params": [
+                {
+                  "name": "model",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            }
+          ]
+        },
+        {
           "name": "DiffSettings",
           "doc": "Fluent diff source configuration passed to \"./reviewer.ts\".Reviewer.diff.",
           "extends": null,
@@ -68586,6 +68793,10 @@
                       {
                         "kind": "literal",
                         "value": "gemini"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "claude-code"
                       }
                     ]
                   },
@@ -68622,6 +68833,24 @@
                   "name": "model",
                   "type": {
                     "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "fallback",
+              "doc": "Where to send the review when the primary provider cannot: its key is\nmissing, or its call fails — a subscription out of quota, a CLI that is\nmissing or errors, an API still failing after its retries. Every call of\nthe review (the assessment, verify, adjudication, the reworded-finding\ncheck) falls back the same way, and the report says when one did, and\nwhy, so a stand-in review is never mistaken for the primary's.\n\n```ts\nr.provider(\"claude-code\").apiKey(this.claudeToken)\n  .fallback((f) => f.provider(\"openai\").apiKey(this.openaiKey));\n```\n\nPairs with `claude-code`: a subscription's usage limit is a failure an API\nkey does not share. With `.skipIfKeyMissing()`, the review skips only when\nneither key is set.",
+              "params": [
+                {
+                  "name": "configure",
+                  "type": {
+                    "kind": "configure",
+                    "settings": "FallbackSettings"
                   },
                   "rest": false,
                   "optional": false

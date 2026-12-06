@@ -312,6 +312,17 @@ class ZukeBuild extends Build {
     .secret()
     .env("OPENAI_API_KEY");
 
+  // The Claude subscription token (`claude setup-token`, repository secret
+  // CLAUDE_CODE_OAUTH_TOKEN) the two reviewers run on through the Claude Code
+  // CLI, so a review spends the subscription rather than API credits. When it
+  // is absent, or a subscription call fails (its usage limit, say), each
+  // reviewer falls back to OpenAI on `openaiKey`, and its report says so.
+  claudeCodeToken = parameter(
+    "Claude subscription token (claude setup-token) for the AI reviews",
+  )
+    .secret()
+    .env("CLAUDE_CODE_OAUTH_TOKEN");
+
   // One budget shared by everything that spends that key in a run: the lint
   // fixer below and both reviewers further down. It is a runaway guard, not a
   // throttle — 500k tokens is far above what a normal run costs (a review is a
@@ -1378,19 +1389,25 @@ class ZukeBuild extends Build {
       );
     });
 
-  // Dogfood @zuke/ai: two reviewers gate the `review` target — an OpenAI
-  // security scan and an OpenAI code-quality review. The key is an org secret
-  // (OPENAI_API_KEY) available in Actions; `skipIfKeyMissing()` skips a review
-  // (announcing it on the console and in the summary) when its key is absent,
-  // e.g. on local runs. `onError("warn")` keeps an API hiccup from breaking
-  // the build, and each assessment lands in the job summary and as a PR
-  // comment. The `openaiKey` parameter is declared above, beside the `lint`
-  // target that shares it.
+  // Dogfood @zuke/ai: two reviewers gate the `review` target — a security
+  // scan and a code-quality review, both on the Claude subscription
+  // (CLAUDE_CODE_OAUTH_TOKEN) with OpenAI (OPENAI_API_KEY) as the fallback.
+  // `skipIfKeyMissing()` skips a review (announcing it on the console and in
+  // the summary) only when neither key is set, e.g. on local runs.
+  // `onError("warn")` keeps an API hiccup from breaking the build, and each
+  // assessment lands in the job summary and as a PR comment. Both parameters
+  // are declared above, beside the `lint` target that shares `openaiKey`.
   securityReview = securityReviewer((r) =>
     r
-      .provider("openai")
-      .model("gpt-6.1-sol")
-      .apiKey(this.openaiKey)
+      // On the Claude subscription, through the Claude Code CLI; the default
+      // model is Claude Opus 5.5. OpenAI, which reviewed alone before, stands
+      // in when the subscription cannot — so a review is never lost to it.
+      .provider("claude-code")
+      .apiKey(this.claudeCodeToken)
+      .effort("high")
+      .fallback((f) =>
+        f.provider("openai").model("gpt-6.1-sol").apiKey(this.openaiKey)
+      )
       .budget(this.aiBudget)
       .skipIfKeyMissing()
       // A fresh PR comment per run: earlier assessments — and their finding
@@ -1609,14 +1626,17 @@ class ZukeBuild extends Build {
   );
 
   // A second reviewer gating the same target: a general code-quality review
-  // with explicit criteria rather than a security scan. It runs on OpenAI like
-  // the security review (Gemini proved flaky here — frequent 503s), sharing
-  // the same `openaiKey`.
+  // with explicit criteria rather than a security scan. It runs like the
+  // security review — the Claude subscription first, OpenAI as the fallback
+  // (Gemini proved flaky here — frequent 503s).
   generalReview = genericReviewer((r) =>
     r
-      .provider("openai")
-      .model("gpt-6.1-sol")
-      .apiKey(this.openaiKey)
+      .provider("claude-code")
+      .apiKey(this.claudeCodeToken)
+      .effort("high")
+      .fallback((f) =>
+        f.provider("openai").model("gpt-6.1-sol").apiKey(this.openaiKey)
+      )
       .budget(this.aiBudget)
       .skipIfKeyMissing()
       // Separate comments from the security review (keyed by reviewer name),

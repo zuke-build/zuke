@@ -94,7 +94,8 @@ class ClaudeRunSettings extends ToolSettings
   override protected defaultTool(): string
     The underlying executable: `claude`.
   prompt(text: string): this
-    The prompt to run non-interactively. Required.
+    The prompt to run non-interactively, as the `--print` argument. One of
+    this or {@link stdinPrompt} is required.
   model(id: string): this
     Pin the model by name or alias, e.g. `model("sonnet")` (`--model`).
   fallbackModel(id: string): this
@@ -129,6 +130,31 @@ class ClaudeRunSettings extends ToolSettings
     Resume a conversation, optionally by session id (`--resume`).
   verbose(): this
     Emit verbose logging (`--verbose`).
+  stdinPrompt(text: string): this
+    Send the prompt on standard input instead of as an argument — `claude --print` with no prompt operand reads it from stdin. For a prompt too
+    large for a command line, or one that should not appear in the process
+    table. Takes precedence over {@link prompt}.
+  systemPrompt(text: string): this
+    Replace the default system prompt entirely (`--system-prompt`).
+  jsonSchema(schema: string): this
+    Validate the final answer against a JSON Schema, given as JSON text
+    (`--json-schema`). With `outputFormat("json")` the validated value is the
+    result's `structured_output` field.
+  tools(...names: string[]): this
+    The built-in tools to make available (`--tools`). Called with no names it
+    renders `--tools ""`, which makes none available.
+  effort(level: ClaudeEffort): this
+    The effort level for the session (`--effort`).
+  safeMode(): this
+    Start with every customization — CLAUDE.md, skills, plugins, hooks, MCP
+    servers, custom agents — disabled (`--safe-mode`). Unlike `--bare`,
+    subscription (OAuth) authentication keeps working.
+  noSessionPersistence(): this
+    Don't save the session to disk (`--no-session-persistence`).
+  strictMcpConfig(): this
+    Only use MCP servers from `--mcp-config` (`--strict-mcp-config`).
+  override protected stdinInput(): string | undefined
+    The prompt set with {@link stdinPrompt}, written to the CLI's stdin.
   override protected buildArgs(): string[]
     Assemble the `claude --print` argv.
 
@@ -151,6 +177,9 @@ interface ClaudeTasksApi
     Manage configuration (`claude config …`).
   update(configure?: Configure<ClaudeUpdateSettings>): Promise<CommandOutput>
     Self-update the CLI (`claude update`).
+
+type ClaudeEffort = "low" | "medium" | "high" | "xhigh" | "max"
+  Effort level for a run (`--effort`).
 
 type ClaudeInputFormat = "text" | "stream-json"
   Input format for a headless `claude --print` run (`--input-format`).

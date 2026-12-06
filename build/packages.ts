@@ -132,8 +132,9 @@ export const PACKAGE_DEPENDENCIES: Readonly<
   // The `zuke` command: its console output and its GitHub setup steps.
   cli: ["console", "gh"],
   // The AI reviewer: its pull-request comments, reactions and the commenter
-  // check go through GhTasks instead of a REST client of its own.
-  ai: ["gh"],
+  // check go through GhTasks instead of a REST client of its own, and the
+  // `claude-code` provider runs the Claude Code CLI through ClaudeTasks.
+  ai: ["gh", "claude"],
   // The Homebrew tap publisher: it writes the formula into the tap through
   // GhTasks.createOrUpdateFile, so there is one GitHub transport, not two.
   homebrew: ["gh"],
