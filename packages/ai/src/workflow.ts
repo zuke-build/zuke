@@ -730,18 +730,18 @@ class AiReviewWorkflow extends CiFile {
     if (egress !== "block") {
       return { egress, action: this.#spec.hardenRunner };
     }
-    const allowedEndpoints = [...(this.#spec.allowedEndpoints ?? [])];
     const providers = reviewerEnv(this.#spec.reviewers).providers;
-    for (const provider of providers) {
-      const endpoint = `${PROVIDER_HOSTS[provider]}:443`;
-      if (!allowedEndpoints.includes(endpoint)) allowedEndpoints.push(endpoint);
-    }
-    if (
-      providers.some((provider) => CLI_PROVIDERS.has(provider)) &&
-      !allowedEndpoints.includes(NPM_REGISTRY_ENDPOINT)
-    ) {
-      allowedEndpoints.push(NPM_REGISTRY_ENDPOINT);
-    }
+    // A Set keeps the first occurrence of each, so the order is the build's
+    // own endpoints, then the providers', then the CLI's registry.
+    const allowedEndpoints = [
+      ...new Set([
+        ...(this.#spec.allowedEndpoints ?? []),
+        ...providers.map((provider) => `${PROVIDER_HOSTS[provider]}:443`),
+        ...(providers.some((provider) => CLI_PROVIDERS.has(provider))
+          ? [NPM_REGISTRY_ENDPOINT]
+          : []),
+      ]),
+    ];
     return { egress, allowedEndpoints, action: this.#spec.hardenRunner };
   }
 

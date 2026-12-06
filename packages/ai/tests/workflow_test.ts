@@ -1132,7 +1132,7 @@ test("no CLI provider, no install step and no npm endpoint", () => {
     (r, keys) => r.provider("openai").apiKey(keys.openai),
   );
   assertEquals(yaml.includes("Install the Claude Code CLI"), false);
-  assertEquals(yaml.includes("registry.npmjs.org"), false);
+  assertEquals(yaml.split("registry.npmjs.org").length, 1);
 });
 
 test("every host installs the CLI ahead of the review", () => {
