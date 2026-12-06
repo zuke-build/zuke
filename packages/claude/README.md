@@ -153,6 +153,10 @@ class ClaudeRunSettings extends ToolSettings
     Don't save the session to disk (`--no-session-persistence`).
   strictMcpConfig(): this
     Only use MCP servers from `--mcp-config` (`--strict-mcp-config`).
+  settingSources(...sources: ClaudeSettingSource[]): this
+    The setting sources to load (`--setting-sources`). Called with none it
+    renders `--setting-sources ""`, which loads no user, project or local
+    settings file.
   override protected stdinInput(): string | undefined
     The prompt set with {@link stdinPrompt}, written to the CLI's stdin.
   override protected buildArgs(): string[]
@@ -189,6 +193,9 @@ type ClaudeOutputFormat = "text" | "json" | "stream-json"
 
 type ClaudePermissionMode = "default" | "acceptEdits" | "bypassPermissions" | "plan"
   Permission mode for a run (`--permission-mode`).
+
+type ClaudeSettingSource = "user" | "project" | "local"
+  A settings file the CLI can load (`--setting-sources`).
 ````
 
 </details>

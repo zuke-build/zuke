@@ -70,6 +70,7 @@ test("run: the headless review flags render in order", () => {
     .safeMode()
     .noSessionPersistence()
     .strictMcpConfig()
+    .settingSources()
     .argv();
   assertEquals(argv, [
     "claude",
@@ -87,7 +88,17 @@ test("run: the headless review flags render in order", () => {
     "--safe-mode",
     "--no-session-persistence",
     "--strict-mcp-config",
+    "--setting-sources",
+    "",
   ]);
+});
+
+test("run: setting sources are joined with commas", () => {
+  assertEquals(
+    new ClaudeRunSettings().prompt("p").settingSources("user", "project")
+      .argv(),
+    ["claude", "--print", "p", "--setting-sources", "user,project"],
+  );
 });
 
 test("run: tools names are joined with commas", () => {

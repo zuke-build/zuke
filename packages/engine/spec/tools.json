@@ -65853,6 +65853,37 @@
               "returns": {
                 "kind": "self"
               }
+            },
+            {
+              "name": "settingSources",
+              "doc": "The setting sources to load (`--setting-sources`). Called with none it\nrenders `--setting-sources \"\"`, which loads no user, project or local\nsettings file.",
+              "params": [
+                {
+                  "name": "sources",
+                  "type": {
+                    "kind": "union",
+                    "members": [
+                      {
+                        "kind": "literal",
+                        "value": "user"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "project"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "local"
+                      }
+                    ]
+                  },
+                  "rest": true,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
             }
           ]
         },

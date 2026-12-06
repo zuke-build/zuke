@@ -54,10 +54,10 @@ assessment JSON shape is enforced **server-side** via each provider's
 structured-output mode (Claude `output_config.format`, OpenAI strict
 `json_schema`, Gemini `responseSchema`), not merely requested in the prompt.
 
-`"claude-code"` reviews on a **Claude subscription** instead of API credits:
-its key is the token `claude setup-token` prints (`CLAUDE_CODE_OAUTH_TOKEN`),
-and it runs the Claude Code CLI (`claude --print`) with the reviewer's own
-system prompt, the same JSON schema (`--json-schema`), no tools, and none of the
+`"claude-code"` reviews on a **Claude subscription** instead of API credits: its
+key is the token `claude setup-token` prints (`CLAUDE_CODE_OAUTH_TOKEN`), and it
+runs the Claude Code CLI (`claude --print`) with the reviewer's own system
+prompt, the same JSON schema (`--json-schema`), no tools, and none of the
 checkout's customizations (`--safe-mode`). `aiReviewWorkflow` installs the
 pinned CLI for it. Pair it with `.fallback((f) => f.provider("openai")
 .apiKey(key))`, so a usage limit or a missing token moves the review to an API

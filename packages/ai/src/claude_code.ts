@@ -24,11 +24,13 @@
  */
 
 import { ClaudeRunSettings } from "@zuke/claude";
-import type { CommandOutput } from "@zuke/core/shell";
+import { type CommandOutput, CommandTimeoutError } from "@zuke/core/shell";
 import type { ToolSettings } from "@zuke/core/tooling";
 import { AiReviewError } from "./errors.ts";
 import { dig } from "./json.ts";
+import { firstLine } from "./text.ts";
 import type { Effort, Usage } from "./types.ts";
+import { buildUsage, num } from "./usage.ts";
 
 /**
  * Runs a configured tool and returns its output: `settings.run()` in
@@ -57,11 +59,11 @@ export interface ClaudeCodeCall {
 }
 
 /**
- * Kill a CLI call that outlives this: a review that hangs is a failed one. The
+ * Kill a CLI call that outlives this: a call that hangs is a failed one. The
  * CLI does not exit on a rejected token — it waits for a rotated one — so this
  * is also what turns a revoked subscription token into a failure the fallback
- * can answer. Eight minutes leaves a fallback review room inside the generated
- * workflow's fifteen-minute job.
+ * can answer. The limit is per call; the reviewer pays it at most once per
+ * review, because after a failure the rest of the review goes to the fallback.
  */
 const CLI_TIMEOUT_MS = 8 * 60 * 1000;
 
@@ -85,13 +87,6 @@ function cliEnv(token: string, maxTokens: number): Record<string, string> {
   };
 }
 
-/** A finite number, or `undefined` for anything else. */
-function count(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value)
-    ? value
-    : undefined;
-}
-
 /**
  * The call's token usage. Input counts the cached and cache-written tokens
  * too: they are all input the model read, and leaving them out would make a
@@ -99,30 +94,15 @@ function count(value: unknown): number | undefined {
  */
 function readUsage(data: unknown): Usage | undefined {
   const input = [
-    count(dig(data, "usage", "input_tokens")),
-    count(dig(data, "usage", "cache_creation_input_tokens")),
-    count(dig(data, "usage", "cache_read_input_tokens")),
+    num(dig(data, "usage", "input_tokens")),
+    num(dig(data, "usage", "cache_creation_input_tokens")),
+    num(dig(data, "usage", "cache_read_input_tokens")),
   ].filter((n) => n !== undefined);
-  const output = count(dig(data, "usage", "output_tokens"));
-  if (input.length === 0 && output === undefined) return undefined;
-  const inputTokens = input.length > 0
-    ? input.reduce((a, b) => a + b, 0)
-    : undefined;
-  return {
-    ...(inputTokens !== undefined ? { inputTokens } : {}),
-    ...(output !== undefined ? { outputTokens: output } : {}),
-    ...(inputTokens !== undefined && output !== undefined
-      ? { totalTokens: inputTokens + output }
-      : {}),
-  };
-}
-
-/** The first line of `text`, capped, for an error message. */
-function snippet(text: string): string {
-  const line = text.trim().split("\n")[0] ?? "";
-  return line.length > ERROR_SNIPPET
-    ? `${line.slice(0, ERROR_SNIPPET)}…`
-    : line;
+  return buildUsage(
+    input.length > 0 ? input.reduce((a, b) => a + b, 0) : undefined,
+    num(dig(data, "usage", "output_tokens")),
+    undefined,
+  );
 }
 
 /** Parse the CLI's stdout as JSON, or `undefined` when it is not. */
@@ -138,12 +118,35 @@ function parseJson(text: string): unknown {
 function failureReason(output: CommandOutput, data: unknown): string {
   const result = dig(data, "result");
   if (typeof result === "string" && result.trim() !== "") {
-    return snippet(result);
+    return firstLine(result, ERROR_SNIPPET);
   }
   const subtype = dig(data, "subtype");
   if (typeof subtype === "string") return subtype;
-  const stderr = snippet(output.stderr);
+  const stderr = firstLine(output.stderr, ERROR_SNIPPET);
   return stderr !== "" ? stderr : `exit ${output.code}`;
+}
+
+/**
+ * Run the CLI, turning a timeout into a short error. The timeout's own message
+ * quotes the whole command line — the reviewer's system prompt and schema —
+ * and the error reaches the report as the fallback's reason.
+ */
+async function run(
+  runTool: ToolRunner,
+  settings: ClaudeRunSettings,
+): Promise<CommandOutput> {
+  try {
+    return await runTool(settings);
+  } catch (error) {
+    if (error instanceof CommandTimeoutError) {
+      throw new AiReviewError(
+        `claude-code CLI error: no answer within ${
+          CLI_TIMEOUT_MS / 60_000
+        } minutes`,
+      );
+    }
+    throw error;
+  }
 }
 
 /**
@@ -162,6 +165,9 @@ export async function callClaudeCode(
     .model(call.model)
     .tools()
     .safeMode()
+    // No user, project or local settings: a checkout's .claude/settings.json
+    // cannot set the CLI's env, an apiKeyHelper, or permissions for the call.
+    .settingSources()
     .strictMcpConfig()
     .noSessionPersistence()
     .env(cliEnv(call.token, call.maxTokens))
@@ -169,7 +175,7 @@ export async function callClaudeCode(
     .noThrow()
     .killAfter(CLI_TIMEOUT_MS);
   if (call.effort !== undefined) settings.effort(call.effort);
-  const output = await (call.runTool ?? ((s) => s.run()))(settings);
+  const output = await run(call.runTool ?? ((s) => s.run()), settings);
   const data = parseJson(output.stdout);
   if (output.code !== 0 || dig(data, "is_error") === true) {
     throw new AiReviewError(

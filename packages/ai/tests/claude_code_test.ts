@@ -12,7 +12,7 @@
  */
 
 import { EnvTasks } from "@zuke/core";
-import { CommandOutput } from "@zuke/core/shell";
+import { CommandOutput, CommandTimeoutError } from "@zuke/core/shell";
 import type { ToolSettings } from "@zuke/core/tooling";
 import { test } from "../../../tests/_testing.ts";
 import { assertEquals, assertRejects } from "../../../tests/_assert.ts";
@@ -123,6 +123,8 @@ test("claude-code: the call is the locked-down headless review", async () => {
   assertEquals(argv.includes("--safe-mode"), true);
   assertEquals(argv.includes("--strict-mcp-config"), true);
   assertEquals(argv.includes("--no-session-persistence"), true);
+  // No user, project or local settings from the checkout.
+  assertEquals(flagValue(argv, "--setting-sources"), "");
   // `--bare` would turn subscription auth off.
   assertEquals(argv.includes("--bare"), false);
 });
@@ -310,6 +312,57 @@ test("callProvider passes a non-Error failure's text as the reason", async () =>
   assertEquals(result.fallback?.reason, "plain string failure");
 });
 
+test("claude-code: a timed-out CLI fails briefly, without its command line", async () => {
+  const run: ToolRunner = () =>
+    Promise.reject(
+      new CommandTimeoutError("claude --system-prompt SECRET-PROMPT", 480000),
+    );
+  const error = await assertRejects(
+    () => callClaudeCode({ ...CALL, runTool: run }),
+    AiReviewError,
+    "claude-code CLI error: no answer within 8 minutes",
+  );
+  assertEquals(error.message.includes("SECRET-PROMPT"), false);
+});
+
+test("callProvider names both failures when the fallback fails too", async () => {
+  const cli = fakeCli([new CommandOutput(1, "", "usage limit")]);
+  const fetch: typeof globalThis.fetch = () =>
+    Promise.resolve(new Response("nope", { status: 401 }));
+  const error = await assertRejects(
+    () =>
+      callProvider("claude-code", TOKEN, "opus", "s", "u", {
+        runTool: cli.run,
+        fetch,
+        fallback: { provider: "openai", key: "sk-openai", model: "gpt-x" },
+      }),
+    AiReviewError,
+    "claude-code failed (claude-code CLI error: usage limit); the fallback openai failed too:",
+  );
+  assertEquals(error.message.includes("401"), true);
+});
+
+test("callProvider passes a non-Error fallback failure's text through", async () => {
+  // A CLI fallback can reject with anything its runner throws.
+  let calls = 0;
+  const run: ToolRunner = () => {
+    calls++;
+    return calls === 1
+      ? Promise.resolve(new CommandOutput(1, "", "usage limit"))
+      : Promise.reject("offline");
+  };
+  await assertRejects(
+    () =>
+      callProvider("claude-code", TOKEN, "opus", "s", "u", {
+        runTool: run,
+        fallback: { provider: "claude-code", key: "other", model: "sonnet" },
+      }),
+    AiReviewError,
+    "the fallback claude-code failed too: offline",
+  );
+  assertEquals(calls, 2);
+});
+
 test("callProvider without a fallback lets the failure through", async () => {
   const cli = fakeCli([new CommandOutput(1, "", "boom")]);
   await assertRejects(
@@ -401,6 +454,22 @@ test("a failed subscription review falls back, and the report says so", async ()
     ),
     true,
   );
+});
+
+test("a fallback note keeps only the first line of the primary's failure", async () => {
+  const cli = fakeCli([new Error("first line\nsecond line with detail")]);
+  const { fetch } = countingFetch(openai(PASS));
+  const lines = await quietly(() =>
+    securityReviewer((r) =>
+      r.provider("claude-code").apiKey(TOKEN)
+        .fallback((f) => f.provider("openai").apiKey("sk-openai"))
+        .diff((d) => d.text(DIFF))
+        .runTool(cli.run).fetch(fetch)
+    ).validate(noRedactionContext("t"))
+  );
+  const note = lines.find((l) => l.includes("did not review"));
+  assertEquals(note?.includes("first line"), true);
+  assertEquals(lines.some((l) => l.includes("second line")), false);
 });
 
 test("after one fallback, the rest of the review skips the failing primary", async () => {

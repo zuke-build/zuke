@@ -1057,7 +1057,8 @@ test("a claude-code reviewer gets the pinned CLI installed before its review", (
     assertStringIncludes(
       job,
       "npm install --global --no-fund --no-audit " +
-        "@anthropic-ai/claude-code@2.1.337\n        continue-on-error: true\n" +
+        '@anthropic-ai/claude-code@2.1.337 || echo \\"Claude Code CLI install ' +
+        'failed; a reviewer with a fallback uses it\\""\n' +
         "      - name: AI review with Zuke",
     );
   }
@@ -1140,5 +1141,11 @@ test("every host installs the CLI ahead of the review", () => {
     const install = yaml.indexOf("@anthropic-ai/claude-code@2.1.337");
     assertEquals(install > -1, true);
     assertEquals(install < yaml.indexOf("./zuke review"), true);
+    // GitLab and Bitbucket join the steps into one script and Azure skips the
+    // steps after a failed one, so the install command itself never fails.
+    assertStringIncludes(
+      yaml,
+      "@anthropic-ai/claude-code@2.1.337 || echo ",
+    );
   }
 });

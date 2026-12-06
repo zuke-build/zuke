@@ -49,6 +49,9 @@ export type ClaudeInputFormat = "text" | "stream-json";
 /** Effort level for a run (`--effort`). */
 export type ClaudeEffort = "low" | "medium" | "high" | "xhigh" | "max";
 
+/** A settings file the CLI can load (`--setting-sources`). */
+export type ClaudeSettingSource = "user" | "project" | "local";
+
 /** Permission mode for a run (`--permission-mode`). */
 export type ClaudePermissionMode =
   | "default"
@@ -88,6 +91,7 @@ export class ClaudeRunSettings extends ToolSettings {
   #safeMode = false;
   #noSessionPersistence = false;
   #strictMcpConfig = false;
+  #settingSources?: ClaudeSettingSource[];
 
   /** The underlying executable: `claude`. */
   protected override defaultTool(): string {
@@ -270,6 +274,16 @@ export class ClaudeRunSettings extends ToolSettings {
     return this;
   }
 
+  /**
+   * The setting sources to load (`--setting-sources`). Called with none it
+   * renders `--setting-sources ""`, which loads no user, project or local
+   * settings file.
+   */
+  settingSources(...sources: ClaudeSettingSource[]): this {
+    this.#settingSources = sources;
+    return this;
+  }
+
   /** The prompt set with {@link stdinPrompt}, written to the CLI's stdin. */
   protected override stdinInput(): string | undefined {
     return this.#stdinPrompt;
@@ -339,6 +353,9 @@ export class ClaudeRunSettings extends ToolSettings {
     if (this.#safeMode) argv.push("--safe-mode");
     if (this.#noSessionPersistence) argv.push("--no-session-persistence");
     if (this.#strictMcpConfig) argv.push("--strict-mcp-config");
+    if (this.#settingSources !== undefined) {
+      argv.push("--setting-sources", this.#settingSources.join(","));
+    }
     return argv;
   }
 }

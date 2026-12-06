@@ -50,6 +50,7 @@ import {
 } from "./provider.ts";
 import type { ToolRunner } from "./claude_code.ts";
 import { FallbackSettings, resolveFallback } from "./fallback.ts";
+import { firstLine } from "./text.ts";
 import { type BudgetExhausted, cachedCall, type CachedResult } from "./call.ts";
 import { emptyAssessment, parseAssessment } from "./assessment.ts";
 import {
@@ -180,7 +181,7 @@ function fallbackNote(
   primary: Provider,
   used: { route: Route; reason: string },
 ): string {
-  return `${primary} did not review (${used.reason}); ` +
+  return `${primary} did not review (${firstLine(used.reason, 300)}); ` +
     `${used.route.provider}/${used.route.model} reviewed instead.`;
 }
 

@@ -72,33 +72,35 @@ review = securityReviewer((r) =>
 );
 ```
 
-That token is for Claude Code itself, not for the Messages API, so this
-provider runs the Claude Code CLI (`claude --print`) rather than calling the
-API. The call is the same review the HTTP providers make: `--system-prompt`
-replaces Claude Code's own system prompt with the reviewer's, `--json-schema`
-enforces the same schema, `--tools ""` leaves the model no tools, and
-`--safe-mode` loads none of the checkout's CLAUDE.md, hooks, skills, plugins or
-MCP servers, so a pull request cannot reach the reviewer through the repository
-it changes. The diff goes on the CLI's stdin and the token in its environment,
-never on the command line. An `ANTHROPIC_API_KEY` in the job is blanked for the
-call, so it cannot turn a subscription review into an API-billed one. The CLI
-must be installed; `aiReviewWorkflow` installs a pinned release for a reviewer
-that needs it (see `claudeCodeVersion`).
+That token is for Claude Code itself, not for the Messages API, so this provider
+runs the Claude Code CLI (`claude --print`) rather than calling the API. The
+call is the same review the HTTP providers make: `--system-prompt` replaces
+Claude Code's own system prompt with the reviewer's, `--json-schema` enforces
+the same schema, `--tools ""` leaves the model no tools, and `--safe-mode` loads
+none of the checkout's CLAUDE.md, hooks, skills, plugins or MCP servers, so a
+pull request cannot reach the reviewer through the repository it changes. The
+diff goes on the CLI's stdin and the token in its environment, never on the
+command line. An `ANTHROPIC_API_KEY` in the job is blanked for the call, so it
+cannot turn a subscription review into an API-billed one. The CLI must be
+installed; `aiReviewWorkflow` installs a pinned release for a reviewer that
+needs it (see `claudeCodeVersion`).
 
 Reviews count against the subscription's usage limits, and a call that hits one
 fails. Give such a reviewer a fallback.
 
 ### Falling back to another provider
 
-`.fallback((f) => f.provider(...).apiKey(...).model(...))` names where the review
-goes when its primary provider cannot answer: its key is missing, or a call
-fails (a usage limit, a CLI that is missing or errors, an API still failing
+`.fallback((f) => f.provider(...).apiKey(...).model(...))` names where the
+review goes when its primary provider cannot answer: its key is missing, or a
+call fails (a usage limit, a CLI that is missing or errors, an API still failing
 after its retries). Every call of the review falls back the same way. After the
 first fallback, the rest of the review goes to the fallback directly, so a
 primary that fails slowly costs its wait once. The report names the provider
 that did the review and the reason, so a stand-in review is never mistaken for
-the primary's. A fallback's answer is not cached, so the next run tries the
-primary again.
+the primary's. When the fallback answered for a primary call that failed, the
+answer is not cached, so the next run tries the primary again. When the
+primary's key is missing, the fallback is the route for the whole review, and
+its answers are cached under its own provider and model, as any review's are.
 
 ```ts
 r.provider("claude-code").apiKey(this.claudeToken)

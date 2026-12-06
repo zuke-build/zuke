@@ -16,6 +16,7 @@ import { AiReviewError } from "./errors.ts";
 import { dig, expectString } from "./json.ts";
 import { retryingFetch, type RetryOptions } from "./retry.ts";
 import { ASSESSMENT_GEMINI_SCHEMA, ASSESSMENT_JSON_SCHEMA } from "./schema.ts";
+import { buildUsage, num } from "./usage.ts";
 
 /**
  * The API host each provider is reached at — the one place the endpoints are
@@ -97,37 +98,6 @@ export interface ProviderResult {
   fallback?: { route: Route; reason: string };
 }
 
-/** A finite number, or `undefined` for anything else. */
-function num(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value)
-    ? value
-    : undefined;
-}
-
-/**
- * Assemble a {@link Usage} from input/output/total counts, deriving the total
- * from input + output when the provider omits it. Returns `undefined` when no
- * count is present so callers can tell "not reported" from "zero".
- */
-function buildUsage(
-  input: number | undefined,
-  output: number | undefined,
-  total: number | undefined,
-): Usage | undefined {
-  const resolvedTotal = total ??
-    (input !== undefined && output !== undefined ? input + output : undefined);
-  if (
-    input === undefined && output === undefined && resolvedTotal === undefined
-  ) {
-    return undefined;
-  }
-  return {
-    ...(input !== undefined ? { inputTokens: input } : {}),
-    ...(output !== undefined ? { outputTokens: output } : {}),
-    ...(resolvedTotal !== undefined ? { totalTokens: resolvedTotal } : {}),
-  };
-}
-
 /** Read the token usage from a provider response, normalising field names. */
 function readUsage(data: unknown, provider: Provider): Usage | undefined {
   if (provider === "claude") {
@@ -189,15 +159,26 @@ export async function callProvider(
     return await callOne(provider, key, model, system, user, options);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    const result = await callOne(
-      fallback.provider,
-      fallback.key,
-      fallback.model,
-      system,
-      user,
-      options,
-    );
-    return { ...result, fallback: { route: fallback, reason } };
+    try {
+      const result = await callOne(
+        fallback.provider,
+        fallback.key,
+        fallback.model,
+        system,
+        user,
+        options,
+      );
+      return { ...result, fallback: { route: fallback, reason } };
+    } catch (fallbackError) {
+      // Both failed: say why each did, not only the fallback's half.
+      const second = fallbackError instanceof Error
+        ? fallbackError.message
+        : String(fallbackError);
+      throw new AiReviewError(
+        `${provider} failed (${reason}); the fallback ${fallback.provider} ` +
+          `failed too: ${second}`,
+      );
+    }
   }
 }
 

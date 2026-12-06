@@ -708,11 +708,13 @@ class AiReviewWorkflow extends CiFile {
     return [{
       name: "Install the Claude Code CLI",
       ...(when !== undefined ? { if: when } : {}),
-      run: "npm install --global --no-fund --no-audit " +
-        `${CLAUDE_CODE_PACKAGE}@${version}`,
       // A failed install must not cost the review: the reviewer then finds no
-      // CLI, and a reviewer with a fallback reviews on it instead.
-      continueOnError: true,
+      // CLI, and a reviewer with a fallback reviews on it instead. The command
+      // itself succeeds, because GitLab and Bitbucket join a job's steps into
+      // one script and Azure skips the steps after a failed one.
+      run: "npm install --global --no-fund --no-audit " +
+        `${CLAUDE_CODE_PACKAGE}@${version} || echo ` +
+        '"Claude Code CLI install failed; a reviewer with a fallback uses it"',
     }];
   }
 
