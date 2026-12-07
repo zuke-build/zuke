@@ -75,6 +75,14 @@ const DEFAULT_PATHS: Record<CiProvider, string> = {
 const CALLERS_STEP_ID = "callers";
 
 /**
+ * Whether the caller check admitted the commenter: the `callers` step's
+ * outcome, which `continue-on-error` does not turn into success. One
+ * expression, used by the one-job shape's review step and by the preflight's
+ * `allowed` output, so both shapes admit exactly the same commenters.
+ */
+const CALLER_ADMITTED = `steps.${CALLERS_STEP_ID}.outcome == 'success'`;
+
+/**
  * The id of the job that checks the commenter and re-runs the pull request's
  * own review, generated when the command can re-run it. It alone holds
  * `actions: write`.
@@ -895,7 +903,7 @@ class AiReviewWorkflow extends CiFile {
         AiReviewWorkflow.#commandReviewStep(
           target,
           env,
-          `steps.${CALLERS_STEP_ID}.outcome == 'success'`,
+          CALLER_ADMITTED,
         ),
       ],
       comments,
@@ -941,7 +949,7 @@ class AiReviewWorkflow extends CiFile {
         actionsWrite: true,
         group: COMMAND_GROUP,
         outputs: {
-          [ALLOWED_OUTPUT]: `\${{ ${step}.outcome == 'success' }}`,
+          [ALLOWED_OUTPUT]: `\${{ ${CALLER_ADMITTED} }}`,
           [RERUN_OUTPUT]: `\${{ ${step}.outputs.${RERUN_OUTPUT} }}`,
         },
       }),
