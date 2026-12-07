@@ -14,7 +14,8 @@
   "publish": {
     "exclude": [
       "tests/",
-      "package.json"
+      "package.json",
+      "embedded.sha256"
     ]
   }
 }
