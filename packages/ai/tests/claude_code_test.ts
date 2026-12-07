@@ -682,7 +682,11 @@ test("claude-code: a failed install is a failed call, before the CLI runs", asyn
 });
 
 test("claude-code: the CLI gets the subscription token and none of the job's other secrets", () => {
-  const env = cliEnv(TOKEN, 1000);
+  const env = cliEnv(TOKEN, 1000, [
+    "OPENAI_API_KEY",
+    "ZUKE_BUILD_APP_ID",
+    "ZUKE_BUILD_APP_KEY",
+  ]);
   assertEquals(env.CLAUDE_CODE_OAUTH_TOKEN, TOKEN);
   assertEquals(env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, "1000");
   for (
@@ -701,6 +705,10 @@ test("claude-code: the CLI gets the subscription token and none of the job's oth
   ) {
     assertEquals(env[name], "", name);
   }
+  // Without names from the caller, only the runner's credentials go.
+  const bare = cliEnv(TOKEN, 1000);
+  assertEquals(bare.GITHUB_TOKEN, "");
+  assertEquals(bare.ZUKE_BUILD_APP_KEY, undefined);
 });
 
 test("claude-code: the pinned release has a SHA-256 for every platform it serves", () => {

@@ -50,6 +50,7 @@ import {
 } from "./provider.ts";
 import type { CliInstaller, ToolRunner } from "./claude_code.ts";
 import { FallbackSettings, resolveFallback } from "./fallback.ts";
+import { withheldEnvNames } from "./env_name.ts";
 import { resolveRoute, type ReviewRoute, StickyRoute } from "./route.ts";
 import { type BudgetExhausted, cachedCall, type CachedResult } from "./call.ts";
 import { emptyAssessment, parseAssessment } from "./assessment.ts";
@@ -199,6 +200,7 @@ export class Reviewer implements Validation {
   #exec?: (argv: string[]) => Promise<string>;
   #runTool?: ToolRunner;
   #installCli?: CliInstaller;
+  #withheldEnv: (AnyParameter | string)[] = [];
   #fallback?: FallbackSettings;
   #env: EnvReader = readEnv;
   #budget?: Budget;
@@ -430,6 +432,19 @@ export class Reviewer implements Validation {
    */
   commentToken(token: CommentTokenSource): this {
     this.#commentToken = token;
+    return this;
+  }
+
+  /**
+   * Secrets a CLI provider's tool must not see, as the parameters that read
+   * them or as variable names — the build's other credentials, such as a
+   * GitHub App's private key a {@link commentToken} function mints with. The
+   * CLI is handed the subscription token alone: the runner's own tokens, the
+   * fallback's key and a parameter comment token are withheld without being
+   * named here. Repeated calls add to the list.
+   */
+  withholdEnv(...secrets: (AnyParameter | string)[]): this {
+    this.#withheldEnv.push(...secrets);
     return this;
   }
 
@@ -1238,7 +1253,20 @@ export class Reviewer implements Validation {
       ...(this.#installCli !== undefined
         ? { installCli: this.#installCli }
         : {}),
+      withheldEnv: this.#withheldNames(),
     };
+  }
+
+  /**
+   * The variables a CLI provider's tool must not see: the ones named with
+   * {@link withholdEnv}, and those the fallback's key and the comment token
+   * are read from.
+   */
+  #withheldNames(): string[] {
+    return withheldEnvNames(this.#withheldEnv, [
+      this.#fallback?.apiKey_,
+      this.#commentToken,
+    ]);
   }
 
   /**

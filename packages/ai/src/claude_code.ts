@@ -58,6 +58,11 @@ export interface ClaudeCodeCall {
   runTool?: ToolRunner;
   /** How to install the CLI and find its path (test seam). */
   installCli?: CliInstaller;
+  /**
+   * Environment variables to blank for the CLI: the build's other secrets,
+   * such as the fallback's key or the comment token, which it has no use for.
+   */
+  withheldEnv?: readonly string[];
 }
 
 /**
@@ -133,16 +138,14 @@ async function cliPath(install: CliInstaller): Promise<string> {
 const CLI_TIMEOUT_MS = 8 * 60 * 1000;
 
 /**
- * The job's other credentials, blanked for the CLI: it needs the subscription
- * token and nothing else, so it is not handed the GitHub token, the other
- * providers' keys, the GitHub App's private key or the runner's own tokens.
+ * Credentials every CI runner may hand a job, blanked for the CLI: it needs the
+ * subscription token and nothing else. The build's own secrets differ from one
+ * project to the next, so the caller names those
+ * ({@link ClaudeCodeCall.withheldEnv}); these are only the ones a runner sets.
  */
-const WITHHELD_ENV: readonly string[] = [
+const RUNNER_CREDENTIALS: readonly string[] = [
   "GITHUB_TOKEN",
   "GH_TOKEN",
-  "OPENAI_API_KEY",
-  "ZUKE_BUILD_APP_ID",
-  "ZUKE_BUILD_APP_KEY",
   "ACTIONS_RUNTIME_TOKEN",
   "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
   "ACTIONS_ID_TOKEN_REQUEST_URL",
@@ -152,14 +155,18 @@ const WITHHELD_ENV: readonly string[] = [
  * The environment the CLI runs with. Credentials that would take precedence
  * over the subscription token are blanked, so a stray `ANTHROPIC_API_KEY` in
  * the job cannot quietly turn a subscription review into an API-billed one,
- * and so are the job's other secrets ({@link WITHHELD_ENV}).
+ * and so are the runner's credentials and the `withheld` variables the caller
+ * names: the CLI is handed no secret but its own.
  */
 export function cliEnv(
   token: string,
   maxTokens: number,
+  withheld: readonly string[] = [],
 ): Record<string, string> {
   return {
-    ...Object.fromEntries(WITHHELD_ENV.map((name) => [name, ""])),
+    ...Object.fromEntries(
+      [...RUNNER_CREDENTIALS, ...withheld].map((name) => [name, ""]),
+    ),
     CLAUDE_CODE_OAUTH_TOKEN: token,
     ANTHROPIC_API_KEY: "",
     ANTHROPIC_AUTH_TOKEN: "",
@@ -255,7 +262,7 @@ export async function callClaudeCode(
     .settingSources()
     .strictMcpConfig()
     .noSessionPersistence()
-    .env(cliEnv(call.token, call.maxTokens))
+    .env(cliEnv(call.token, call.maxTokens, call.withheldEnv))
     .quiet()
     .noThrow()
     .killAfter(CLI_TIMEOUT_MS);

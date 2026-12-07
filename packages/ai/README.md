@@ -890,6 +890,13 @@ class Reviewer implements Validation
     remember its result, since a review posts more than once. The generated
     workflow cannot name a secret for a function, so it passes the host's
     default token alongside, for the function to fall back to.
+  withholdEnv(...secrets: (AnyParameter | string)[]): this
+    Secrets a CLI provider's tool must not see, as the parameters that read
+    them or as variable names — the build's other credentials, such as a
+    GitHub App's private key a {@link commentToken} function mints with. The
+    CLI is handed the subscription token alone: the runner's own tokens, the
+    fallback's key and a parameter comment token are withheld without being
+    named here. Repeated calls add to the list.
   githubToken(token: CommentTokenSource): this
     Backwards-compatible alias for {@link commentToken}.
   reactions(enabled: boolean): this

@@ -42,11 +42,11 @@ import {
   type CiPinResolver,
   type CiPipeline,
   type CiProvider,
-  envVarName,
   generateCi,
   ZUKE_ACTION,
 } from "@zuke/core";
 import { REVIEW_PR_ENV } from "./diff.ts";
+import { envOf } from "./env_name.ts";
 import { CLI_PROVIDERS, PROVIDER_HOSTS } from "./provider.ts";
 import { REVIEW_COMMENT_ENV } from "./hosts/github.ts";
 import { GITHUB_LOGIN } from "@zuke/gh";
@@ -525,13 +525,6 @@ function secretNames(secrets: readonly ReviewSecret[]): string[] {
     }
     return name;
   });
-}
-
-/** Resolve the env var name for a parameter — honours `.env(...)` overrides. */
-function envOf(param: AnyParameter): string | undefined {
-  if (param.envName_ !== undefined) return param.envName_;
-  if (param.name_ === undefined) return undefined; // not yet discovered
-  return envVarName(param.name_);
 }
 
 /**

@@ -69230,6 +69230,23 @@
               }
             },
             {
+              "name": "withholdEnv",
+              "doc": "Secrets a CLI provider's tool must not see, as the parameters that read\nthem or as variable names — the build's other credentials, such as a\nGitHub App's private key a commentToken function mints with. The\nCLI is handed the subscription token alone: the runner's own tokens, the\nfallback's key and a parameter comment token are withheld without being\nnamed here. Repeated calls add to the list.",
+              "params": [
+                {
+                  "name": "secrets",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": true,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
               "name": "githubToken",
               "doc": "Backwards-compatible alias for commentToken.",
               "params": [

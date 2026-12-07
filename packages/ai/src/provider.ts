@@ -91,6 +91,8 @@ export interface CallOptions {
   runTool?: ToolRunner;
   /** How a CLI provider's tool is installed (test seam; the pinned release otherwise). */
   installCli?: CliInstaller;
+  /** Environment variables a CLI provider's tool must not see (its secrets). */
+  withheldEnv?: readonly string[];
   /**
    * Where to send the call when the primary one fails — a subscription out of
    * quota, a CLI that is missing or errors, an API that keeps failing after
@@ -218,6 +220,9 @@ async function callOne(
       ...(options.runTool !== undefined ? { runTool: options.runTool } : {}),
       ...(options.installCli !== undefined
         ? { installCli: options.installCli }
+        : {}),
+      ...(options.withheldEnv !== undefined
+        ? { withheldEnv: options.withheldEnv }
         : {}),
     });
   }

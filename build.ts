@@ -1416,6 +1416,9 @@ class ZukeBuild extends Build {
       // as GITHUB_TOKEN otherwise (see `reviewToken`).
       .comment("append")
       .commentToken(this.reviewToken)
+      // The App's credentials reach the review step for `reviewToken` to
+      // mint with; the Claude Code CLI is not handed them.
+      .withholdEnv(this.zukeBuildAppId, this.zukeBuildAppKey)
       // The base for a review of the checkout. On a comment-started run
       // `ZUKE_REVIEW_PR` takes over: the reviewer fetches that pull request's
       // merge and diffs it against the base it was merged onto, and nothing
@@ -1644,6 +1647,9 @@ class ZukeBuild extends Build {
       // with the same token.
       .comment("append")
       .commentToken(this.reviewToken)
+      // The App's credentials reach the review step for `reviewToken` to
+      // mint with; the Claude Code CLI is not handed them.
+      .withholdEnv(this.zukeBuildAppId, this.zukeBuildAppKey)
       // The built-in rubric already covers clarity, cohesion, tests, and docs;
       // `.criteria(...)` adds just the project-specific conventions on top.
       // These stay inline — read from the head — rather than moving to a
