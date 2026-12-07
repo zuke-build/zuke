@@ -24,7 +24,7 @@
  * @module
  */
 
-import type { ApprovalSettings, ReviewFacts } from "./approval.ts";
+import type { ApprovalSettings, ReviewFacts, StaleScope } from "./approval.ts";
 import { AiReviewError } from "./errors.ts";
 import { cell, html } from "./markdown.ts";
 import { location, severityLabel } from "./report.ts";
@@ -86,7 +86,7 @@ export const BADGES: Readonly<Record<AssessmentType, string>> = {
  * A panel being filled during one run: what each member handed in, the errors
  * they held back, and whether any of them appends rather than updates.
  */
-export class Panel {
+export class Panel implements StaleScope {
   /** The members' names, in the order they run. */
   readonly members: readonly string[];
   /** The name the panel's comment is marked with. */
@@ -101,6 +101,8 @@ export class Panel {
   readonly facts = new Map<string, ReviewFacts>();
   /** The first member's `.approve()` settings, when any member set them. */
   approval?: ApprovalSettings;
+  /** The members' one withdrawal of stale approvals, once it has started. */
+  stale?: Promise<void>;
 
   /** A panel of the reviewers named `members`, in the order they run. */
   constructor(members: readonly string[]) {

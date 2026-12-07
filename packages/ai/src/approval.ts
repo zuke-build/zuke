@@ -115,34 +115,29 @@ const UNBACKED =
   "The latest Zuke AI review did not pass clean, so its approval is withdrawn.";
 
 /**
- * The runs whose stale approvals were already cleared, by run and pull
- * request — once per run, however many reviewers approve in it.
+ * Where {@link clearStale} remembers that it ran: a panel, whose members share
+ * one clearing, or a lone reviewer's single validation. The memo lives and
+ * dies with its scope, so nothing outlives the run.
  */
-const CLEARED = new Map<string, Promise<void>>();
+export interface StaleScope {
+  /** The clearing already started in this scope, once one has. */
+  stale?: Promise<void>;
+}
 
 /**
  * Withdraw approvals on any commit but the pull request's current head, once
- * per `run`: a push since then means they stand for code no review saw.
+ * per `scope`: a push since then means they stand for code no review saw.
  */
 export function clearStale(
-  run: string,
+  scope: StaleScope,
   reviews: PullReviews,
   doFetch: typeof fetch,
 ): Promise<void> {
-  const clear = async () => {
+  scope.stale ??= (async () => {
     const head = await reviews.head(doFetch);
     await reviews.withdraw(STALE, doFetch, head);
-  };
-  // A direct `validate(...)` has no run id: every call is a run of its own,
-  // and a long-lived process must not remember it.
-  if (run === "") return clear();
-  const key = `${run}\n${reviews.key}`;
-  let cleared = CLEARED.get(key);
-  if (cleared === undefined) {
-    cleared = clear();
-    CLEARED.set(key, cleared);
-  }
-  return cleared;
+  })();
+  return scope.stale;
 }
 
 /** The body of an approval of `head` by the reviewers `names`. */

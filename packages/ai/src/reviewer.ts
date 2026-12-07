@@ -122,6 +122,7 @@ import {
   decide,
   type ReviewFacts,
   settle,
+  type StaleScope,
 } from "./approval.ts";
 import { reviewedHead } from "./reviewed_head.ts";
 import { messageOf } from "./text.ts";
@@ -1569,10 +1570,11 @@ export class Reviewer implements Validation {
     const seat = this.#seatIn(context);
     const facts: ReviewFacts = {};
     if (seat === undefined) {
+      const scope: StaleScope = {};
       try {
-        return await this.#validate(context, undefined, facts);
+        return await this.#validate(context, undefined, facts, scope);
       } finally {
-        await this.#settleDecision(runOf(context), [facts], [this.name]);
+        await this.#settleDecision(scope, [facts], [this.name]);
       }
     }
     const { panel } = seat;
@@ -1585,7 +1587,7 @@ export class Reviewer implements Validation {
       );
     }
     try {
-      await this.#validate(context, seat, facts);
+      await this.#validate(context, seat, facts, panel);
     } catch (error) {
       // Held back for the last member to raise, so the reviewers after this
       // one still run and the comment carries every verdict.
@@ -1609,7 +1611,7 @@ export class Reviewer implements Validation {
     }
     // After the comment, so the decision's "see its comment" finds it.
     await this.#settleDecision(
-      runOf(context),
+      panel,
       panel.members.map((name) => panel.facts.get(name) ?? {}),
       panel.members,
       panel.approval,
@@ -1644,15 +1646,15 @@ export class Reviewer implements Validation {
 
   /**
    * Withdraw approvals on commits other than the pull request's head, once
-   * per run, before the review — a push since means no review saw them.
+   * per `scope`, before the review — a push since means no review saw them.
    * Best-effort: nothing here fails the review.
    */
-  async #clearStaleDecisions(run: string): Promise<void> {
+  async #clearStaleDecisions(scope: StaleScope): Promise<void> {
     if (this.#approval === undefined) return;
     try {
       const reviews = await this.#pullReviews();
       if (reviews !== undefined) {
-        await clearStale(run, reviews, this.#fetch ?? fetch);
+        await clearStale(scope, reviews, this.#fetch ?? fetch);
       }
     } catch (error) {
       console.warn(
@@ -1669,7 +1671,7 @@ export class Reviewer implements Validation {
    * reviewer's own, or its panel's) asks for it; never throws.
    */
   async #settleDecision(
-    run: string,
+    scope: StaleScope,
     facts: readonly ReviewFacts[],
     names: readonly string[],
     settings: ApprovalSettings | undefined = this.#approval,
@@ -1680,8 +1682,8 @@ export class Reviewer implements Validation {
       if (reviews === undefined) return;
       const doFetch = this.#fetch ?? fetch;
       // Cleared here too, so a panel whose only approving member is not the
-      // last still clears before it decides — once per run either way.
-      await clearStale(run, reviews, doFetch);
+      // last still clears before it decides — once per scope either way.
+      await clearStale(scope, reviews, doFetch);
       const problem = await settle(
         decide(facts, await reviews.head(doFetch)),
         settings,
@@ -1759,6 +1761,7 @@ export class Reviewer implements Validation {
     context: ValidationContext,
     seat: PanelSeat | undefined,
     facts: ReviewFacts,
+    scope: StaleScope,
   ): Promise<void> {
     const provider = this.#provider;
     if (provider === undefined) {
@@ -1777,7 +1780,7 @@ export class Reviewer implements Validation {
     // the verdict an earlier run left rather than letting it stand for this
     // commit.
     const finish = await this.#startProgress(runOf(context));
-    await this.#clearStaleDecisions(runOf(context));
+    await this.#clearStaleDecisions(scope);
     // Anything that escapes the review — the gate tripping, an error under
     // `onError("fail")` — is a failed review.
     let outcome: ReviewOutcome = "failed";

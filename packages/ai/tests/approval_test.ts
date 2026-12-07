@@ -8,6 +8,7 @@ import {
   clearStale,
   decide,
   settle,
+  type StaleScope,
 } from "../src/approval.ts";
 import type { PullReviewPost, PullReviews } from "../src/hosts/types.ts";
 
@@ -223,17 +224,16 @@ test("settle: an idle run touches nothing", async () => {
   assertEquals(log, []);
 });
 
-test("clearStale: once per run and pull request, keeping the head's approval", async () => {
+test("clearStale: once per scope, keeping the head's approval", async () => {
   const { reviews, log } = recorder({ head: B, key: "stale-pr" });
-  await clearStale("run-1", reviews, noFetch);
-  await clearStale("run-1", reviews, noFetch);
+  const scope: StaleScope = {};
+  await clearStale(scope, reviews, noFetch);
+  await clearStale(scope, reviews, noFetch);
   assertEquals(log, [`withdraw keep=${B}`]);
-  await clearStale("run-2", reviews, noFetch);
+  // Another scope — another panel or validation — clears afresh, and nothing
+  // is remembered beyond the scope itself.
+  await clearStale({}, reviews, noFetch);
   assertEquals(log.length, 2);
-  // No run id: every call is a run of its own.
-  await clearStale("", reviews, noFetch);
-  await clearStale("", reviews, noFetch);
-  assertEquals(log.length, 4);
 });
 
 test("ApprovalSettings: request changes is off until asked, and can be turned back off", () => {

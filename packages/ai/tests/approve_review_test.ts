@@ -4,8 +4,7 @@
 /**
  * A lone reviewer's `.approve()`, driven through `validate(...)`: the commit
  * it pins, the decisions it makes alone, and the hosts and failures it shrugs
- * off. Each test uses its own pull request number, since stale approvals are
- * cleared once per run and pull request in a process.
+ * off.
  */
 
 import { test } from "../../../tests/_testing.ts";
@@ -15,6 +14,7 @@ import type { Configure } from "@zuke/core/tooling";
 import { withEnv } from "../../../tests/_env.ts";
 import { captureLines } from "../../../tests/_console.ts";
 import { noRedactionContext } from "../../../tests/support/ai/_context.ts";
+import { pullReviewMarker } from "../src/hosts/github_pull_reviews.ts";
 
 const HEAD = "e".repeat(40);
 const MERGE = "f".repeat(40);
@@ -40,9 +40,17 @@ async function review(
   pull: number,
   git: (argv: string[]) => Promise<string>,
   configure: Configure<Reviewer> = (r) => r,
-  options: { env?: Record<string, string | undefined>; github?: number } = {},
-): Promise<{ events: string[]; lines: string[] }> {
+  options: {
+    env?: Record<string, string | undefined>;
+    github?: number;
+    /** The run id the review runs under; none by default. */
+    run?: string;
+    /** Reviews already on the pull request, as GitHub lists them. */
+    reviews?: unknown[];
+  } = {},
+): Promise<{ events: string[]; lines: string[]; dismissed: string[] }> {
   const events: string[] = [];
+  const dismissed: string[] = [];
   const impl: typeof fetch = (
     input: string | URL | Request,
     init?: RequestInit,
@@ -60,6 +68,12 @@ async function review(
       }
       if (method === "POST" && url.endsWith(`/pulls/${pull}/reviews`)) {
         events.push(JSON.parse(String(init?.body)).event);
+      }
+      if (method === "PUT" && url.endsWith("/dismissals")) dismissed.push(url);
+      if (method === "GET" && url.includes(`/pulls/${pull}/reviews`)) {
+        return Promise.resolve(
+          new Response(JSON.stringify(options.reviews ?? [])),
+        );
       }
       return Promise.resolve(
         new Response(method === "GET" ? "[]" : JSON.stringify({ id: 1 })),
@@ -83,10 +97,10 @@ async function review(
           r.provider("claude").apiKey("k").comment().reactions(false)
             .exec(git).fetch(impl).approve(),
         )
-      ).validate(noRedactionContext("deploy"));
+      ).validate({ ...noRedactionContext("deploy"), runId: options.run });
     })
   );
-  return { events, lines };
+  return { events, lines, dismissed };
 }
 
 /**
@@ -226,4 +240,22 @@ test("a comment token that cannot be minted warns, and never fails the review", 
     said,
     "could not submit its review decision: mint refused",
   );
+});
+
+test("stale approvals are cleared by every run, with nothing remembered between them", async () => {
+  // An approval of an older commit, by the App — what a push leaves behind.
+  const stale = {
+    id: 7,
+    state: "APPROVED",
+    commit_id: "1".repeat(40),
+    body: `${pullReviewMarker("APPROVE")}\nold`,
+    user: { login: "zuke-build[bot]", type: "Bot" },
+  };
+  const options = { run: "same-run", reviews: [stale] };
+  // Two validations in one process, same run id and pull request: neither is
+  // skipped on the strength of a memo the other left behind.
+  const first = await review(9114, merged, (r) => r, options);
+  const second = await review(9114, merged, (r) => r, options);
+  assertEquals(first.dismissed.length, 1);
+  assertEquals(second.dismissed.length, 1);
 });
