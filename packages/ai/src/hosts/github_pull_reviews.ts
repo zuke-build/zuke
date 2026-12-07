@@ -64,19 +64,15 @@ function markedEvent(body: string): DecisionEvent | undefined {
   return undefined;
 }
 
-/** The review states a decision can be in. */
-type DecisionState = "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED";
-
 /** The states {@link toDecision} keeps; a plain `COMMENTED` is none. */
-const STATES: readonly string[] = [
-  "APPROVED",
-  "CHANGES_REQUESTED",
-  "DISMISSED",
-];
+const STATES = ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"] as const;
+
+/** The review states a decision can be in, as {@link STATES} lists them. */
+type DecisionState = typeof STATES[number];
 
 /** Whether `value` is a {@link DecisionState}. */
 function isDecisionState(value: unknown): value is DecisionState {
-  return typeof value === "string" && STATES.includes(value);
+  return STATES.some((state) => state === value);
 }
 
 /** One review on the pull request, as far as decisions need it. */
