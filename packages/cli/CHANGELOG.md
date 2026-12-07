@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.14.2](https://github.com/zuke-build/zuke/compare/cli-v2.14.1...cli-v2.14.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **cli:** release the CLI whenever a package its binary embeds changes ([#1285](https://github.com/zuke-build/zuke/issues/1285)) ([4808e27](https://github.com/zuke-build/zuke/commit/4808e27cb2cb8920bfe68cf84fd4d9c3290c741b))
+* **cli:** resync the embed record after the ai and engine changes ([#1290](https://github.com/zuke-build/zuke/issues/1290)) ([692548e](https://github.com/zuke-build/zuke/commit/692548e2a91f489285e44b7764f4558b1875078e))
+
 ## [2.14.1](https://github.com/zuke-build/zuke/compare/cli-v2.14.0...cli-v2.14.1) (2026-12-04)
 
 
