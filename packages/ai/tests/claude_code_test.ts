@@ -144,6 +144,7 @@ test("claude-code: neither the prompt nor the token is on the command line", asy
     ...CALL,
     user: "a diff the process table must not see",
     runTool: cli.run,
+    installCli: CALL.installCli,
   });
   const argv = cli.argvs[0];
   assertEquals(argv.some((a) => a.includes("process table")), false);
@@ -285,6 +286,7 @@ test("callProvider routes claude-code to the CLI with the call's schema", async 
     "user",
     {
       runTool: cli.run,
+      installCli: CALL.installCli,
       schema: { json: { type: "object", title: "verdicts" }, gemini: {} },
     },
   );
@@ -301,6 +303,7 @@ test("callProvider falls back when the primary call fails, and says why", async 
   const { fetch, calls } = countingFetch(openai(PASS));
   const result = await callProvider("claude-code", TOKEN, "opus", "s", "u", {
     runTool: cli.run,
+    installCli: CALL.installCli,
     fetch,
     fallback: { provider: "openai", key: "sk-openai", model: "gpt-x" },
   });
@@ -315,6 +318,7 @@ test("callProvider passes a non-Error failure's text as the reason", async () =>
   const { fetch } = countingFetch(openai(PASS));
   const result = await callProvider("claude-code", TOKEN, "opus", "s", "u", {
     runTool: run,
+    installCli: CALL.installCli,
     fetch,
     fallback: { provider: "openai", key: "sk-openai", model: "gpt-x" },
   });
@@ -342,6 +346,7 @@ test("callProvider names both failures when the fallback fails too", async () =>
     () =>
       callProvider("claude-code", TOKEN, "opus", "s", "u", {
         runTool: cli.run,
+        installCli: CALL.installCli,
         fetch,
         fallback: { provider: "openai", key: "sk-openai", model: "gpt-x" },
       }),
@@ -364,6 +369,7 @@ test("callProvider passes a non-Error fallback failure's text through", async ()
     () =>
       callProvider("claude-code", TOKEN, "opus", "s", "u", {
         runTool: run,
+        installCli: CALL.installCli,
         fallback: { provider: "claude-code", key: "other", model: "sonnet" },
       }),
     AiReviewError,
@@ -378,6 +384,7 @@ test("callProvider without a fallback lets the failure through", async () => {
     () =>
       callProvider("claude-code", TOKEN, "opus", "s", "u", {
         runTool: cli.run,
+        installCli: CALL.installCli,
       }),
     AiReviewError,
     "boom",
@@ -433,7 +440,7 @@ test("a claude-code reviewer reviews through the CLI and gates as usual", async 
         securityReviewer((r) =>
           r.provider("claude-code").apiKey(TOKEN)
             .diff((d) => d.text(DIFF))
-            .runTool(cli.run)
+            .runTool(cli.run).installCli(CALL.installCli)
         ).validate(noRedactionContext("t")),
       AiReviewError,
     ).then(() => {})
@@ -450,7 +457,7 @@ test("a failed subscription review falls back, and the report says so", async ()
       r.provider("claude-code").apiKey(TOKEN)
         .fallback((f) => f.provider("openai").apiKey("sk-openai"))
         .diff((d) => d.text(DIFF))
-        .runTool(cli.run).fetch(fetch)
+        .runTool(cli.run).installCli(CALL.installCli).fetch(fetch)
     ).validate(noRedactionContext("t"))
   );
   assertEquals(cli.argvs.length, 1);
@@ -473,7 +480,7 @@ test("a fallback note keeps only the first line of the primary's failure", async
       r.provider("claude-code").apiKey(TOKEN)
         .fallback((f) => f.provider("openai").apiKey("sk-openai"))
         .diff((d) => d.text(DIFF))
-        .runTool(cli.run).fetch(fetch)
+        .runTool(cli.run).installCli(CALL.installCli).fetch(fetch)
     ).validate(noRedactionContext("t"))
   );
   const note = lines.find((l) => l.includes("did not review"));
@@ -502,7 +509,7 @@ test("after one fallback, the rest of the review skips the failing primary", asy
       r.provider("claude-code").apiKey(TOKEN)
         .fallback((f) => f.provider("openai").apiKey("sk-openai"))
         .diff((d) => d.text(DIFF)).verify()
-        .runTool(cli.run).fetch(fetch)
+        .runTool(cli.run).installCli(CALL.installCli).fetch(fetch)
     ).validate(noRedactionContext("t"))
   );
   assertEquals(cli.argvs.length, 1); // the CLI was tried once, not twice
@@ -537,7 +544,7 @@ test("a verify call's own fallback is noted and recorded", async () => {
       r.provider("claude-code").apiKey(TOKEN)
         .fallback((f) => f.provider("openai").model("gpt-x").apiKey("sk"))
         .diff((d) => d.text(DIFF)).verify().budget(spend)
-        .runTool(cli.run).fetch(fetch)
+        .runTool(cli.run).installCli(CALL.installCli).fetch(fetch)
     ).validate(noRedactionContext("t"))
   );
   assertEquals(cli.argvs.length, 2);
@@ -558,7 +565,7 @@ test("with no subscription token, the fallback reviews instead of a skip", async
         .fallback((f) => f.provider("openai").apiKey("sk-openai"))
         .skipIfKeyMissing()
         .diff((d) => d.text(DIFF))
-        .runTool(cli.run).fetch(fetch)
+        .runTool(cli.run).installCli(CALL.installCli).fetch(fetch)
     ).validate(noRedactionContext("t"))
   );
   assertEquals(cli.argvs.length, 0);
@@ -574,7 +581,7 @@ test("with neither key, skipIfKeyMissing still skips", async () => {
         .fallback((f) => f.provider("openai").apiKey(""))
         .skipIfKeyMissing()
         .diff((d) => d.text(DIFF))
-        .runTool(cli.run)
+        .runTool(cli.run).installCli(CALL.installCli)
     ).validate(noRedactionContext("t"))
   );
   assertEquals(cli.argvs.length, 0);
@@ -589,7 +596,7 @@ test("a quiet reviewer falls back without printing", async () => {
       r.provider("claude-code").apiKey(TOKEN).quiet()
         .fallback((f) => f.provider("openai").apiKey("sk-openai"))
         .diff((d) => d.text(DIFF))
-        .runTool(cli.run).fetch(fetch)
+        .runTool(cli.run).installCli(CALL.installCli).fetch(fetch)
     ).validate(noRedactionContext("t"))
   );
   assertEquals(lines.some((l) => l.includes("did not review")), false);
@@ -614,7 +621,7 @@ test("a fallback's answer is not cached under the primary's key", async () => {
           r.provider("claude-code").apiKey(TOKEN).cache(cache)
             .fallback((f) => f.provider("openai").apiKey("sk-openai"))
             .diff((d) => d.text(DIFF))
-            .runTool(cli.run).fetch(fetch)
+            .runTool(cli.run).installCli(CALL.installCli).fetch(fetch)
         ).validate(noRedactionContext("t"))
       );
     await review();
@@ -641,7 +648,7 @@ test("a primary's own answer is cached as before", async () => {
       securityReviewer((r) =>
         r.provider("claude-code").apiKey(TOKEN).cache(cache)
           .diff((d) => d.text(DIFF))
-          .runTool(cli.run)
+          .runTool(cli.run).installCli(CALL.installCli)
       ).validate(noRedactionContext("t"))
     );
   await review();

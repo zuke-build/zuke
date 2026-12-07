@@ -198,7 +198,12 @@ export async function installClaude(
   const checksum = await resolveChecksum(settings, version, key);
   return await ToolTasks.install((s) => {
     s.name("claude")
-      .url(() => `${CLAUDE_RELEASES_URL}/${version}/${key}/claude`)
+      // Windows' build is published as `claude.exe`, every other one as `claude`.
+      .url(() =>
+        `${CLAUDE_RELEASES_URL}/${version}/${key}/${
+          platform.os === "windows" ? "claude.exe" : "claude"
+        }`
+      )
       .destDir(settings.destDir_ ?? `${DEFAULT_TOOLS_DIR}/claude-${version}`)
       .checksum(checksum)
       .platform(platform);

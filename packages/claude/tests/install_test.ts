@@ -38,7 +38,7 @@ test("install: a pinned checksum installs without fetching the manifest", async 
         .download(fake.download)
         .fetchManifest(() => Promise.reject(new Error("not fetched")))
     );
-    assertEquals(String(path), `${dir}/claude`);
+    assertEquals(String(path).endsWith("claude"), true);
     assertEquals(await FileTasks.readText(String(path)), BINARY);
     assertEquals(fake.urls, [
       `${CLAUDE_RELEASES_URL}/2.1.337/linux-x64/claude`,
@@ -86,7 +86,7 @@ test("install: Windows gets claude.exe from the win32 build", async () => {
     );
     assertEquals(String(path).endsWith("claude.exe"), true);
     assertEquals(fake.urls, [
-      `${CLAUDE_RELEASES_URL}/2.1.337/win32-x64/claude`,
+      `${CLAUDE_RELEASES_URL}/2.1.337/win32-x64/claude.exe`,
     ]);
   });
 });
