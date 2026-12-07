@@ -49,7 +49,7 @@ function fakeGithub(options: {
   failPull?: boolean;
 }) {
   const calls: string[] = [];
-  const fetch = ((input: string | URL | Request, init?: RequestInit) => {
+  const fetch: typeof globalThis.fetch = (input, init) => {
     const url = String(input);
     const method = init?.method ?? "GET";
     calls.push(`${method} ${url}`);
@@ -76,7 +76,7 @@ function fakeGithub(options: {
       );
     }
     return Promise.reject(new Error(`unexpected call ${url}`));
-  }) as typeof globalThis.fetch;
+  };
   return { calls, fetch };
 }
 
@@ -149,10 +149,8 @@ test("rerun: no run, a refused re-run or a failed read answers false", async () 
     assertEquals(await rerun(github), false);
   }
   // A transport that throws is a false, not a failed preflight.
-  const throwing = {
-    calls: [],
-    fetch: (() => Promise.reject(new Error("down"))) as typeof fetch,
-  };
+  const down: typeof globalThis.fetch = () => Promise.reject(new Error("down"));
+  const throwing = { calls: [], fetch: down };
   assertEquals(await rerun(throwing), false);
 });
 

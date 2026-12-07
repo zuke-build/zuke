@@ -26,7 +26,7 @@ const SHA = "d".repeat(40);
 function github(runs: unknown[]) {
   const reactions = fakeReactions();
   const reruns: string[] = [];
-  const fetch = ((input: string | URL | Request, init?: RequestInit) => {
+  const fetch: typeof globalThis.fetch = (input, init) => {
     const url = String(input);
     const reaction = reactions.handle(url, init);
     if (reaction !== undefined) return reaction;
@@ -54,7 +54,7 @@ function github(runs: unknown[]) {
       return Promise.resolve(new Response(null, { status: 201 }));
     }
     return Promise.reject(new Error(`unexpected call ${url}`));
-  }) as typeof globalThis.fetch;
+  };
   return { reactions, reruns, fetch };
 }
 

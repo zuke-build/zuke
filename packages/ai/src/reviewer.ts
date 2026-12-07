@@ -1009,7 +1009,7 @@ export class Reviewer implements Validation {
         token = "";
       }
     }
-    const key = `${runOf(context)}\n${this.#env(REVIEW_COMMENT_ENV) ?? ""}`;
+    const key = this.#commandKey(context);
     let verdict = CALLER_VERDICTS.get(key);
     if (verdict === undefined) {
       verdict = authorize(token, this.#fetch ?? fetch);
@@ -1041,6 +1041,15 @@ export class Reviewer implements Validation {
   }
 
   /**
+   * The key of one run's command: the run and the comment that started it.
+   * The authorization verdict and the re-run are each settled once per key,
+   * so every reviewer of the run shares them.
+   */
+  #commandKey(context: ValidationContext): string {
+    return `${runOf(context)}\n${this.#env(REVIEW_COMMENT_ENV) ?? ""}`;
+  }
+
+  /**
    * For an admitted command on a same-repository pull request, re-run the
    * pull request's own review, which puts the verdict on the check the pull
    * request shows, and answer the comment 👍 once the host accepts it. Asked
@@ -1051,8 +1060,11 @@ export class Reviewer implements Validation {
     const host = detectReviewHost(this.#env);
     const rerun = host?.rerunCommand?.(this.#env);
     if (host === undefined || rerun === undefined) return;
-    const key = `${runOf(context)}\n${this.#env(REVIEW_COMMENT_ENV) ?? ""}`;
+    const key = this.#commandKey(context);
     if (RERUNS.has(key)) return;
+    // The job's own token, never the comment token the lookup can fall back
+    // to: the generated command job grants `actions: write` to it alone, so
+    // without it the run reviews the pull request itself, as on any failure.
     const token = this.#env(host.defaultTokenEnv) ?? "";
     const done = rerun(token, this.#fetch ?? fetch);
     RERUNS.set(key, done);

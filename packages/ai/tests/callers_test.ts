@@ -392,10 +392,10 @@ test("preflight is a no-op on a run no comment started", async () => {
 
 test("a re-run is never started without an admitted command", async () => {
   const calls: string[] = [];
-  const fetch = ((input: string | URL | Request) => {
+  const fetch: typeof globalThis.fetch = (input) => {
     calls.push(String(input));
     return Promise.reject(new Error(`unexpected call ${String(input)}`));
-  }) as typeof globalThis.fetch;
+  };
   await withEnv({
     GITHUB_ACTIONS: "true",
     GITHUB_REPOSITORY: "zuke-build/zuke",
@@ -416,7 +416,7 @@ test("an admitted command's preflight re-runs the pull request's own review once
   const github = fakeReactions();
   const sha = "c".repeat(40);
   const posts: string[] = [];
-  const fetch = ((input: string | URL | Request, init?: RequestInit) => {
+  const fetch: typeof globalThis.fetch = (input, init) => {
     const url = String(input);
     const reaction = github.handle(url, init);
     if (reaction !== undefined) return reaction;
@@ -454,7 +454,7 @@ test("an admitted command's preflight re-runs the pull request's own review once
       return Promise.resolve(new Response(null, { status: 201 }));
     }
     return Promise.reject(new Error(`unexpected call ${url}`));
-  }) as typeof globalThis.fetch;
+  };
   await withTemp(async (dir) => {
     const output = `${dir}/output`;
     await FileTasks.writeText(output, "earlier=1\n");
