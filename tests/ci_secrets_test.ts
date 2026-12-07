@@ -25,19 +25,16 @@
 import { FileTasks } from "@zuke/core";
 import { test } from "./_testing.ts";
 import { assertEquals } from "./_assert.ts";
-import { isRecord, jobsOf, readWorkflow, stepsOf } from "./_workflow.ts";
+import {
+  isRecord,
+  jobsOf,
+  readWorkflow,
+  secretsOf,
+  stepsOf,
+} from "./_workflow.ts";
 
 const CI = ".github/workflows/ci.yml";
 const AI_REVIEW = ".github/workflows/ai-review.yml";
-
-/** Every `secrets.NAME` a job's own text refers to, sorted and deduplicated. */
-function secretsOf(job: Record<string, unknown>): string[] {
-  const names = new Set<string>();
-  for (const match of JSON.stringify(job).matchAll(/secrets\.([A-Z0-9_]+)/g)) {
-    names.add(match[1]);
-  }
-  return [...names].sort();
-}
 
 /** Every job in a committed workflow, keyed by id. */
 function jobs(path: string): Map<string, Record<string, unknown>> {

@@ -66,3 +66,12 @@ export function stepsOf(
 export function actionOf(step: Record<string, unknown>): string | undefined {
   return typeof step.uses === "string" ? step.uses.split("@")[0] : undefined;
 }
+
+/** Every `secrets.NAME` a job's own text refers to, sorted and deduplicated. */
+export function secretsOf(job: Record<string, unknown>): string[] {
+  const names = new Set<string>();
+  for (const match of JSON.stringify(job).matchAll(/secrets\.([A-Z0-9_]+)/g)) {
+    names.add(match[1]);
+  }
+  return [...names].sort();
+}

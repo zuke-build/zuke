@@ -21,7 +21,13 @@ import {
   target,
 } from "../../packages/core/mod.ts";
 import { aiReviewWorkflow, securityReviewer } from "../../packages/ai/mod.ts";
-import { isRecord, jobsOf, readWorkflow, stepsOf } from "../_workflow.ts";
+import {
+  isRecord,
+  jobsOf,
+  readWorkflow,
+  secretsOf,
+  stepsOf,
+} from "../_workflow.ts";
 import { runCli } from "./_harness.ts";
 
 /** Run `fn` with the process cwd set to a fresh temp dir, cleaning up after. */
@@ -66,15 +72,6 @@ async function generated(
   const { code } = await runCli(reviewBuild(shared), ["generate-ci"]);
   assertEquals(code, 0);
   return jobsOf(readWorkflow(`${dir}/.github/workflows/ai-review.yml`));
-}
-
-/** Every `secrets.NAME` a job refers to, sorted. */
-function secretsOf(job: Record<string, unknown>): string[] {
-  const names = new Set<string>();
-  for (const match of JSON.stringify(job).matchAll(/secrets\.([A-Z0-9_]+)/g)) {
-    names.add(match[1]);
-  }
-  return [...names].sort();
 }
 
 /**
