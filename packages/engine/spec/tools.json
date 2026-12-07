@@ -65392,11 +65392,127 @@
               "returns": {
                 "kind": "output"
               }
+            },
+            {
+              "name": "install",
+              "doc": "Install the CLI from Claude Code's native release, the binary its own\ninstaller downloads, and resolve to the installed `claude`. The download\nis checked against a SHA-256 before it is installed: the one\nClaudeInstallSettings.checksums pins, or else the one the\nrelease's manifest records. Nothing runs at install time. Point a task at\nthe result with `.toolPath(...)`.\n\n```ts\nconst claude = await ClaudeTasks.install((s) => s.version(\"2.1.337\"));\nawait ClaudeTasks.run((s) => s.toolPath(String(claude)).prompt(\"hi\"));\n```",
+              "params": [
+                {
+                  "name": "configure",
+                  "type": {
+                    "kind": "configure",
+                    "settings": "ClaudeInstallSettings"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "string"
+              }
             }
           ]
         }
       ],
       "settings": [
+        {
+          "name": "ClaudeInstallSettings",
+          "doc": "Fluent settings for ClaudeTasks.install: the release to install and\nwhere to put it. version is required.",
+          "extends": null,
+          "setters": [
+            {
+              "name": "version",
+              "doc": "The exact release, such as `\"2.1.337\"`. A channel such as `latest` is\nrefused: a build installs the same CLI every time it runs.",
+              "params": [
+                {
+                  "name": "version",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "destDir",
+              "doc": "The directory to install `claude` into. Defaults to a per-version\ndirectory under `.zuke/tools`, so two versions never share a path.",
+              "params": [
+                {
+                  "name": "dir",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "checksums",
+              "doc": "Pin the binary's SHA-256 for each platform, keyed by the release's\nplatform name (`linux-x64`, `darwin-arm64`, `win32-x64`, …). With a pin\nthe release manifest is not fetched, so the integrity check does not\nrest on the download host. Without one, the checksum the release's\n`manifest.json` records is used; a platform missing from the pins is\nrefused, never installed unchecked.",
+              "params": [
+                {
+                  "name": "byPlatform",
+                  "type": {
+                    "kind": "record",
+                    "key": {
+                      "kind": "string"
+                    },
+                    "value": {
+                      "kind": "string"
+                    }
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "platform",
+              "doc": "Install for this platform rather than the host's.",
+              "params": [
+                {
+                  "name": "platform",
+                  "type": {
+                    "kind": "unknown"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "download",
+              "doc": "Override the downloader (an HTTPS download by default; a test seam).",
+              "params": [
+                {
+                  "name": "fn",
+                  "type": {
+                    "kind": "unknown"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            }
+          ]
+        },
         {
           "name": "ClaudeRunSettings",
           "doc": "Settings for a non-interactive `claude --print` run — the build-friendly\nway to send a single prompt and capture the response.",
@@ -65404,7 +65520,7 @@
           "setters": [
             {
               "name": "prompt",
-              "doc": "The prompt to run non-interactively. Required.",
+              "doc": "The prompt to run non-interactively, as the `--print` argument. One of\nthis or stdinPrompt is required.",
               "params": [
                 {
                   "name": "text",
@@ -65719,6 +65835,168 @@
               "name": "verbose",
               "doc": "Emit verbose logging (`--verbose`).",
               "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "stdinPrompt",
+              "doc": "Send the prompt on standard input instead of as an argument — `claude\n--print` with no prompt operand reads it from stdin. For a prompt too\nlarge for a command line, or one that should not appear in the process\ntable. With a prompt too, both are sent, as `cat file | claude -p\n\"question\"` sends both: the prompt operand, and stdin as its input.",
+              "params": [
+                {
+                  "name": "text",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "systemPrompt",
+              "doc": "Replace the default system prompt entirely (`--system-prompt`).",
+              "params": [
+                {
+                  "name": "text",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "jsonSchema",
+              "doc": "Validate the final answer against a JSON Schema, given as JSON text\n(`--json-schema`). With `outputFormat(\"json\")` the validated value is the\nresult's `structured_output` field.",
+              "params": [
+                {
+                  "name": "schema",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "tools",
+              "doc": "The built-in tools to make available (`--tools`). Called with no names it\nrenders `--tools \"\"`, which makes none available.",
+              "params": [
+                {
+                  "name": "names",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": true,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "effort",
+              "doc": "The effort level for the session (`--effort`).",
+              "params": [
+                {
+                  "name": "level",
+                  "type": {
+                    "kind": "union",
+                    "members": [
+                      {
+                        "kind": "literal",
+                        "value": "low"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "medium"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "high"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "xhigh"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "max"
+                      }
+                    ]
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "safeMode",
+              "doc": "Start with every customization — CLAUDE.md, skills, plugins, hooks, MCP\nservers, custom agents — disabled (`--safe-mode`). Unlike `--bare`,\nsubscription (OAuth) authentication keeps working.",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "noSessionPersistence",
+              "doc": "Don't save the session to disk (`--no-session-persistence`).",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "strictMcpConfig",
+              "doc": "Only use MCP servers from `--mcp-config` (`--strict-mcp-config`).",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "settingSources",
+              "doc": "The setting sources to load (`--setting-sources`). Called with none it\nrenders `--setting-sources \"\"`, which loads no user, project or local\nsettings file.",
+              "params": [
+                {
+                  "name": "sources",
+                  "type": {
+                    "kind": "union",
+                    "members": [
+                      {
+                        "kind": "literal",
+                        "value": "user"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "project"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "local"
+                      }
+                    ]
+                  },
+                  "rest": true,
+                  "optional": false
+                }
+              ],
               "returns": {
                 "kind": "self"
               }
@@ -68342,6 +68620,82 @@
       ],
       "settings": [
         {
+          "name": "FallbackSettings",
+          "doc": "Settings for a reviewer's fallback, configured through\n`Reviewer.fallback((f) => …)`. `.provider(...)` and `.apiKey(...)` are\nrequired for the fallback to be used; the model defaults to the provider's\nrecommended one.",
+          "extends": null,
+          "setters": [
+            {
+              "name": "provider",
+              "doc": "Set the fallback's provider.",
+              "params": [
+                {
+                  "name": "provider",
+                  "type": {
+                    "kind": "union",
+                    "members": [
+                      {
+                        "kind": "literal",
+                        "value": "claude"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "openai"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "gemini"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "claude-code"
+                      }
+                    ]
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "apiKey",
+              "doc": "Set the fallback's key, from a secret parameter or a literal string.",
+              "params": [
+                {
+                  "name": "apiKey",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "model",
+              "doc": "Override the fallback's model (default: the provider's recommended).",
+              "params": [
+                {
+                  "name": "model",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            }
+          ]
+        },
+        {
           "name": "DiffSettings",
           "doc": "Fluent diff source configuration passed to \"./reviewer.ts\".Reviewer.diff.",
           "extends": null,
@@ -68586,6 +68940,10 @@
                       {
                         "kind": "literal",
                         "value": "gemini"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "claude-code"
                       }
                     ]
                   },
@@ -68622,6 +68980,24 @@
                   "name": "model",
                   "type": {
                     "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "fallback",
+              "doc": "Where to send the review when the primary provider cannot: its key is\nmissing, or its call fails — a subscription out of quota, a CLI that is\nmissing or errors, an API still failing after its retries. Every call of\nthe review (the assessment, verify, adjudication, the reworded-finding\ncheck) falls back the same way, and the report says when one did, and\nwhy, so a stand-in review is never mistaken for the primary's.\n\n```ts\nr.provider(\"claude-code\").apiKey(this.claudeToken)\n  .fallback((f) => f.provider(\"openai\").apiKey(this.openaiKey));\n```\n\nPairs with `claude-code`: a subscription's usage limit is a failure an API\nkey does not share. With `.skipIfKeyMissing()`, the review skips only when\nneither key is set.",
+              "params": [
+                {
+                  "name": "configure",
+                  "type": {
+                    "kind": "configure",
+                    "settings": "FallbackSettings"
                   },
                   "rest": false,
                   "optional": false
@@ -68846,6 +69222,23 @@
                     "kind": "string"
                   },
                   "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "withholdEnv",
+              "doc": "Secrets a CLI provider's tool must not see, as the parameters that read\nthem or as variable names — the build's other credentials, such as a\nGitHub App's private key a commentToken function mints with. The\nCLI is handed the subscription token alone: the runner's own tokens, the\nfallback's key and a parameter comment token are withheld without being\nnamed here. Repeated calls add to the list.",
+              "params": [
+                {
+                  "name": "secrets",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": true,
                   "optional": false
                 }
               ],

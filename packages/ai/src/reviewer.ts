@@ -42,7 +42,16 @@ import {
   buildPrompt,
   buildVerifyPrompt,
 } from "./prompt.ts";
-import { callProvider, DEFAULT_MODELS, resolveKey } from "./provider.ts";
+import {
+  type CallOptions,
+  callProvider,
+  DEFAULT_MODELS,
+  resolveKey,
+} from "./provider.ts";
+import type { CliInstaller, ToolRunner } from "./claude_code.ts";
+import { FallbackSettings, resolveFallback } from "./fallback.ts";
+import { withheldEnvNames } from "./env_name.ts";
+import { resolveRoute, type ReviewRoute, StickyRoute } from "./route.ts";
 import { type BudgetExhausted, cachedCall, type CachedResult } from "./call.ts";
 import { emptyAssessment, parseAssessment } from "./assessment.ts";
 import {
@@ -189,6 +198,10 @@ export class Reviewer implements Validation {
   #badge?: string;
   #fetch?: typeof fetch;
   #exec?: (argv: string[]) => Promise<string>;
+  #runTool?: ToolRunner;
+  #installCli?: CliInstaller;
+  #withheldEnv: (AnyParameter | string)[] = [];
+  #fallback?: FallbackSettings;
   #env: EnvReader = readEnv;
   #budget?: Budget;
   #cache?: AiCache;
@@ -216,6 +229,11 @@ export class Reviewer implements Validation {
   /** The configured API key (a parameter — for its env var — or a literal). */
   get apiKey_(): AnyParameter | string | undefined {
     return this.#apiKey;
+  }
+
+  /** The fallback route, once `.fallback(...)` has been called. */
+  get fallback_(): FallbackSettings | undefined {
+    return this.#fallback;
   }
 
   /** Whether `.comment()` is set — i.e. this reviewer posts to the PR. */
@@ -251,6 +269,28 @@ export class Reviewer implements Validation {
   /** Override the model (default: the provider's recommended model). */
   model(model: string): this {
     this.#model = model;
+    return this;
+  }
+
+  /**
+   * Where to send the review when the primary provider cannot: its key is
+   * missing, or its call fails — a subscription out of quota, a CLI that is
+   * missing or errors, an API still failing after its retries. Every call of
+   * the review (the assessment, verify, adjudication, the reworded-finding
+   * check) falls back the same way, and the report says when one did, and
+   * why, so a stand-in review is never mistaken for the primary's.
+   *
+   * ```ts
+   * r.provider("claude-code").apiKey(this.claudeToken)
+   *   .fallback((f) => f.provider("openai").apiKey(this.openaiKey));
+   * ```
+   *
+   * Pairs with `claude-code`: a subscription's usage limit is a failure an API
+   * key does not share. With `.skipIfKeyMissing()`, the review skips only when
+   * neither key is set.
+   */
+  fallback(configure: Configure<FallbackSettings>): this {
+    this.#fallback = configure(new FallbackSettings());
     return this;
   }
 
@@ -395,6 +435,19 @@ export class Reviewer implements Validation {
     return this;
   }
 
+  /**
+   * Secrets a CLI provider's tool must not see, as the parameters that read
+   * them or as variable names — the build's other credentials, such as a
+   * GitHub App's private key a {@link commentToken} function mints with. The
+   * CLI is handed the subscription token alone: the runner's own tokens, the
+   * fallback's key and a parameter comment token are withheld without being
+   * named here. Repeated calls add to the list.
+   */
+  withholdEnv(...secrets: (AnyParameter | string)[]): this {
+    this.#withheldEnv.push(...secrets);
+    return this;
+  }
+
   /** Backwards-compatible alias for {@link commentToken}. */
   githubToken(token: CommentTokenSource): this {
     return this.commentToken(token);
@@ -446,6 +499,21 @@ export class Reviewer implements Validation {
   /** The `fetch` implementation for the API call (test seam). */
   fetch(impl: typeof fetch): this {
     this.#fetch = impl;
+    return this;
+  }
+
+  /** How a CLI provider's tool is run, e.g. `claude-code`'s (test seam). */
+  runTool(impl: ToolRunner): this {
+    this.#runTool = impl;
+    return this;
+  }
+
+  /**
+   * How a CLI provider's tool is installed, resolving to its path (test seam;
+   * `claude-code` installs its pinned release otherwise).
+   */
+  installCli(impl: CliInstaller): this {
+    this.#installCli = impl;
     return this;
   }
 
@@ -1142,23 +1210,19 @@ export class Reviewer implements Validation {
    * and fail toward keeping findings visible.
    */
   async #verdictCall(
-    provider: Provider,
-    key: string,
-    model: string,
+    routes: StickyRoute,
     prompts: { system: string; user: string },
     allowed: string[],
-    retry: RetryOptions,
   ): Promise<Map<string, Verdict>> {
+    const call = routes.current;
     const result = await callProvider(
-      provider,
-      key,
-      model,
+      call.provider,
+      call.key,
+      call.model,
       prompts.system,
       prompts.user,
       {
-        effort: this.#effort,
-        fetch: this.#fetch,
-        retry,
+        ...this.#callOptions(call),
         schema: {
           json: verdictsJsonSchema(allowed),
           gemini: verdictsGeminiSchema(allowed),
@@ -1166,8 +1230,43 @@ export class Reviewer implements Validation {
         schemaName: "verdicts",
       },
     );
-    this.#budget?.record_(result.usage, model);
+    this.#budget?.record_(
+      result.usage,
+      result.fallback?.route.model ?? call.model,
+    );
+    if (result.fallback !== undefined) routes.fellBack(result.fallback);
     return parseVerdicts(result.text, allowed);
+  }
+
+  /**
+   * The options every provider call of a review shares: where it falls back,
+   * its retries, and the seams. One place, so the assessment and the verdict
+   * calls cannot drift apart in how they reach the model.
+   */
+  #callOptions(route: ReviewRoute): CallOptions {
+    return {
+      effort: this.#effort,
+      fetch: this.#fetch,
+      retry: route.retry,
+      ...(route.fallback !== undefined ? { fallback: route.fallback } : {}),
+      ...(this.#runTool !== undefined ? { runTool: this.#runTool } : {}),
+      ...(this.#installCli !== undefined
+        ? { installCli: this.#installCli }
+        : {}),
+      withheldEnv: this.#withheldNames(),
+    };
+  }
+
+  /**
+   * The variables a CLI provider's tool must not see: the ones named with
+   * {@link withholdEnv}, and those the fallback's key and the comment token
+   * are read from.
+   */
+  #withheldNames(): string[] {
+    return withheldEnvNames(this.#withheldEnv, [
+      this.#fallback?.apiKey_,
+      this.#commentToken,
+    ]);
   }
 
   /**
@@ -1185,12 +1284,7 @@ export class Reviewer implements Validation {
     priorState: ReviewState | undefined,
     shared: readonly StoredFinding[],
     contested: ReadonlySet<string>,
-    call: {
-      provider: Provider;
-      key: string;
-      model: string;
-      retry: RetryOptions;
-    },
+    routes: StickyRoute,
   ): Promise<RewordResult> {
     const result: RewordResult = {
       rewordedFrom: new Map(),
@@ -1274,12 +1368,9 @@ export class Reviewer implements Validation {
     }
     try {
       const verdicts = await this.#verdictCall(
-        call.provider,
-        call.key,
-        call.model,
+        routes,
         buildDedupPrompt(this.#assessment, dedupNotes(plan)),
         DEDUP_VERDICTS,
-        call.retry,
       );
       const { matches, ambiguous } = sameAs(plan, verdicts);
       record(adoptCanonicalIds(findings, matches));
@@ -1510,10 +1601,18 @@ export class Reviewer implements Validation {
    */
   async #review(
     context: ValidationContext,
-    provider: Provider,
+    primary: Provider,
     seat: PanelSeat | undefined,
   ): Promise<ReviewOutcome> {
-    const key = resolveKey(this.#apiKey);
+    const routing = resolveRoute(
+      {
+        provider: primary,
+        key: resolveKey(this.#apiKey),
+        model: this.#model ?? DEFAULT_MODELS[primary],
+      },
+      resolveFallback(this.#fallback),
+    );
+    const { provider, key, model } = routing.route;
     if (key === "") {
       if (this.#skipIfKeyMissing) {
         await this.#reportSkip(
@@ -1526,7 +1625,6 @@ export class Reviewer implements Validation {
       }
       throw new AiReviewError("an API key is required; call .apiKey(...)");
     }
-    const model = this.#model ?? DEFAULT_MODELS[provider];
     if (!this.#quiet) {
       console.log(reviewStartLine(this.name, {
         target: context.target,
@@ -1676,22 +1774,39 @@ export class Reviewer implements Validation {
         console.warn(retryLine(this.name, info));
       },
     };
+    // Every call of this review goes the same way: the primary route, falling
+    // back to the same backup, and to the backup alone once it has answered.
+    const routes = new StickyRoute(
+      primary,
+      {
+        ...routing.route,
+        retry,
+        ...(routing.fallback !== undefined
+          ? { fallback: routing.fallback }
+          : {}),
+      },
+      (note) => {
+        if (!this.#quiet) console.warn(`[${this.name}] ${note}`);
+      },
+    );
+    if (routing.substituted !== undefined) {
+      routes.fellBack(routing.substituted);
+    }
     // Cost cache: an identical review (same provider, model, effort, and prompt)
     // reuses the prior response instead of paying for another call.
     let call: CachedResult<Assessment> | BudgetExhausted;
     try {
+      const route = routes.current;
       call = await cachedCall({
-        provider,
-        key,
-        model,
+        provider: route.provider,
+        key: route.key,
+        model: route.model,
         system,
         user,
         parse: parseAssessment,
         cache: this.#cache,
         budget: this.#budget,
-        effort: this.#effort,
-        fetch: this.#fetch,
-        retry,
+        ...this.#callOptions(route),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1720,6 +1835,7 @@ export class Reviewer implements Validation {
       );
       return "skipped";
     }
+    if (call.fallback !== undefined) routes.fellBack(call.fallback);
     const assessment = call.value;
     const usage = call.usage;
     const fromCache = call.fromCache;
@@ -1742,7 +1858,7 @@ export class Reviewer implements Validation {
         discussion.priorState,
         discussion.shared,
         contestedPrior,
-        { provider, key, model, retry },
+        routes,
       );
 
     // Sticky dismissals: a finding dismissed in an earlier discussion round is
@@ -1942,12 +2058,9 @@ export class Reviewer implements Validation {
             };
           });
           const verdicts = await this.#verdictCall(
-            provider,
-            key,
-            model,
+            routes,
             buildVerifyPrompt(this.#assessment, candidates, diff, extras),
             ["confirmed", "refuted", "uncertain"],
-            retry,
           );
           const kept: AssessmentFinding[] = [];
           for (const finding of assessment.findings) {
@@ -2054,12 +2167,9 @@ export class Reviewer implements Validation {
             });
           }
           const verdicts = await this.#verdictCall(
-            provider,
-            key,
-            model,
+            routes,
             buildAdjudicatePrompt(this.#assessment, notes, diff),
             ["upheld", "dismissed"],
-            retry,
           );
           // A contested finding the model returned no verdict for stays open —
           // but say so, otherwise a hedging model silently swallows the whole
@@ -2345,8 +2455,16 @@ export class Reviewer implements Validation {
         ...(refuted.length > 0 ? { refuted } : {}),
         ...(dismissed.length > 0 ? { dismissed } : {}),
         ...(fixed.length > 0 ? { fixed } : {}),
-        ...(reword.notes.length + runNotes.length + threadNotes.length > 0
-          ? { notes: [...reword.notes, ...runNotes, ...threadNotes] }
+        ...(routes.notes.length + reword.notes.length + runNotes.length +
+              threadNotes.length > 0
+          ? {
+            notes: [
+              ...routes.notes,
+              ...reword.notes,
+              ...runNotes,
+              ...threadNotes,
+            ],
+          }
           : {}),
         discussion: discussion !== undefined,
         ...(discussion !== undefined && mention !== undefined

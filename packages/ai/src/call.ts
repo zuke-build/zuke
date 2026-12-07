@@ -15,7 +15,11 @@
 
 import type { Budget } from "./budget.ts";
 import type { AiCache } from "./cache.ts";
-import { type CallOptions, callProvider } from "./provider.ts";
+import {
+  type CallOptions,
+  callProvider,
+  type FallbackUse,
+} from "./provider.ts";
 import type { Provider, Usage } from "./types.ts";
 
 /** A parsed provider response, and where it came from. */
@@ -26,6 +30,11 @@ export interface CachedResult<T> {
   usage?: Usage;
   /** Whether the cache served it — no API call was made, nothing was spent. */
   fromCache: boolean;
+  /**
+   * Set when the primary call failed and the fallback route answered: the
+   * route that did, and why the primary failed.
+   */
+  fallback?: FallbackUse;
 }
 
 /**
@@ -87,9 +96,16 @@ export async function cachedCall<T>(
   // Parse before recording: a response that cannot be read is not a fix or an
   // assessment, and must not be charged or cached as one.
   const value = parse(result.text);
-  budget?.record_(result.usage, model);
-  if (cacheKey !== undefined) {
+  budget?.record_(result.usage, result.fallback?.route.model ?? model);
+  // A fallback's answer is not cached under the primary's key: the next run
+  // should try the primary again rather than replay the stand-in's review.
+  if (cacheKey !== undefined && result.fallback === undefined) {
     await cache?.put_(cacheKey, result.text, result.usage);
   }
-  return { value, usage: result.usage, fromCache: false };
+  return {
+    value,
+    usage: result.usage,
+    fromCache: false,
+    ...(result.fallback !== undefined ? { fallback: result.fallback } : {}),
+  };
 }

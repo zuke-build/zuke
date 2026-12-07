@@ -111,8 +111,12 @@
 ## AI review & self-healing — `@zuke/ai`
 
 A model becomes part of the build graph two ways. Only the provider (`"claude"`
-| `"openai"` | `"gemini"`) and an API key (pass a `parameter().secret()`) are
-required; everything else is defaulted.
+| `"openai"` | `"gemini"` | `"claude-code"`) and an API key (pass a
+`parameter().secret()`) are required; everything else is defaulted.
+`"claude-code"` reviews on a Claude subscription through the Claude Code CLI;
+its key is the `claude setup-token` token (`CLAUDE_CODE_OAUTH_TOKEN`). Give it
+`.fallback((f) => f.provider("openai").apiKey(key))` so a usage limit or a
+missing token moves the review to an API provider instead of losing it.
 
 Neither interface is AI-specific, and neither needs a base class: a
 **`Validation`** is any object with a `validate(context)` method (throw to fail

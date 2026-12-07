@@ -11,10 +11,17 @@
 
 import type { AnyParameter } from "@zuke/core";
 import type { Effort, Provider, Usage } from "./types.ts";
+import {
+  callClaudeCode,
+  type CliInstaller,
+  type ToolRunner,
+} from "./claude_code.ts";
 import { AiReviewError } from "./errors.ts";
 import { dig, expectString } from "./json.ts";
 import { retryingFetch, type RetryOptions } from "./retry.ts";
+import { messageOf } from "./text.ts";
 import { ASSESSMENT_GEMINI_SCHEMA, ASSESSMENT_JSON_SCHEMA } from "./schema.ts";
+import { buildUsage, num } from "./usage.ts";
 
 /**
  * The API host each provider is reached at — the one place the endpoints are
@@ -25,6 +32,7 @@ export const PROVIDER_HOSTS: Record<Provider, string> = {
   claude: "api.anthropic.com",
   openai: "api.openai.com",
   gemini: "generativelanguage.googleapis.com",
+  "claude-code": "api.anthropic.com",
 };
 
 /** Default model per provider, used when `.model(...)` is not set. */
@@ -32,7 +40,32 @@ export const DEFAULT_MODELS: Record<Provider, string> = {
   claude: "claude-opus-5-5",
   openai: "gpt-6-luna",
   gemini: "gemini-3.8-flash",
+  "claude-code": "claude-opus-5-5",
 };
+
+/**
+ * The providers that run a local CLI rather than calling an HTTP API — the ones
+ * a generated workflow must install a CLI for.
+ */
+export const CLI_PROVIDERS: ReadonlySet<Provider> = new Set(["claude-code"]);
+
+/** Where a call is sent: a provider, its resolved key, and the model. */
+export interface Route {
+  /** The provider. */
+  provider: Provider;
+  /** The resolved API key or subscription token. */
+  key: string;
+  /** The model name. */
+  model: string;
+}
+
+/** A call the fallback answered: the route that did, and why the primary did not. */
+export interface FallbackUse {
+  /** The route that answered. */
+  route: Route;
+  /** Why the primary did not. */
+  reason: string;
+}
 
 /** Options threaded through {@link callProvider}. */
 export interface CallOptions {
@@ -54,6 +87,19 @@ export interface CallOptions {
    * against it, and current Claude models always think.
    */
   maxTokens?: number;
+  /** How a CLI provider's tool is run (test seam; `settings.run()` otherwise). */
+  runTool?: ToolRunner;
+  /** How a CLI provider's tool is installed (test seam; the pinned release otherwise). */
+  installCli?: CliInstaller;
+  /** Environment variables a CLI provider's tool must not see (its secrets). */
+  withheldEnv?: readonly string[];
+  /**
+   * Where to send the call when the primary one fails — a subscription out of
+   * quota, a CLI that is missing or errors, an API that keeps failing after
+   * its retries. Its answer is returned as the primary's would be, with
+   * {@link ProviderResult.fallback} saying it stood in.
+   */
+  fallback?: Route;
 }
 
 /** A provider's raw text plus the token usage it reported, if any. */
@@ -62,37 +108,11 @@ export interface ProviderResult {
   text: string;
   /** Token counts from the response, when the provider reported them. */
   usage?: Usage;
-}
-
-/** A finite number, or `undefined` for anything else. */
-function num(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value)
-    ? value
-    : undefined;
-}
-
-/**
- * Assemble a {@link Usage} from input/output/total counts, deriving the total
- * from input + output when the provider omits it. Returns `undefined` when no
- * count is present so callers can tell "not reported" from "zero".
- */
-function buildUsage(
-  input: number | undefined,
-  output: number | undefined,
-  total: number | undefined,
-): Usage | undefined {
-  const resolvedTotal = total ??
-    (input !== undefined && output !== undefined ? input + output : undefined);
-  if (
-    input === undefined && output === undefined && resolvedTotal === undefined
-  ) {
-    return undefined;
-  }
-  return {
-    ...(input !== undefined ? { inputTokens: input } : {}),
-    ...(output !== undefined ? { outputTokens: output } : {}),
-    ...(resolvedTotal !== undefined ? { totalTokens: resolvedTotal } : {}),
-  };
+  /**
+   * Set when the primary call failed and the fallback route answered: the
+   * route that did, and why the primary failed.
+   */
+  fallback?: FallbackUse;
 }
 
 /** Read the token usage from a provider response, normalising field names. */
@@ -135,8 +155,47 @@ async function ensureOk(response: Response, provider: Provider): Promise<void> {
   }
 }
 
-/** POST the prompt to the provider and return its text and token usage. */
+/**
+ * Send the prompt to the provider and return its text and token usage; when
+ * that fails and {@link CallOptions.fallback} names a route, send it there
+ * instead and say so in the result.
+ */
 export async function callProvider(
+  provider: Provider,
+  key: string,
+  model: string,
+  system: string,
+  user: string,
+  options: CallOptions,
+): Promise<ProviderResult> {
+  const fallback = options.fallback;
+  try {
+    return await callOne(provider, key, model, system, user, options);
+  } catch (error) {
+    if (fallback === undefined) throw error;
+    const reason = messageOf(error);
+    try {
+      const result = await callOne(
+        fallback.provider,
+        fallback.key,
+        fallback.model,
+        system,
+        user,
+        options,
+      );
+      return { ...result, fallback: { route: fallback, reason } };
+    } catch (fallbackError) {
+      // Both failed: say why each did, not only the fallback's half.
+      throw new AiReviewError(
+        `${provider} failed (${reason}); the fallback ${fallback.provider} ` +
+          `failed too: ${messageOf(fallbackError)}`,
+      );
+    }
+  }
+}
+
+/** Send the prompt to one provider and return its text and token usage. */
+async function callOne(
   provider: Provider,
   key: string,
   model: string,
@@ -149,6 +208,24 @@ export async function callProvider(
   const geminiSchema = options.schema?.gemini ?? ASSESSMENT_GEMINI_SCHEMA;
   const schemaName = options.schemaName ?? "assessment";
   const maxTokens = options.maxTokens ?? 16000;
+  if (provider === "claude-code") {
+    return await callClaudeCode({
+      token: key,
+      model,
+      system,
+      user,
+      schema: jsonSchema,
+      maxTokens,
+      ...(options.effort !== undefined ? { effort: options.effort } : {}),
+      ...(options.runTool !== undefined ? { runTool: options.runTool } : {}),
+      ...(options.installCli !== undefined
+        ? { installCli: options.installCli }
+        : {}),
+      ...(options.withheldEnv !== undefined
+        ? { withheldEnv: options.withheldEnv }
+        : {}),
+    });
+  }
   if (provider === "claude") {
     // `output_config.format` enforces the JSON shape server-side.
     const outputConfig: Record<string, unknown> = {

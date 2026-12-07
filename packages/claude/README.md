@@ -60,6 +60,9 @@ await ClaudeTasks.run((s) =>
 ```
 @module
 
+const CLAUDE_RELEASES_URL: "https://downloads.claude.ai/claude-code-releases"
+  Where Claude Code's native releases are published.
+
 const ClaudeTasks: ClaudeTasksApi
   Typed task functions for the Claude Code CLI.
 
@@ -81,6 +84,42 @@ class ClaudeConfigSettings extends ClaudeCommandSettings
   override protected group(): string
     The leading subcommand group token: `"config"`.
 
+class ClaudeInstallSettings
+  Fluent settings for {@link ClaudeTasks.install}: the release to install and
+  where to put it. {@link version} is required.
+
+  version_?: string
+    The exact release to install. Set by {@link version}.
+  destDir_?: PathLike
+    The install directory. Set by {@link destDir}.
+  checksums_?: Readonly<Record<string, string>>
+    Pinned SHA-256s, by platform name. Set by {@link checksums}.
+  platform_?: InstallPlatform
+    The platform to install for. Set by {@link platform}.
+  download_?: DownloadFn
+    The downloader. Set by {@link download}.
+  fetchManifest_?: ManifestFetcher
+    The manifest fetcher. Set by {@link fetchManifest}.
+  version(version: string): this
+    The exact release, such as `"2.1.337"`. A channel such as `latest` is
+    refused: a build installs the same CLI every time it runs.
+  destDir(dir: PathLike): this
+    The directory to install `claude` into. Defaults to a per-version
+    directory under `.zuke/tools`, so two versions never share a path.
+  checksums(byPlatform: Readonly<Record<string, string>>): this
+    Pin the binary's SHA-256 for each platform, keyed by the release's
+    platform name (`linux-x64`, `darwin-arm64`, `win32-x64`, …). With a pin
+    the release manifest is not fetched, so the integrity check does not
+    rest on the download host. Without one, the checksum the release's
+    `manifest.json` records is used; a platform missing from the pins is
+    refused, never installed unchecked.
+  platform(platform: InstallPlatform): this
+    Install for this platform rather than the host's.
+  download(fn: DownloadFn): this
+    Override the downloader (an HTTPS download by default; a test seam).
+  fetchManifest(fn: ManifestFetcher): this
+    Override how the release manifest is fetched (a test seam).
+
 class ClaudeMcpSettings extends ClaudeCommandSettings
   Settings for a `claude mcp …` invocation (manage MCP servers).
 
@@ -94,7 +133,8 @@ class ClaudeRunSettings extends ToolSettings
   override protected defaultTool(): string
     The underlying executable: `claude`.
   prompt(text: string): this
-    The prompt to run non-interactively. Required.
+    The prompt to run non-interactively, as the `--print` argument. One of
+    this or {@link stdinPrompt} is required.
   model(id: string): this
     Pin the model by name or alias, e.g. `model("sonnet")` (`--model`).
   fallbackModel(id: string): this
@@ -129,6 +169,35 @@ class ClaudeRunSettings extends ToolSettings
     Resume a conversation, optionally by session id (`--resume`).
   verbose(): this
     Emit verbose logging (`--verbose`).
+  stdinPrompt(text: string): this
+    Send the prompt on standard input instead of as an argument — `claude --print` with no prompt operand reads it from stdin. For a prompt too
+    large for a command line, or one that should not appear in the process
+    table. With a {@link prompt} too, both are sent, as `cat file | claude -p "question"` sends both: the prompt operand, and stdin as its input.
+  systemPrompt(text: string): this
+    Replace the default system prompt entirely (`--system-prompt`).
+  jsonSchema(schema: string): this
+    Validate the final answer against a JSON Schema, given as JSON text
+    (`--json-schema`). With `outputFormat("json")` the validated value is the
+    result's `structured_output` field.
+  tools(...names: string[]): this
+    The built-in tools to make available (`--tools`). Called with no names it
+    renders `--tools ""`, which makes none available.
+  effort(level: ClaudeEffort): this
+    The effort level for the session (`--effort`).
+  safeMode(): this
+    Start with every customization — CLAUDE.md, skills, plugins, hooks, MCP
+    servers, custom agents — disabled (`--safe-mode`). Unlike `--bare`,
+    subscription (OAuth) authentication keeps working.
+  noSessionPersistence(): this
+    Don't save the session to disk (`--no-session-persistence`).
+  strictMcpConfig(): this
+    Only use MCP servers from `--mcp-config` (`--strict-mcp-config`).
+  settingSources(...sources: ClaudeSettingSource[]): this
+    The setting sources to load (`--setting-sources`). Called with none it
+    renders `--setting-sources ""`, which loads no user, project or local
+    settings file.
+  override protected stdinInput(): string | undefined
+    The prompt set with {@link stdinPrompt}, written to the CLI's stdin.
   override protected buildArgs(): string[]
     Assemble the `claude --print` argv.
 
@@ -151,6 +220,21 @@ interface ClaudeTasksApi
     Manage configuration (`claude config …`).
   update(configure?: Configure<ClaudeUpdateSettings>): Promise<CommandOutput>
     Self-update the CLI (`claude update`).
+  install(configure: Configure<ClaudeInstallSettings>): Promise<AbsolutePath>
+    Install the CLI from Claude Code's native release, the binary its own
+    installer downloads, and resolve to the installed `claude`. The download
+    is checked against a SHA-256 before it is installed: the one
+    {@link ClaudeInstallSettings.checksums} pins, or else the one the
+    release's manifest records. Nothing runs at install time. Point a task at
+    the result with `.toolPath(...)`.
+
+    ```ts
+    const claude = await ClaudeTasks.install((s) => s.version("2.1.337"));
+    await ClaudeTasks.run((s) => s.toolPath(String(claude)).prompt("hi"));
+    ```
+
+type ClaudeEffort = "low" | "medium" | "high" | "xhigh" | "max"
+  Effort level for a run (`--effort`).
 
 type ClaudeInputFormat = "text" | "stream-json"
   Input format for a headless `claude --print` run (`--input-format`).
@@ -160,6 +244,13 @@ type ClaudeOutputFormat = "text" | "json" | "stream-json"
 
 type ClaudePermissionMode = "default" | "acceptEdits" | "bypassPermissions" | "plan"
   Permission mode for a run (`--permission-mode`).
+
+type ClaudeSettingSource = "user" | "project" | "local"
+  A settings file the CLI can load (`--setting-sources`).
+
+type ManifestFetcher = (url: string) => Promise<unknown>
+  Fetches a release's `manifest.json` and returns it parsed: an HTTPS fetch
+  in production, a fake in tests.
 ````
 
 </details>

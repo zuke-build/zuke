@@ -54,6 +54,15 @@ assessment JSON shape is enforced **server-side** via each provider's
 structured-output mode (Claude `output_config.format`, OpenAI strict
 `json_schema`, Gemini `responseSchema`), not merely requested in the prompt.
 
+`"claude-code"` reviews on a **Claude subscription** instead of API credits: its
+key is the token `claude setup-token` prints (`CLAUDE_CODE_OAUTH_TOKEN`), and it
+runs the Claude Code CLI (`claude --print`) with the reviewer's own system
+prompt, the same JSON schema (`--json-schema`), no tools, and none of the
+checkout's customizations (`--safe-mode`). `aiReviewWorkflow` installs the
+pinned CLI for it. Pair it with `.fallback((f) => f.provider("openai")
+.apiKey(key))`, so a usage limit or a missing token moves the review to an API
+provider rather than losing it. The report says when that happened.
+
 ## Options (all optional, with defaults)
 
 `.model(...)`, `.effort(...)`, `.diff((d) => d.base("origin/main"))`,
@@ -628,6 +637,25 @@ class DiscussionSettings
   threads_(): boolean
     INTERNAL: whether findings are also anchored to review threads.
 
+class FallbackSettings
+  Settings for a reviewer's fallback, configured through
+  `Reviewer.fallback((f) => …)`. `.provider(...)` and `.apiKey(...)` are
+  required for the fallback to be used; the model defaults to the provider's
+  recommended one.
+
+  get provider_(): Provider | undefined
+    The fallback's provider, once `.provider(...)` has been called.
+  get apiKey_(): AnyParameter | string | undefined
+    The fallback's key (a parameter — for its env var — or a literal).
+  provider(provider: Provider): this
+    Set the fallback's provider.
+  apiKey(apiKey: AnyParameter | string): this
+    Set the fallback's key, from a secret parameter or a literal string.
+  model(model: string): this
+    Override the fallback's model (default: the provider's recommended).
+  get model_(): string | undefined
+    INTERNAL: the configured model, if `.model(...)` was called.
+
 class GateSettings
   Fluent gate configuration passed to {@link "./reviewer.ts".Reviewer.failWhen}.
 
@@ -754,6 +782,8 @@ class Reviewer implements Validation
     The model provider, once `.provider(...)` has been called.
   get apiKey_(): AnyParameter | string | undefined
     The configured API key (a parameter — for its env var — or a literal).
+  get fallback_(): FallbackSettings | undefined
+    The fallback route, once `.fallback(...)` has been called.
   get commentEnabled_(): boolean
     Whether `.comment()` is set — i.e. this reviewer posts to the PR.
   get commentToken_(): CommentTokenSource | undefined
@@ -767,6 +797,22 @@ class Reviewer implements Validation
     Set the API key, from a secret parameter or a literal string (required).
   model(model: string): this
     Override the model (default: the provider's recommended model).
+  fallback(configure: Configure<FallbackSettings>): this
+    Where to send the review when the primary provider cannot: its key is
+    missing, or its call fails — a subscription out of quota, a CLI that is
+    missing or errors, an API still failing after its retries. Every call of
+    the review (the assessment, verify, adjudication, the reworded-finding
+    check) falls back the same way, and the report says when one did, and
+    why, so a stand-in review is never mistaken for the primary's.
+
+    ```ts
+    r.provider("claude-code").apiKey(this.claudeToken)
+      .fallback((f) => f.provider("openai").apiKey(this.openaiKey));
+    ```
+
+    Pairs with `claude-code`: a subscription's usage limit is a failure an API
+    key does not share. With `.skipIfKeyMissing()`, the review skips only when
+    neither key is set.
   effort(effort: Effort): this
     Set the thinking-effort hint (honoured by Claude; ignored elsewhere).
   criteria(criteria: string): this
@@ -844,6 +890,13 @@ class Reviewer implements Validation
     remember its result, since a review posts more than once. The generated
     workflow cannot name a secret for a function, so it passes the host's
     default token alongside, for the function to fall back to.
+  withholdEnv(...secrets: (AnyParameter | string)[]): this
+    Secrets a CLI provider's tool must not see, as the parameters that read
+    them or as variable names — the build's other credentials, such as a
+    GitHub App's private key a {@link commentToken} function mints with. The
+    CLI is handed the subscription token alone: the runner's own tokens, the
+    fallback's key and a parameter comment token are withheld without being
+    named here. Repeated calls add to the list.
   githubToken(token: CommentTokenSource): this
     Backwards-compatible alias for {@link commentToken}.
   reactions(enabled: boolean): this
@@ -870,6 +923,11 @@ class Reviewer implements Validation
     Suppress the findings printout and the job-summary section.
   fetch(impl: typeof fetch): this
     The `fetch` implementation for the API call (test seam).
+  runTool(impl: ToolRunner): this
+    How a CLI provider's tool is run, e.g. `claude-code`'s (test seam).
+  installCli(impl: CliInstaller): this
+    How a CLI provider's tool is installed, resolving to its path (test seam;
+    `claude-code` installs its pinned release otherwise).
   exec(run: (argv: string[]) => Promise<string>): this
     The `git` runner used to produce the diff (test seam).
   env(reader: EnvReader): this
@@ -1282,6 +1340,11 @@ type AgentRunner = (context: AgentContext) => Promise<AgentResult> | AgentResult
 type AssessmentType = "generic" | "security" | "secrets" | "correctness" | "license"
   The kind of review an assessment performs.
 
+type CliInstaller = () => Promise<string>
+  Installs the Claude Code CLI and resolves to the binary's path:
+  {@link ClaudeTasks.install} of the pinned release in production, a fake in
+  tests.
+
 type CommandRole = "read" | "triage" | "write" | "maintain" | "admin"
   A repository role a commenter may hold, as GitHub's collaborators API
   reports it (`role_name`) — see `ReviewCommandSettings.role`.
@@ -1304,8 +1367,10 @@ type EnvReader = (name: string) => string | undefined
 type GateRule = { kind: "score"; value: number; } | { kind: "severity"; value: Severity; }
   A configured rule for {@link "./reviewer.ts".Reviewer.failWhen}.
 
-type Provider = "claude" | "openai" | "gemini"
-  A supported model provider.
+type Provider = "claude" | "openai" | "gemini" | "claude-code"
+  A supported model provider. `claude`, `openai` and `gemini` call the vendor's
+  HTTP API with an API key; `claude-code` runs the Claude Code CLI with a
+  Claude subscription's token (`claude setup-token`) instead of API credits.
 
 type ReviewSecret = AnyParameter | string
   A repository secret named to a workflow: the build's parameter, or its name.
@@ -1334,6 +1399,10 @@ type RunScope = "local" | "ci" | "both"
 
 type Severity = "none" | "low" | "medium" | "high" | "critical"
   A severity level, ordered `none` < `low` < `medium` < `high` < `critical`.
+
+type ToolRunner = (settings: ToolSettings) => Promise<CommandOutput>
+  Runs a configured tool and returns its output: `settings.run()` in
+  production, a fake in tests (the seam that keeps them hermetic).
 ````
 
 </details>
