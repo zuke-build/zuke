@@ -53,11 +53,12 @@ node build.ts ci   # run the full gate to confirm a clean baseline
 
 The `deno task` commands above are the Deno lane. **Run `npm ci` and then `node
 build.ts ci` before opening a pull request — it must be green.** That is the
-gate CI's `ci` job runs (see [`AGENTS.md`](./AGENTS.md#commands) for the full
-check list); `deno task ci` / `./zuke ci` runs the same targets on Deno, and CI
-runs the suite on Deno too. If you change a public API, regenerate the docs in
-the same change (`./zuke apiDocs`) — `ci` includes `apiDocsCheck`, which fails
-on stale generated docs.
+gate CI's `ci` job runs (see
+[`MAINTAINING.md`](./MAINTAINING.md#toolchain-and-the-gate) for the full check
+list); `deno task ci` / `./zuke ci` runs the same targets on Deno, and CI runs
+the suite on Deno too. If you change a public API, regenerate the docs in the
+same change (`./zuke apiDocs`) — `ci` includes `apiDocsCheck`, which fails on
+stale generated docs.
 
 ## Coding standards (non-negotiable)
 

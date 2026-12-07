@@ -33,7 +33,7 @@ Last reviewed: **2026-11**.
   compiler for the repository's own gate as soon as Deno declares it stable.
   Until then the default checker stays authoritative; the unstable flag is not
   allowed into CI. Status is tracked in
-  [`AGENTS.md`](./AGENTS.md#typescript-7--tsgo).
+  [`MAINTAINING.md`](./MAINTAINING.md#typescript-7).
 
 ## Explicit non-goals
 
