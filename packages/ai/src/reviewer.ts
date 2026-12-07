@@ -992,12 +992,15 @@ export class Reviewer implements Validation {
    * command, so every reviewer of the run shares it. A refusal is answered 😕
    * — with the lookup's own token, the job's `GITHUB_TOKEN` — posts nothing on
    * the pull request, and **throws**: returning would let the run go on,
-   * which the commenter was never allowed to start.
+   * which the commenter was never allowed to start. Answers whether a
+   * command was looked up and admitted: `false` on a run no comment started.
    */
-  async #refuseUnauthorizedCommand(context: ValidationContext): Promise<void> {
+  async #refuseUnauthorizedCommand(
+    context: ValidationContext,
+  ): Promise<boolean> {
     const host = detectReviewHost(this.#env);
     const authorize = host?.authorizeCommand?.(this.#env);
-    if (host === undefined || authorize === undefined) return;
+    if (host === undefined || authorize === undefined) return false;
     let token = this.#env(host.defaultTokenEnv) ?? "";
     if (token === "") {
       try {
@@ -1015,7 +1018,7 @@ export class Reviewer implements Validation {
     const { allowed, reason } = await verdict;
     if (allowed) {
       if (!this.#quiet) console.log(`[${this.name}] ${reason}`);
-      return;
+      return true;
     }
     await this.#answerCommand("unable", token);
     throw new AiReviewError(
@@ -1026,11 +1029,15 @@ export class Reviewer implements Validation {
   /**
    * The run's preflight: on a comment-started run, refuse a commenter who may
    * not start a review before any target — a dependency included — has
-   * started (see {@link Validation.preflight}). A no-op on any other run.
+   * started (see {@link Validation.preflight}), and, for an admitted command
+   * the generated workflow lets stand in for the pull request's own review,
+   * re-run that review and set the step's `rerun=true` output. A no-op on any
+   * other run.
    */
   async preflight(context: ValidationContext): Promise<void> {
-    await this.#refuseUnauthorizedCommand(context);
-    await this.#rerunOwnReview(context);
+    if (await this.#refuseUnauthorizedCommand(context)) {
+      await this.#rerunOwnReview(context);
+    }
   }
 
   /**

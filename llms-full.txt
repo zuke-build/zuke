@@ -29096,7 +29096,10 @@ class Reviewer implements Validation
   async preflight(context: ValidationContext): Promise<void>
     The run's preflight: on a comment-started run, refuse a commenter who may
     not start a review before any target — a dependency included — has
-    started (see {@link Validation.preflight}). A no-op on any other run.
+    started (see {@link Validation.preflight}), and, for an admitted command
+    the generated workflow lets stand in for the pull request's own review,
+    re-run that review and set the step's `rerun=true` output. A no-op on any
+    other run.
   async validate(context: ValidationContext): Promise<void>
     Run the review and gate the build. Throws an {@link AiReviewError} when the
     gate trips (or on a configuration/API error with `onError: "fail"`).
@@ -29239,7 +29242,9 @@ interface AiTasksApi
     a reviewer's gate trips, as the target it guards would fail.
   preflight(configure: Configure<ReviewSettings>): Promise<void>
     Run the reviewers' preflight: on a comment-started run, refuse a commenter
-    who may not start a review. A no-op on any other run.
+    who may not start a review, and for an admitted command the generated
+    workflow lets stand in for the pull request's own review, re-run that
+    review and set the step's `rerun=true` output. A no-op on any other run.
 
 interface Assessment
   The structured result of a review.

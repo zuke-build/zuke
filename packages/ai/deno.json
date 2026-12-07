@@ -8,7 +8,7 @@
   },
   "imports": {
     "@zuke/claude": "jsr:@zuke/claude@^1.1.2",
-    "@zuke/core": "jsr:@zuke/core@^1.82.0",
+    "@zuke/core": "jsr:@zuke/core@^1.86.0",
     "@zuke/gh": "jsr:@zuke/gh@^1.13.0"
   },
   "publish": {

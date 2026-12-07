@@ -390,6 +390,28 @@ test("preflight is a no-op on a run no comment started", async () => {
   );
 });
 
+test("a re-run is never started without an admitted command", async () => {
+  const calls: string[] = [];
+  const fetch = ((input: string | URL | Request) => {
+    calls.push(String(input));
+    return Promise.reject(new Error(`unexpected call ${String(input)}`));
+  }) as typeof globalThis.fetch;
+  await withEnv({
+    GITHUB_ACTIONS: "true",
+    GITHUB_REPOSITORY: "zuke-build/zuke",
+    GITHUB_WORKFLOW_REF:
+      "zuke-build/zuke/.github/workflows/ai-review.yml@refs/heads/master",
+    GITHUB_TOKEN: "job-token",
+    ZUKE_REVIEW_PR: "64",
+    ZUKE_REVIEW_COMMENT: undefined,
+    ZUKE_REVIEW_RERUN: "true",
+  }, async () => {
+    await securityReviewer((r) => r.provider("claude").apiKey("k").fetch(fetch))
+      .preflight({ ...noRedactionContext("review"), runId: "no-command" });
+  });
+  assertEquals(calls, []);
+});
+
 test("an admitted command's preflight re-runs the pull request's own review once, answers 👍 and sets the output", async () => {
   const github = fakeReactions();
   const sha = "c".repeat(40);
@@ -435,6 +457,7 @@ test("an admitted command's preflight re-runs the pull request's own review once
   }) as typeof globalThis.fetch;
   await withTemp(async (dir) => {
     const output = `${dir}/output`;
+    await FileTasks.writeText(output, "earlier=1\n");
     await captureLines(() =>
       withEnv({
         GITHUB_ACTIONS: "true",
@@ -459,7 +482,10 @@ test("an admitted command's preflight re-runs the pull request's own review once
       })
     );
     assertEquals(posts.length, 1);
-    assertEquals(await FileTasks.readText(output), "rerun=true\n");
+    assertEquals(
+      await FileTasks.readText(output),
+      "earlier=1\nrerun=true\n",
+    );
   });
   assertEquals(
     github.on(

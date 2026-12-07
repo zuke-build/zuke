@@ -88,7 +88,9 @@ export interface AiTasksApi {
   review(configure: Configure<ReviewSettings>): Promise<void>;
   /**
    * Run the reviewers' preflight: on a comment-started run, refuse a commenter
-   * who may not start a review. A no-op on any other run.
+   * who may not start a review, and for an admitted command the generated
+   * workflow lets stand in for the pull request's own review, re-run that
+   * review and set the step's `rerun=true` output. A no-op on any other run.
    */
   preflight(configure: Configure<ReviewSettings>): Promise<void>;
 }

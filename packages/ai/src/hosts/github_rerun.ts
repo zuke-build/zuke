@@ -118,10 +118,11 @@ async function ownRun(
  */
 async function recordRerun(output: string | undefined): Promise<void> {
   if (output === undefined || output === "") return;
-  const before = await FileTasks.exists(output)
-    ? await FileTasks.readText(output)
-    : "";
-  await FileTasks.writeText(output, `${before}${RERUN_OUTPUT}=true\n`);
+  await FileTasks.writeText(
+    output,
+    `${RERUN_OUTPUT}=true\n`,
+    (s) => s.append(),
+  );
 }
 
 /**
