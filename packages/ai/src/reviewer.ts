@@ -123,6 +123,7 @@ import {
   type ReviewFacts,
   settle,
 } from "./approval.ts";
+import { reviewedHead } from "./reviewed_head.ts";
 import { verdictsGeminiSchema, verdictsJsonSchema } from "./schema.ts";
 import { anchorableLines, changedPaths, fileSectionCount } from "./diff.ts";
 import { allReplies, withThreadRebuttals } from "./threads.ts";
@@ -170,12 +171,6 @@ const CALLER_VERDICTS = new Map<string, Promise<CallerVerdict>>();
  * {@link CALLER_VERDICTS} is.
  */
 const RERUNS = new Map<string, Promise<boolean>>();
-
-/** A pull request's merge ref: GitHub's own, or the one a comment run fetches. */
-const MERGE_REF = /^refs\/(?:zuke\/)?pull\/\d+\/merge$/;
-
-/** A full commit id, SHA-1 or SHA-256. */
-const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
 /**
  * Where a reviewer's comment-posting token comes from: a secret parameter (for
@@ -1626,51 +1621,6 @@ export class Reviewer implements Validation {
   }
 
   /**
-   * The pull request's head commit behind the reviewed diff, or `undefined`
-   * when it cannot be told: a literal diff, or a ref git cannot read. A pull
-   * request's merge ref — fetched for a comment-started run, or checked out
-   * by a `pull_request` run (`GITHUB_REF`) — is its merge onto the base, whose
-   * second parent is the head that was merged. Any other checkout cannot be
-   * pinned to the head, so it never decides. The parents are read from the
-   * commit object itself, which a shallow clone keeps although it cuts the
-   * history they point to.
-   */
-  async #reviewedHead(
-    headRef: string | undefined,
-  ): Promise<string | undefined> {
-    if (this.#diff.text_() !== undefined) return undefined;
-    const ref = headRef ?? "HEAD";
-    if (!MERGE_REF.test(headRef ?? this.#env("GITHUB_REF") ?? "")) {
-      return undefined;
-    }
-    const run = this.#run();
-    try {
-      const sha = (await run([
-        "git",
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        `${ref}^{commit}`,
-      ])).trim();
-      if (!COMMIT.test(sha)) return undefined;
-      // A checkout, rather than the merge ref fetched here, is GitHub's merge
-      // only when it is the commit the event names: a workflow may check out
-      // the head itself, whose second parent its author chose.
-      if (headRef === undefined && sha !== this.#env("GITHUB_SHA")) {
-        return undefined;
-      }
-      const parents = (await run(["git", "cat-file", "commit", sha]))
-        .split("\n")
-        .flatMap((line) => line.startsWith("parent ") ? [line.slice(7)] : []);
-      return parents.length === 2 && COMMIT.test(parents[1])
-        ? parents[1]
-        : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
-  /**
    * The host's review decisions on this pull request with the comment token,
    * or `undefined` — warning why — when there are none to make.
    */
@@ -1917,7 +1867,9 @@ export class Reviewer implements Validation {
     // A panel member records its head whether or not it set `.approve()`: the
     // panel decides for all of its members when any one of them did.
     if (this.#approval !== undefined || seat !== undefined) {
-      facts.head = await this.#reviewedHead(resolved.headRef);
+      facts.head = this.#diff.text_() === undefined
+        ? await reviewedHead(this.#run(), this.#env, resolved.headRef)
+        : undefined;
     }
     // A changed file the include and exclude globs left out was not reviewed.
     let complete = fileSectionCount(diff) ===
