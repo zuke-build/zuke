@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.0](https://github.com/zuke-build/zuke/compare/engine-v1.8.0...engine-v1.9.0) (2026-12-07)
+
+
+### Features
+
+* **ai:** review with a Claude subscription through the Claude Code CLI ([#1281](https://github.com/zuke-build/zuke/issues/1281)) ([51adb55](https://github.com/zuke-build/zuke/commit/51adb555fdb7f6d9e9d13fd359fc1a4e51179ee9))
+
 ## [1.8.0](https://github.com/zuke-build/zuke/compare/engine-v1.7.0...engine-v1.8.0) (2026-11-30)
 
 
