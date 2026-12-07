@@ -82,6 +82,13 @@ const CALLERS_STEP_ID = "callers";
 const PREFLIGHT_JOB_ID = "commandPreflight";
 
 /**
+ * The job that reviews on command, whether it checks the commenter itself or
+ * runs after {@link PREFLIGHT_JOB_ID}: one id and one name, so the two shapes
+ * never disagree on what branch protection and the tests refer to.
+ */
+const COMMAND_JOB = { id: "commandReview", name: "AI review on command" };
+
+/**
  * The concurrency group every command job queues in: the pull request's
  * number from the comment event, never cancelling what is in flight. One
  * value, so the preflight and the review can never land in different groups.
@@ -879,8 +886,7 @@ class AiReviewWorkflow extends CiFile {
     comments: boolean,
   ): CiJob {
     return this.#githubJob({
-      id: "commandReview",
-      name: "AI review on command",
+      ...COMMAND_JOB,
       gate: AiReviewWorkflow.#commandGate(texts),
       steps: [
         AiReviewWorkflow.#preflightStep(target, caller, false),
@@ -938,8 +944,7 @@ class AiReviewWorkflow extends CiFile {
         },
       }),
       this.#githubJob({
-        id: "commandReview",
-        name: "AI review on command",
+        ...COMMAND_JOB,
         needs: [PREFLIGHT_JOB_ID],
         gate:
           `${needs}.${ALLOWED_OUTPUT} == 'true' && ${needs}.${RERUN_OUTPUT} != 'true'`,
