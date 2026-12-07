@@ -255,6 +255,22 @@ export interface ReviewHost {
     | ((token: string, doFetch: typeof fetch) => Promise<CallerVerdict>)
     | undefined;
   /**
+   * Re-run the pull request's own review for a comment-started run, so its
+   * verdict lands on the check the pull request shows: `undefined` when the
+   * run was not started for a pull request, otherwise a function answering
+   * whether the host accepted the re-run, and on acceptance recording it for
+   * the step that skips its own review (GitHub: `rerun=true` in the step's
+   * outputs). A failure to reach the host answers `false` and the run reviews
+   * the pull request itself; a failure to record an accepted re-run throws,
+   * since reviewing too would post a second assessment. Optional, and present
+   * only on hosts whose pull requests have such a check (GitHub).
+   */
+  rerunCommand?(
+    env: EnvReader,
+  ):
+    | ((token: string, doFetch: typeof fetch) => Promise<boolean>)
+    | undefined;
+  /**
    * Resolve the host context and return the reactions the reviewer uses to
    * signal its progress on the pull/merge request **description**, or
    * `undefined` when the environment has no pull-request context — as in

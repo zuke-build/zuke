@@ -157,6 +157,13 @@ const PROGRESS = new ReviewProgress();
 const CALLER_VERDICTS = new Map<string, Promise<CallerVerdict>>();
 
 /**
+ * Whether the pull request's own review was re-run, asked once per run and
+ * command and shared by every reviewer in the process, keyed as
+ * {@link CALLER_VERDICTS} is.
+ */
+const RERUNS = new Map<string, Promise<boolean>>();
+
+/**
  * Where a reviewer's comment-posting token comes from: a secret parameter (for
  * its env var), a literal, or a function that produces the token when a post
  * first needs it — the shape for a token minted by the build itself, such as a
@@ -985,12 +992,15 @@ export class Reviewer implements Validation {
    * command, so every reviewer of the run shares it. A refusal is answered 😕
    * — with the lookup's own token, the job's `GITHUB_TOKEN` — posts nothing on
    * the pull request, and **throws**: returning would let the run go on,
-   * which the commenter was never allowed to start.
+   * which the commenter was never allowed to start. Answers whether a
+   * command was looked up and admitted: `false` on a run no comment started.
    */
-  async #refuseUnauthorizedCommand(context: ValidationContext): Promise<void> {
+  async #refuseUnauthorizedCommand(
+    context: ValidationContext,
+  ): Promise<boolean> {
     const host = detectReviewHost(this.#env);
     const authorize = host?.authorizeCommand?.(this.#env);
-    if (host === undefined || authorize === undefined) return;
+    if (host === undefined || authorize === undefined) return false;
     let token = this.#env(host.defaultTokenEnv) ?? "";
     if (token === "") {
       try {
@@ -999,7 +1009,7 @@ export class Reviewer implements Validation {
         token = "";
       }
     }
-    const key = `${runOf(context)}\n${this.#env(REVIEW_COMMENT_ENV) ?? ""}`;
+    const key = this.#commandKey(context);
     let verdict = CALLER_VERDICTS.get(key);
     if (verdict === undefined) {
       verdict = authorize(token, this.#fetch ?? fetch);
@@ -1008,7 +1018,7 @@ export class Reviewer implements Validation {
     const { allowed, reason } = await verdict;
     if (allowed) {
       if (!this.#quiet) console.log(`[${this.name}] ${reason}`);
-      return;
+      return true;
     }
     await this.#answerCommand("unable", token);
     throw new AiReviewError(
@@ -1019,10 +1029,52 @@ export class Reviewer implements Validation {
   /**
    * The run's preflight: on a comment-started run, refuse a commenter who may
    * not start a review before any target — a dependency included — has
-   * started (see {@link Validation.preflight}). A no-op on any other run.
+   * started (see {@link Validation.preflight}), and, for an admitted command
+   * the generated workflow lets stand in for the pull request's own review,
+   * re-run that review and set the step's `rerun=true` output. A no-op on any
+   * other run.
    */
   async preflight(context: ValidationContext): Promise<void> {
-    await this.#refuseUnauthorizedCommand(context);
+    if (await this.#refuseUnauthorizedCommand(context)) {
+      await this.#rerunOwnReview(context);
+    }
+  }
+
+  /**
+   * The key of one run's command: the run and the comment that started it.
+   * The authorization verdict and the re-run are each settled once per key,
+   * so every reviewer of the run shares them.
+   */
+  #commandKey(context: ValidationContext): string {
+    return `${runOf(context)}\n${this.#env(REVIEW_COMMENT_ENV) ?? ""}`;
+  }
+
+  /**
+   * For an admitted command on a same-repository pull request, re-run the
+   * pull request's own review, which puts the verdict on the check the pull
+   * request shows, and answer the comment 👍 once the host accepts it. Asked
+   * once per run and command, with the job's own token. Any failure leaves
+   * the run to review the pull request itself.
+   */
+  async #rerunOwnReview(context: ValidationContext): Promise<void> {
+    const host = detectReviewHost(this.#env);
+    const rerun = host?.rerunCommand?.(this.#env);
+    if (host === undefined || rerun === undefined) return;
+    const key = this.#commandKey(context);
+    if (RERUNS.has(key)) return;
+    // The job's own token, never the comment token the lookup can fall back
+    // to: the generated command job grants `actions: write` to it alone, so
+    // without it the run reviews the pull request itself, as on any failure.
+    const token = this.#env(host.defaultTokenEnv) ?? "";
+    const done = rerun(token, this.#fetch ?? fetch);
+    RERUNS.set(key, done);
+    if (!(await done)) return;
+    if (!this.#quiet) {
+      console.log(
+        `[${this.name}] re-ran the pull request's own review; it posts the verdict`,
+      );
+    }
+    await this.#answerCommand("started", token);
   }
 
   /**

@@ -71,6 +71,28 @@ install, scaffold, run, or on CI. Every change must keep it:
   `packages/cli/tests/binary_launcher_test.ts` and the setup tests fail on a
   launcher that mentions Deno.
 
+## As little YAML as possible (hard requirement)
+
+Zuke exists to move build logic out of YAML and into typed, tested code. So
+every piece of logic lives in Zuke code, **always**, and YAML is kept to the
+least a CI host forces on us. This holds for the workflows this repository
+commits, and for every workflow, pipeline or job a package generates for someone
+else's project:
+
+- A step is a `./zuke <target>` call (or a pinned action GitHub requires, such
+  as the checkout). It never carries a script: no multi-line `run: |`, no `gh
+  api`, no `jq`, no shell parsing or conditionals.
+- The YAML holds only what the host cannot take from code: triggers,
+  permissions, concurrency, secrets passed as `env`, and `if:` gates on event
+  metadata or on a step output a target set.
+- A decision a step needs is made by a target and handed back as an output or an
+  exit code, never computed in the workflow. The comment-command re-run is the
+  model: it was a shell step, and is now the reviewers' preflight, through
+  `@zuke/ai`'s code, with unit and integration tests.
+- When a change would add logic to YAML, add a target, a `*Tasks` method or a
+  build phase instead. A missing typed API is a reason to add one, not to drop
+  to shell.
+
 ## Coding guidelines (non-negotiable)
 
 Source comments cite these by number; keep the numbering stable.

@@ -68599,7 +68599,7 @@
             },
             {
               "name": "preflight",
-              "doc": "Run the reviewers' preflight: on a comment-started run, refuse a commenter\nwho may not start a review. A no-op on any other run.",
+              "doc": "Run the reviewers' preflight: on a comment-started run, refuse a commenter\nwho may not start a review, and for an admitted command the generated\nworkflow lets stand in for the pull request's own review, re-run that\nreview and set the step's `rerun=true` output. A no-op on any other run.",
               "params": [
                 {
                   "name": "configure",

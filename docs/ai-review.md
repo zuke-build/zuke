@@ -773,7 +773,9 @@ The generated job listens on `issue_comment` (GitHub delivers a pull request's
 conversation comments as issue comments) and runs only when every clause of its
 `if:` holds, all of them metadata GitHub asserts rather than anything in the
 comment's text: the comment is on a pull request; its author is not a bot
-account; and the body starts with one of the commands. It runs three steps:
+account; and the body starts with one of the commands. It runs two steps, each a
+one-line `./zuke` call; every decision is the build's, in code, and none is in
+the workflow file:
 
 1. **Check the commenter may start a review** runs `./zuke review --preflight`
    with the job's `GITHUB_TOKEN` and nothing else: no provider key, no App key.
@@ -789,7 +791,9 @@ account; and the body starts with one of the commands. It runs three steps:
    does not turn the run red: with no pre-filter anyone who can comment can type
    the command, and a red run for each would be noise and a lever anyone could
    pull.
-2. **Re-run the pull request's own review** runs only when that step passed, and
+
+   For an admitted commenter, the same preflight then **re-runs the pull
+   request's own review** (`hosts/github_rerun.ts` in `@zuke/ai`). It still
    holds the job's `GITHUB_TOKEN` alone, with `actions: write`, which only this
    job is granted. It reads the pull request's head repository from GitHub's own
    record of the pull request, never from the comment. For a same-repository
@@ -802,21 +806,22 @@ account; and the body starts with one of the commands. It runs three steps:
    commands, posts one assessment, and sets the `AI review` check the pull
    request shows, so a passing verdict turns a red check green with no push and
    no manual re-run. A re-run executes nothing a push by the branch's author had
-   not already executed with the same secrets. The step is `continue-on-error`
-   and sets its output only once GitHub accepted the re-run, then reacts 👍 on
-   the command comment. The step, and the job's `actions: write`, are generated
-   only when every secret the command adds with `.secrets(...)` is also on the
+   not already executed with the same secrets. Only once GitHub accepted it does
+   the preflight set the step's `rerun=true` output and react 👍 on the command
+   comment; any failure leaves the output unset. The generator turns the re-run
+   on (`ZUKE_REVIEW_RERUN`), and grants the job `actions: write`, only when
+   every secret the command adds with `.secrets(...)` is also on the
    `pull_request` job, because the re-run runs that job: a secret given to the
    command alone, such as App credentials that let it resolve threads, would be
-   missing from the re-run. Such a command reviews in its own job, as step 3
+   missing from the re-run. Such a command reviews in its own job, as step 2
    describes, on every pull request.
-3. **AI review with Zuke** runs only when step 1 passed and step 2 re-ran
-   nothing (or there is no step 2): a fork's pull request (whose push job never
-   ran and must not), a pull request with no completed run for its head commit,
-   a run still in progress or too old for GitHub to re-run, or an API error. It
-   runs with the keys, exactly as before, and its result stays in this run. Its
-   reviewers check the commenter again — the same answer, looked up once per run
-   — so the gate also holds on a core with no preflight phase.
+2. **AI review with Zuke** runs only when step 1 passed and re-ran nothing: a
+   fork's pull request (whose push job never ran and must not), a pull request
+   with no completed run for its head commit, a run still in progress or too old
+   for GitHub to re-run, or an API error. It runs with the keys, exactly as
+   before, and its result stays in this run. Its reviewers check the commenter
+   again — the same answer, looked up once per run — so the gate also holds on a
+   core with no preflight phase.
 
 The job passes the commenter's login, the least role and the admitted logins as
 `ZUKE_REVIEW_ACTOR`, `ZUKE_REVIEW_ROLE` and `ZUKE_REVIEW_USERS`. A workflow
