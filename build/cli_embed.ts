@@ -54,13 +54,26 @@ function shipped(path: string): boolean {
     !segments.some((part) => part.startsWith(".") || part === "node_modules");
 }
 
+/** A decoder that refuses bytes that are not UTF-8, so nothing is hashed with loss. */
+const UTF8 = new TextDecoder("utf-8", { fatal: true });
+
 /**
  * What the fingerprint reads of a file: its text with LF line endings, and
- * for `deno.json` everything but the `version` a release PR rewrites.
+ * for `deno.json` everything but the `version` a release PR rewrites. A file
+ * that is not UTF-8 throws, naming it.
  */
 async function fingerprinted(dir: string, relative: string): Promise<string> {
   const file = `${dir}/${relative}`;
-  const text = (await FileTasks.readText(file)).replaceAll("\r\n", "\n");
+  let decoded: string;
+  try {
+    decoded = UTF8.decode(await FileTasks.readBytes(file));
+  } catch {
+    throw new Error(
+      `${file} is not UTF-8 text: the CLI embed fingerprint hashes text, ` +
+        "so a binary file in a package would go unnoticed",
+    );
+  }
+  const text = decoded.replaceAll("\r\n", "\n");
   if (relative !== "deno.json") return text;
   let manifest: unknown;
   try {

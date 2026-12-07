@@ -422,6 +422,7 @@
     "/zuke",
     "/zuke.ps1",
     "packages/*/CHANGELOG.md",
+    "packages/cli/embedded.sha256",
     "assets/",
     ".github/workflows/",
     ".github/dependabot.yml",
