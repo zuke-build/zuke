@@ -1018,3 +1018,96 @@ test("a parameter with no env name is refused as a secret, by name", () => {
   discoverParameters(b);
   assertThrows(() => b.wf.render(), Error, "has no env name");
 });
+
+/** A build whose reviewer runs on the Claude subscription, OpenAI behind it. */
+function subscriptionBuild(
+  spec: Partial<Parameters<typeof aiReviewWorkflow>[0]> = {},
+  configure: (r: Reviewer, keys: {
+    claude: ReturnType<typeof parameter>;
+    openai: ReturnType<typeof parameter>;
+  }) => Reviewer = (r, keys) =>
+    r.provider("claude-code").apiKey(keys.claude)
+      .fallback((f) => f.provider("openai").apiKey(keys.openai)),
+): string {
+  class B extends Build {
+    claudeToken = parameter("Claude token").secret().env(
+      "CLAUDE_CODE_OAUTH_TOKEN",
+    );
+    openaiKey = parameter("OpenAI key").secret().env("OPENAI_API_KEY");
+    security = securityReviewer((r) =>
+      configure(r, { claude: this.claudeToken, openai: this.openaiKey })
+        .discussion((d) => d.commands("@zuke-build"))
+    );
+    review = target().validateBefore(this.security).executes(() => {});
+    wf = aiReviewWorkflow({ reviewers: [this.security], ...spec });
+  }
+  const b = new B();
+  discoverParameters(b);
+  return b.wf.render();
+}
+
+test("a claude-code reviewer installs its CLI itself: no install step", () => {
+  const yaml = subscriptionBuild();
+  // The reviewer runs ClaudeTasks.install, pinned and checksum-checked; the
+  // workflow runs no package manager on its behalf.
+  assertEquals(yaml.includes("Install the Claude Code CLI"), false);
+  assertEquals(yaml.includes("npm install"), false);
+});
+
+test("a fallback's key is mapped into the review step too", () => {
+  const yaml = subscriptionBuild();
+  assertStringIncludes(
+    yaml,
+    'CLAUDE_CODE_OAUTH_TOKEN: "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}"',
+  );
+  assertStringIncludes(
+    yaml,
+    'OPENAI_API_KEY: "${{ secrets.OPENAI_API_KEY }}"',
+  );
+});
+
+test("a blocking policy lets through the CLI's host, the fallback's, and its download host", () => {
+  const yaml = subscriptionBuild({
+    egress: "block",
+    allowedEndpoints: ["github.com:443"],
+  });
+  assertStringIncludes(
+    yaml,
+    'allowed-endpoints: "github.com:443 api.anthropic.com:443 ' +
+      'api.openai.com:443 downloads.claude.ai:443"',
+  );
+});
+
+test("the download host is not listed twice when the build already allows it", () => {
+  const yaml = subscriptionBuild({
+    egress: "block",
+    allowedEndpoints: ["downloads.claude.ai:443"],
+  });
+  assertEquals(yaml.split("downloads.claude.ai:443").length - 1, 2); // 2 jobs
+});
+
+test("a claude-code fallback alone still lets the CLI's download through", () => {
+  const yaml = subscriptionBuild(
+    { egress: "block", allowedEndpoints: [] },
+    (r, keys) =>
+      r.provider("openai").apiKey(keys.openai)
+        .fallback((f) => f.provider("claude-code").apiKey(keys.claude)),
+  );
+  assertStringIncludes(yaml, "downloads.claude.ai:443");
+});
+
+test("no CLI provider, no CLI download host", () => {
+  const yaml = subscriptionBuild(
+    { egress: "block", allowedEndpoints: [] },
+    (r, keys) => r.provider("openai").apiKey(keys.openai),
+  );
+  assertEquals(yaml.includes("downloads.claude.ai"), false);
+});
+
+test("no host adds an install step ahead of the review", () => {
+  for (const host of ["gitlab", "azure", "bitbucket"] as const) {
+    const yaml = subscriptionBuild({ host });
+    assertEquals(yaml.includes("claude-code@"), false);
+    assertEquals(yaml.includes("npm install"), false);
+  }
+});

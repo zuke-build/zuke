@@ -42,12 +42,12 @@ import {
   type CiPinResolver,
   type CiPipeline,
   type CiProvider,
-  envVarName,
   generateCi,
   ZUKE_ACTION,
 } from "@zuke/core";
 import { REVIEW_PR_ENV } from "./diff.ts";
-import { PROVIDER_HOSTS } from "./provider.ts";
+import { envOf } from "./env_name.ts";
+import { CLI_PROVIDERS, PROVIDER_HOSTS } from "./provider.ts";
 import { REVIEW_COMMENT_ENV } from "./hosts/github.ts";
 import { GITHUB_LOGIN } from "@zuke/gh";
 import {
@@ -122,6 +122,13 @@ const DEFAULT_TARGET = "review";
 
 /** Per-job time cap (matches the original hand-written GitHub workflow). */
 const DEFAULT_TIMEOUT_MINUTES = 15;
+
+/**
+ * Where a `claude-code` reviewer downloads the Claude Code CLI from, for a
+ * blocking egress policy: the reviewer installs it itself, through
+ * `ClaudeTasks.install`, so the workflow has no install step of its own.
+ */
+const CLAUDE_DOWNLOADS_ENDPOINT = "downloads.claude.ai:443";
 
 /**
  * A comment command safe to quote inside the generated `if:` expression: words
@@ -520,13 +527,6 @@ function secretNames(secrets: readonly ReviewSecret[]): string[] {
   });
 }
 
-/** Resolve the env var name for a parameter — honours `.env(...)` overrides. */
-function envOf(param: AnyParameter): string | undefined {
-  if (param.envName_ !== undefined) return param.envName_;
-  if (param.name_ === undefined) return undefined; // not yet discovered
-  return envVarName(param.name_);
-}
-
 /**
  * Each reviewer's effective key env var, whether any uses `.comment()`, and
  * the distinct providers they call — the hosts a blocking egress policy must
@@ -544,16 +544,26 @@ function reviewerEnv(
   const commentEnvs: string[] = [];
   const providers: Provider[] = [];
   let commentEnabled = false;
-  for (const reviewer of reviewers) {
-    const provider = reviewer.provider_;
+  // A reviewer's fallback is a route like its primary: its provider's host
+  // must be reachable and its key's secret mapped in, or the fallback fails
+  // exactly when it is needed.
+  const routes = reviewers.flatMap((reviewer) => [
+    { provider: reviewer.provider_, key: reviewer.apiKey_ },
+    {
+      provider: reviewer.fallback_?.provider_,
+      key: reviewer.fallback_?.apiKey_,
+    },
+  ]);
+  for (const { provider, key } of routes) {
     if (provider !== undefined && !providers.includes(provider)) {
       providers.push(provider);
     }
-    const key = reviewer.apiKey_;
     if (typeof key === "object") {
       const name = envOf(key);
       if (name !== undefined && !keyEnvs.includes(name)) keyEnvs.push(name);
     }
+  }
+  for (const reviewer of reviewers) {
     if (reviewer.commentEnabled_) {
       commentEnabled = true;
       const token = reviewer.commentToken_;
@@ -660,11 +670,18 @@ class AiReviewWorkflow extends CiFile {
     if (egress !== "block") {
       return { egress, action: this.#spec.hardenRunner };
     }
-    const allowedEndpoints = [...(this.#spec.allowedEndpoints ?? [])];
-    for (const provider of reviewerEnv(this.#spec.reviewers).providers) {
-      const endpoint = `${PROVIDER_HOSTS[provider]}:443`;
-      if (!allowedEndpoints.includes(endpoint)) allowedEndpoints.push(endpoint);
-    }
+    const providers = reviewerEnv(this.#spec.reviewers).providers;
+    // A Set keeps the first occurrence of each, so the order is the build's
+    // own endpoints, then the providers', then the CLI's download host.
+    const allowedEndpoints = [
+      ...new Set([
+        ...(this.#spec.allowedEndpoints ?? []),
+        ...providers.map((provider) => `${PROVIDER_HOSTS[provider]}:443`),
+        ...(providers.some((provider) => CLI_PROVIDERS.has(provider))
+          ? [CLAUDE_DOWNLOADS_ENDPOINT]
+          : []),
+      ]),
+    ];
     return { egress, allowedEndpoints, action: this.#spec.hardenRunner };
   }
 
@@ -852,6 +869,9 @@ class AiReviewWorkflow extends CiFile {
       // review applies. So the re-run is only generated when the push job
       // holds every secret the command adds.
       const canRerun = command.secrets.every((name) => name in env);
+      const reviewWhen = canRerun
+        ? `steps.${CALLERS_STEP_ID}.outcome == 'success' && steps.${RERUN_STEP_ID}.outputs.rerun != 'true'`
+        : `steps.${CALLERS_STEP_ID}.outcome == 'success'`;
       jobs.push(this.#githubJob(
         "commandReview",
         "AI review on command",
@@ -892,9 +912,7 @@ class AiReviewWorkflow extends CiFile {
             : []),
           {
             name: "AI review with Zuke",
-            if: canRerun
-              ? `steps.${CALLERS_STEP_ID}.outcome == 'success' && steps.${RERUN_STEP_ID}.outputs.rerun != 'true'`
-              : `steps.${CALLERS_STEP_ID}.outcome == 'success'`,
+            if: reviewWhen,
             run: `./zuke ${target}`,
             env: commandEnv,
           },
@@ -934,7 +952,9 @@ class AiReviewWorkflow extends CiFile {
         name: "AI review",
         runsOn: REVIEW_IMAGE,
         timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
-        steps: [{ name: "AI review with Zuke", run: `./zuke ${target}` }],
+        steps: [
+          { name: "AI review with Zuke", run: `./zuke ${target}` },
+        ],
       }],
     };
   }
@@ -956,7 +976,9 @@ class AiReviewWorkflow extends CiFile {
         name: "AI review",
         runsOn: REVIEW_IMAGE,
         timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
-        steps: [{ name: "AI review with Zuke", run: `./zuke ${target}` }],
+        steps: [
+          { name: "AI review with Zuke", run: `./zuke ${target}` },
+        ],
       }],
     };
   }
@@ -982,7 +1004,9 @@ class AiReviewWorkflow extends CiFile {
         name: "AI review",
         runsOn: "ubuntu-latest",
         timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
-        steps: [{ name: "AI review with Zuke", run: `./zuke ${target}`, env }],
+        steps: [
+          { name: "AI review with Zuke", run: `./zuke ${target}`, env },
+        ],
       }],
     };
   }

@@ -38,6 +38,8 @@ import {
   SubcommandSettings,
   ToolSettings,
 } from "@zuke/core/tooling";
+import type { AbsolutePath } from "@zuke/core";
+import { type ClaudeInstallSettings, installClaude } from "./install.ts";
 import type { CommandOutput } from "@zuke/core/shell";
 
 /** Output format for a headless `claude --print` run (`--output-format`). */
@@ -45,6 +47,12 @@ export type ClaudeOutputFormat = "text" | "json" | "stream-json";
 
 /** Input format for a headless `claude --print` run (`--input-format`). */
 export type ClaudeInputFormat = "text" | "stream-json";
+
+/** Effort level for a run (`--effort`). */
+export type ClaudeEffort = "low" | "medium" | "high" | "xhigh" | "max";
+
+/** A settings file the CLI can load (`--setting-sources`). */
+export type ClaudeSettingSource = "user" | "project" | "local";
 
 /** Permission mode for a run (`--permission-mode`). */
 export type ClaudePermissionMode =
@@ -77,13 +85,25 @@ export class ClaudeRunSettings extends ToolSettings {
   #resume = false;
   #resumeId?: string;
   #verbose = false;
+  #stdinPrompt?: string;
+  #systemPrompt?: string;
+  #jsonSchema?: string;
+  #tools?: string[];
+  #effort?: ClaudeEffort;
+  #safeMode = false;
+  #noSessionPersistence = false;
+  #strictMcpConfig = false;
+  #settingSources?: ClaudeSettingSource[];
 
   /** The underlying executable: `claude`. */
   protected override defaultTool(): string {
     return "claude";
   }
 
-  /** The prompt to run non-interactively. Required. */
+  /**
+   * The prompt to run non-interactively, as the `--print` argument. One of
+   * this or {@link stdinPrompt} is required.
+   */
   prompt(text: string): this {
     this.#prompt = text;
     return this;
@@ -192,12 +212,95 @@ export class ClaudeRunSettings extends ToolSettings {
     return this;
   }
 
+  /**
+   * Send the prompt on standard input instead of as an argument — `claude
+   * --print` with no prompt operand reads it from stdin. For a prompt too
+   * large for a command line, or one that should not appear in the process
+   * table. With a {@link prompt} too, both are sent, as `cat file | claude -p
+   * "question"` sends both: the prompt operand, and stdin as its input.
+   */
+  stdinPrompt(text: string): this {
+    this.#stdinPrompt = text;
+    return this;
+  }
+
+  /** Replace the default system prompt entirely (`--system-prompt`). */
+  systemPrompt(text: string): this {
+    this.#systemPrompt = text;
+    return this;
+  }
+
+  /**
+   * Validate the final answer against a JSON Schema, given as JSON text
+   * (`--json-schema`). With `outputFormat("json")` the validated value is the
+   * result's `structured_output` field.
+   */
+  jsonSchema(schema: string): this {
+    this.#jsonSchema = schema;
+    return this;
+  }
+
+  /**
+   * The built-in tools to make available (`--tools`). Called with no names it
+   * renders `--tools ""`, which makes none available.
+   */
+  tools(...names: string[]): this {
+    this.#tools = names;
+    return this;
+  }
+
+  /** The effort level for the session (`--effort`). */
+  effort(level: ClaudeEffort): this {
+    this.#effort = level;
+    return this;
+  }
+
+  /**
+   * Start with every customization — CLAUDE.md, skills, plugins, hooks, MCP
+   * servers, custom agents — disabled (`--safe-mode`). Unlike `--bare`,
+   * subscription (OAuth) authentication keeps working.
+   */
+  safeMode(): this {
+    this.#safeMode = true;
+    return this;
+  }
+
+  /** Don't save the session to disk (`--no-session-persistence`). */
+  noSessionPersistence(): this {
+    this.#noSessionPersistence = true;
+    return this;
+  }
+
+  /** Only use MCP servers from `--mcp-config` (`--strict-mcp-config`). */
+  strictMcpConfig(): this {
+    this.#strictMcpConfig = true;
+    return this;
+  }
+
+  /**
+   * The setting sources to load (`--setting-sources`). Called with none it
+   * renders `--setting-sources ""`, which loads no user, project or local
+   * settings file.
+   */
+  settingSources(...sources: ClaudeSettingSource[]): this {
+    this.#settingSources = sources;
+    return this;
+  }
+
+  /** The prompt set with {@link stdinPrompt}, written to the CLI's stdin. */
+  protected override stdinInput(): string | undefined {
+    return this.#stdinPrompt;
+  }
+
   /** Assemble the `claude --print` argv. */
   protected override buildArgs(): string[] {
-    if (this.#prompt === undefined) {
-      throw new Error("ClaudeTasks.run: .prompt() is required.");
+    const argv = ["--print"];
+    if (this.#prompt === undefined && this.#stdinPrompt === undefined) {
+      throw new Error(
+        "ClaudeTasks.run: .prompt() or .stdinPrompt() is required.",
+      );
     }
-    const argv = ["--print", this.#prompt];
+    if (this.#prompt !== undefined) argv.push(this.#prompt);
     if (this.#model !== undefined) argv.push("--model", this.#model);
     if (this.#fallbackModel !== undefined) {
       argv.push("--fallback-model", this.#fallbackModel);
@@ -240,6 +343,20 @@ export class ClaudeRunSettings extends ToolSettings {
       if (this.#resumeId !== undefined) argv.push(this.#resumeId);
     }
     if (this.#verbose) argv.push("--verbose");
+    if (this.#systemPrompt !== undefined) {
+      argv.push("--system-prompt", this.#systemPrompt);
+    }
+    if (this.#jsonSchema !== undefined) {
+      argv.push("--json-schema", this.#jsonSchema);
+    }
+    if (this.#tools !== undefined) argv.push("--tools", this.#tools.join(","));
+    if (this.#effort !== undefined) argv.push("--effort", this.#effort);
+    if (this.#safeMode) argv.push("--safe-mode");
+    if (this.#noSessionPersistence) argv.push("--no-session-persistence");
+    if (this.#strictMcpConfig) argv.push("--strict-mcp-config");
+    if (this.#settingSources !== undefined) {
+      argv.push("--setting-sources", this.#settingSources.join(","));
+    }
     return argv;
   }
 }
@@ -303,6 +420,20 @@ export interface ClaudeTasksApi {
   config(configure?: Configure<ClaudeConfigSettings>): Promise<CommandOutput>;
   /** Self-update the CLI (`claude update`). */
   update(configure?: Configure<ClaudeUpdateSettings>): Promise<CommandOutput>;
+  /**
+   * Install the CLI from Claude Code's native release, the binary its own
+   * installer downloads, and resolve to the installed `claude`. The download
+   * is checked against a SHA-256 before it is installed: the one
+   * {@link ClaudeInstallSettings.checksums} pins, or else the one the
+   * release's manifest records. Nothing runs at install time. Point a task at
+   * the result with `.toolPath(...)`.
+   *
+   * ```ts
+   * const claude = await ClaudeTasks.install((s) => s.version("2.1.337"));
+   * await ClaudeTasks.run((s) => s.toolPath(String(claude)).prompt("hi"));
+   * ```
+   */
+  install(configure: Configure<ClaudeInstallSettings>): Promise<AbsolutePath>;
 }
 
 /** Typed task functions for the Claude Code CLI. */
@@ -318,5 +449,8 @@ export const ClaudeTasks: ClaudeTasksApi = {
   },
   update(configure?: Configure<ClaudeUpdateSettings>): Promise<CommandOutput> {
     return runSettings(new ClaudeUpdateSettings(), configure);
+  },
+  install(configure: Configure<ClaudeInstallSettings>): Promise<AbsolutePath> {
+    return installClaude(configure);
   },
 };

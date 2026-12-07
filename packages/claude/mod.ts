@@ -21,3 +21,8 @@
  */
 
 export * from "./src/claude.ts";
+export {
+  CLAUDE_RELEASES_URL,
+  ClaudeInstallSettings,
+  type ManifestFetcher,
+} from "./src/install.ts";

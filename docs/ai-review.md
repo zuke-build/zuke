@@ -57,6 +57,70 @@ required calls. The key is read from a `parameter().secret()` (so Zuke masks it
 in CI output) or a literal string. Defaults: Claude `claude-opus-5-5`, plus a
 sane default model for OpenAI and Gemini — override with `.model(...)`.
 
+### On a Claude subscription: `claude-code`
+
+`.provider("claude-code")` reviews on a Claude subscription (Pro, Max, Team or
+Enterprise) instead of API credits. Its key is the subscription's long-lived
+token from `claude setup-token`, conventionally the `CLAUDE_CODE_OAUTH_TOKEN`
+secret:
+
+```ts
+claudeToken = parameter("Claude subscription token").secret()
+  .env("CLAUDE_CODE_OAUTH_TOKEN");
+review = securityReviewer((r) =>
+  r.provider("claude-code").apiKey(this.claudeToken).effort("high")
+);
+```
+
+That token is for Claude Code itself, not for the Messages API, so this provider
+runs the Claude Code CLI (`claude --print`) rather than calling the API. The
+call is the same review the HTTP providers make: `--system-prompt` replaces
+Claude Code's own system prompt with the reviewer's, `--json-schema` enforces
+the same schema, `--tools ""` leaves the model no tools, and `--safe-mode` loads
+none of the checkout's CLAUDE.md, hooks, skills, plugins or MCP servers, so a
+pull request cannot reach the reviewer through the repository it changes. The
+diff goes on the CLI's stdin and the token in its environment, never on the
+command line. An `ANTHROPIC_API_KEY` in the job is blanked for the call, so it
+cannot turn a subscription review into an API-billed one. The job's other
+credentials are blanked too, since the CLI has no use for them: the runner's own
+tokens (`GITHUB_TOKEN`, `GH_TOKEN` and the Actions runtime and OIDC tokens), and
+the variables the fallback's key and a parameter comment token are read from.
+Name any other secret the job holds with `.withholdEnv(...)`, a parameter or a
+variable name, such as the private key a minting `commentToken` function uses.
+The reviewer installs the CLI itself, with `ClaudeTasks.install` from
+`@zuke/claude`: the native release Claude Code's own installer downloads, pinned
+to a version `@zuke/ai` was tested against and checked against the SHA-256 it
+ships for each platform before anything is installed. No package manager runs
+and no install script executes, and the workflow has no install step; under a
+blocking egress policy `aiReviewWorkflow` lets `downloads.claude.ai` through. An
+install that fails is a failed call, which the fallback answers.
+
+Reviews count against the subscription's usage limits, and a call that hits one
+fails. Give such a reviewer a fallback.
+
+### Falling back to another provider
+
+`.fallback((f) => f.provider(...).apiKey(...).model(...))` names where the
+review goes when its primary provider cannot answer: its key is missing, or a
+call fails (a usage limit, a CLI that is missing or errors, an API still failing
+after its retries). Every call of the review falls back the same way. After the
+first fallback, the rest of the review goes to the fallback directly, so a
+primary that fails slowly costs its wait once. The report names the provider
+that did the review and the reason, so a stand-in review is never mistaken for
+the primary's. When the fallback answered for a primary call that failed, the
+answer is not cached, so the next run tries the primary again. When the
+primary's key is missing, the fallback is the route for the whole review, and
+its answers are cached under its own provider and model, as any review's are.
+
+```ts
+r.provider("claude-code").apiKey(this.claudeToken)
+  .fallback((f) => f.provider("openai").apiKey(this.openaiKey))
+  .skipIfKeyMissing(); // skips only when neither key is set
+```
+
+`aiReviewWorkflow` maps the fallback's key into the job and allows its host
+under a blocking egress policy, as it does for the primary.
+
 ## Schema enforcement (why the gate is reliable)
 
 The prompt tells the model the JSON shape, but a prompt can be ignored. So the
@@ -66,6 +130,8 @@ structured-output mode:
 - **Claude** → `output_config.format` (JSON schema).
 - **OpenAI** → `response_format: { type: "json_schema", strict: true }`.
 - **Gemini** → `generationConfig.responseSchema`.
+- **Claude Code** → the CLI's `--json-schema`, read back from
+  `structured_output`.
 
 The assessment is `{ score: 0–10, severity, summary, findings: [{ title,
 severity, file?, line?, detail? }] }`. The strict dialect (OpenAI/Claude) makes

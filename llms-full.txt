@@ -27347,6 +27347,9 @@ await ClaudeTasks.run((s) =>
 ```
 @module
 
+const CLAUDE_RELEASES_URL: "https://downloads.claude.ai/claude-code-releases"
+  Where Claude Code's native releases are published.
+
 const ClaudeTasks: ClaudeTasksApi
   Typed task functions for the Claude Code CLI.
 
@@ -27368,6 +27371,42 @@ class ClaudeConfigSettings extends ClaudeCommandSettings
   override protected group(): string
     The leading subcommand group token: `"config"`.
 
+class ClaudeInstallSettings
+  Fluent settings for {@link ClaudeTasks.install}: the release to install and
+  where to put it. {@link version} is required.
+
+  version_?: string
+    The exact release to install. Set by {@link version}.
+  destDir_?: PathLike
+    The install directory. Set by {@link destDir}.
+  checksums_?: Readonly<Record<string, string>>
+    Pinned SHA-256s, by platform name. Set by {@link checksums}.
+  platform_?: InstallPlatform
+    The platform to install for. Set by {@link platform}.
+  download_?: DownloadFn
+    The downloader. Set by {@link download}.
+  fetchManifest_?: ManifestFetcher
+    The manifest fetcher. Set by {@link fetchManifest}.
+  version(version: string): this
+    The exact release, such as `"2.1.337"`. A channel such as `latest` is
+    refused: a build installs the same CLI every time it runs.
+  destDir(dir: PathLike): this
+    The directory to install `claude` into. Defaults to a per-version
+    directory under `.zuke/tools`, so two versions never share a path.
+  checksums(byPlatform: Readonly<Record<string, string>>): this
+    Pin the binary's SHA-256 for each platform, keyed by the release's
+    platform name (`linux-x64`, `darwin-arm64`, `win32-x64`, …). With a pin
+    the release manifest is not fetched, so the integrity check does not
+    rest on the download host. Without one, the checksum the release's
+    `manifest.json` records is used; a platform missing from the pins is
+    refused, never installed unchecked.
+  platform(platform: InstallPlatform): this
+    Install for this platform rather than the host's.
+  download(fn: DownloadFn): this
+    Override the downloader (an HTTPS download by default; a test seam).
+  fetchManifest(fn: ManifestFetcher): this
+    Override how the release manifest is fetched (a test seam).
+
 class ClaudeMcpSettings extends ClaudeCommandSettings
   Settings for a `claude mcp …` invocation (manage MCP servers).
 
@@ -27381,7 +27420,8 @@ class ClaudeRunSettings extends ToolSettings
   override protected defaultTool(): string
     The underlying executable: `claude`.
   prompt(text: string): this
-    The prompt to run non-interactively. Required.
+    The prompt to run non-interactively, as the `--print` argument. One of
+    this or {@link stdinPrompt} is required.
   model(id: string): this
     Pin the model by name or alias, e.g. `model("sonnet")` (`--model`).
   fallbackModel(id: string): this
@@ -27416,6 +27456,35 @@ class ClaudeRunSettings extends ToolSettings
     Resume a conversation, optionally by session id (`--resume`).
   verbose(): this
     Emit verbose logging (`--verbose`).
+  stdinPrompt(text: string): this
+    Send the prompt on standard input instead of as an argument — `claude --print` with no prompt operand reads it from stdin. For a prompt too
+    large for a command line, or one that should not appear in the process
+    table. With a {@link prompt} too, both are sent, as `cat file | claude -p "question"` sends both: the prompt operand, and stdin as its input.
+  systemPrompt(text: string): this
+    Replace the default system prompt entirely (`--system-prompt`).
+  jsonSchema(schema: string): this
+    Validate the final answer against a JSON Schema, given as JSON text
+    (`--json-schema`). With `outputFormat("json")` the validated value is the
+    result's `structured_output` field.
+  tools(...names: string[]): this
+    The built-in tools to make available (`--tools`). Called with no names it
+    renders `--tools ""`, which makes none available.
+  effort(level: ClaudeEffort): this
+    The effort level for the session (`--effort`).
+  safeMode(): this
+    Start with every customization — CLAUDE.md, skills, plugins, hooks, MCP
+    servers, custom agents — disabled (`--safe-mode`). Unlike `--bare`,
+    subscription (OAuth) authentication keeps working.
+  noSessionPersistence(): this
+    Don't save the session to disk (`--no-session-persistence`).
+  strictMcpConfig(): this
+    Only use MCP servers from `--mcp-config` (`--strict-mcp-config`).
+  settingSources(...sources: ClaudeSettingSource[]): this
+    The setting sources to load (`--setting-sources`). Called with none it
+    renders `--setting-sources ""`, which loads no user, project or local
+    settings file.
+  override protected stdinInput(): string | undefined
+    The prompt set with {@link stdinPrompt}, written to the CLI's stdin.
   override protected buildArgs(): string[]
     Assemble the `claude --print` argv.
 
@@ -27438,6 +27507,21 @@ interface ClaudeTasksApi
     Manage configuration (`claude config …`).
   update(configure?: Configure<ClaudeUpdateSettings>): Promise<CommandOutput>
     Self-update the CLI (`claude update`).
+  install(configure: Configure<ClaudeInstallSettings>): Promise<AbsolutePath>
+    Install the CLI from Claude Code's native release, the binary its own
+    installer downloads, and resolve to the installed `claude`. The download
+    is checked against a SHA-256 before it is installed: the one
+    {@link ClaudeInstallSettings.checksums} pins, or else the one the
+    release's manifest records. Nothing runs at install time. Point a task at
+    the result with `.toolPath(...)`.
+
+    ```ts
+    const claude = await ClaudeTasks.install((s) => s.version("2.1.337"));
+    await ClaudeTasks.run((s) => s.toolPath(String(claude)).prompt("hi"));
+    ```
+
+type ClaudeEffort = "low" | "medium" | "high" | "xhigh" | "max"
+  Effort level for a run (`--effort`).
 
 type ClaudeInputFormat = "text" | "stream-json"
   Input format for a headless `claude --print` run (`--input-format`).
@@ -27447,6 +27531,13 @@ type ClaudeOutputFormat = "text" | "json" | "stream-json"
 
 type ClaudePermissionMode = "default" | "acceptEdits" | "bypassPermissions" | "plan"
   Permission mode for a run (`--permission-mode`).
+
+type ClaudeSettingSource = "user" | "project" | "local"
+  A settings file the CLI can load (`--setting-sources`).
+
+type ManifestFetcher = (url: string) => Promise<unknown>
+  Fetches a release's `manifest.json` and returns it parsed: an HTTPS fetch
+  in production, a fake in tests.
 
 ========================================================================
 # @zuke/codex
@@ -28620,6 +28711,25 @@ class DiscussionSettings
   threads_(): boolean
     INTERNAL: whether findings are also anchored to review threads.
 
+class FallbackSettings
+  Settings for a reviewer's fallback, configured through
+  `Reviewer.fallback((f) => …)`. `.provider(...)` and `.apiKey(...)` are
+  required for the fallback to be used; the model defaults to the provider's
+  recommended one.
+
+  get provider_(): Provider | undefined
+    The fallback's provider, once `.provider(...)` has been called.
+  get apiKey_(): AnyParameter | string | undefined
+    The fallback's key (a parameter — for its env var — or a literal).
+  provider(provider: Provider): this
+    Set the fallback's provider.
+  apiKey(apiKey: AnyParameter | string): this
+    Set the fallback's key, from a secret parameter or a literal string.
+  model(model: string): this
+    Override the fallback's model (default: the provider's recommended).
+  get model_(): string | undefined
+    INTERNAL: the configured model, if `.model(...)` was called.
+
 class GateSettings
   Fluent gate configuration passed to {@link "./reviewer.ts".Reviewer.failWhen}.
 
@@ -28746,6 +28856,8 @@ class Reviewer implements Validation
     The model provider, once `.provider(...)` has been called.
   get apiKey_(): AnyParameter | string | undefined
     The configured API key (a parameter — for its env var — or a literal).
+  get fallback_(): FallbackSettings | undefined
+    The fallback route, once `.fallback(...)` has been called.
   get commentEnabled_(): boolean
     Whether `.comment()` is set — i.e. this reviewer posts to the PR.
   get commentToken_(): CommentTokenSource | undefined
@@ -28759,6 +28871,22 @@ class Reviewer implements Validation
     Set the API key, from a secret parameter or a literal string (required).
   model(model: string): this
     Override the model (default: the provider's recommended model).
+  fallback(configure: Configure<FallbackSettings>): this
+    Where to send the review when the primary provider cannot: its key is
+    missing, or its call fails — a subscription out of quota, a CLI that is
+    missing or errors, an API still failing after its retries. Every call of
+    the review (the assessment, verify, adjudication, the reworded-finding
+    check) falls back the same way, and the report says when one did, and
+    why, so a stand-in review is never mistaken for the primary's.
+
+    ```ts
+    r.provider("claude-code").apiKey(this.claudeToken)
+      .fallback((f) => f.provider("openai").apiKey(this.openaiKey));
+    ```
+
+    Pairs with `claude-code`: a subscription's usage limit is a failure an API
+    key does not share. With `.skipIfKeyMissing()`, the review skips only when
+    neither key is set.
   effort(effort: Effort): this
     Set the thinking-effort hint (honoured by Claude; ignored elsewhere).
   criteria(criteria: string): this
@@ -28836,6 +28964,13 @@ class Reviewer implements Validation
     remember its result, since a review posts more than once. The generated
     workflow cannot name a secret for a function, so it passes the host's
     default token alongside, for the function to fall back to.
+  withholdEnv(...secrets: (AnyParameter | string)[]): this
+    Secrets a CLI provider's tool must not see, as the parameters that read
+    them or as variable names — the build's other credentials, such as a
+    GitHub App's private key a {@link commentToken} function mints with. The
+    CLI is handed the subscription token alone: the runner's own tokens, the
+    fallback's key and a parameter comment token are withheld without being
+    named here. Repeated calls add to the list.
   githubToken(token: CommentTokenSource): this
     Backwards-compatible alias for {@link commentToken}.
   reactions(enabled: boolean): this
@@ -28862,6 +28997,11 @@ class Reviewer implements Validation
     Suppress the findings printout and the job-summary section.
   fetch(impl: typeof fetch): this
     The `fetch` implementation for the API call (test seam).
+  runTool(impl: ToolRunner): this
+    How a CLI provider's tool is run, e.g. `claude-code`'s (test seam).
+  installCli(impl: CliInstaller): this
+    How a CLI provider's tool is installed, resolving to its path (test seam;
+    `claude-code` installs its pinned release otherwise).
   exec(run: (argv: string[]) => Promise<string>): this
     The `git` runner used to produce the diff (test seam).
   env(reader: EnvReader): this
@@ -29274,6 +29414,11 @@ type AgentRunner = (context: AgentContext) => Promise<AgentResult> | AgentResult
 type AssessmentType = "generic" | "security" | "secrets" | "correctness" | "license"
   The kind of review an assessment performs.
 
+type CliInstaller = () => Promise<string>
+  Installs the Claude Code CLI and resolves to the binary's path:
+  {@link ClaudeTasks.install} of the pinned release in production, a fake in
+  tests.
+
 type CommandRole = "read" | "triage" | "write" | "maintain" | "admin"
   A repository role a commenter may hold, as GitHub's collaborators API
   reports it (`role_name`) — see `ReviewCommandSettings.role`.
@@ -29296,8 +29441,10 @@ type EnvReader = (name: string) => string | undefined
 type GateRule = { kind: "score"; value: number; } | { kind: "severity"; value: Severity; }
   A configured rule for {@link "./reviewer.ts".Reviewer.failWhen}.
 
-type Provider = "claude" | "openai" | "gemini"
-  A supported model provider.
+type Provider = "claude" | "openai" | "gemini" | "claude-code"
+  A supported model provider. `claude`, `openai` and `gemini` call the vendor's
+  HTTP API with an API key; `claude-code` runs the Claude Code CLI with a
+  Claude subscription's token (`claude setup-token`) instead of API credits.
 
 type ReviewSecret = AnyParameter | string
   A repository secret named to a workflow: the build's parameter, or its name.
@@ -29326,6 +29473,10 @@ type RunScope = "local" | "ci" | "both"
 
 type Severity = "none" | "low" | "medium" | "high" | "critical"
   A severity level, ordered `none` < `low` < `medium` < `high` < `critical`.
+
+type ToolRunner = (settings: ToolSettings) => Promise<CommandOutput>
+  Runs a configured tool and returns its output: `settings.run()` in
+  production, a fake in tests (the seam that keeps them hermetic).
 
 ========================================================================
 # @zuke/otel
