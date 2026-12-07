@@ -160,11 +160,15 @@ test("a command that can re-run splits into a preflight with actions: write and 
       stepsOf(review).map((step) => step.run).filter(Boolean),
       ["./zuke review"],
     );
-    // The review runs after the preflight, in the group the review's state
-    // is serialised through; the preflight stays out of it.
+    // The review runs after the preflight; both queue in the group the
+    // review's state is serialised through, never cancelling what is in it.
     assertEquals(review.needs, ["commandPreflight"]);
-    assertEquals(isRecord(review.concurrency), true);
-    assertEquals("concurrency" in preflight, false);
+    for (const job of [preflight, review]) {
+      assertEquals(job.concurrency, {
+        group: "ai-review-${{ github.workflow }}-${{ github.event.issue.number }}",
+        "cancel-in-progress": false,
+      });
+    }
 
     // The file just written is current.
     const check = await runCli(reviewBuild(true), ["generate-ci", "--check"]);

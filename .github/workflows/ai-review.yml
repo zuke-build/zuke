@@ -45,6 +45,9 @@ jobs:
     outputs:
       allowed: "${{ steps.callers.outcome == 'success' }}"
       rerun: "${{ steps.callers.outputs.rerun }}"
+    concurrency:
+      group: "ai-review-${{ github.workflow }}-${{ github.event.issue.number }}"
+      cancel-in-progress: false
     steps:
       - name: Harden and check out with Zuke
         uses: zuke-build/zuke@f141aa93020940f65349f87a96bab93b44cab160 # v1.0.12

@@ -800,9 +800,11 @@ reviewers' secrets and no `actions` scope.
    request's own review** (`hosts/github_rerun.ts` in `@zuke/ai`). It still
    holds the job's `GITHUB_TOKEN` alone, with `actions: write`, which only the
    preflight job is granted. That scope can also cancel and dispatch workflows,
-   so nothing holding a reviewer's key runs with it: the review, with its keys,
-   its dependencies and the Claude Code CLI, runs in `commandReview`, whose
-   token cannot touch Actions. The preflight reads the pull request's head
+   so no job holding a reviewer's key gets it: the review, with its keys, its
+   dependencies and the Claude Code CLI, runs in `commandReview`, whose workflow
+   token has no `actions` scope. A secret that is itself a credential, such as a
+   GitHub App's private key, still carries whatever the App's installations
+   grant; give the review an App without Actions rights to close that too. The preflight reads the pull request's head
    repository from GitHub's own record of the pull request, never from the
    comment. For a same-repository pull request it looks up this workflow's
    `pull_request` run for the pull request's current head commit, completed and
@@ -959,10 +961,12 @@ Sharing it is what keeps the state block whole: each run reads the reviewer's
 state and writes it back, so two runs in flight at once would each post the
 state they started from, and the later post would drop what the earlier run
 recorded. A push cancels the run in flight, whose head it superseded; a
-comment-started run queues behind it and starts from the state it posted. The
-one job outside the group is `commandPreflight`: it reads and writes none of
-that state, and the re-run it starts, whose job cancels what is in flight in the
-group, must not cancel it.
+comment-started run queues behind it and starts from the state it posted.
+`commandPreflight` is in the group too, so a command waits for a review in
+flight, then re-runs it once completed; were it outside, it could re-run a run
+that had just finished while the command's own review was posting, and the
+re-run's job would cancel that review mid-post. The re-run's job may cancel the
+preflight instead, which skips `commandReview`: the re-run reviews.
 
 ### Answering a rebuttal without a push
 

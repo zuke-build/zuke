@@ -865,21 +865,17 @@ test("a command whose secrets the push job also holds re-runs and gets actions: 
   }
 });
 
-test("the preflight job stays out of the review's concurrency group", () => {
-  // It reads and writes none of the review's state, and the re-run's own job,
-  // which cancels what is in flight in that group, must not cancel it.
+test("the preflight job queues in the review's concurrency group", () => {
+  // Outside it, a command could re-run a run that had just completed while
+  // its own review was posting, and the re-run's job would cancel that review
+  // mid-post; inside it, the command waits for the review in flight.
   const jobs = jobTexts(commandBuild((c) => c.text("@zuke-build review")));
-  assertEquals(
-    (jobs.get("commandPreflight") ?? "").includes("concurrency:"),
-    false,
-  );
-  assertStringIncludes(
-    jobs.get("commandReview") ?? "",
-    "    concurrency:\n" +
-      '      group: "ai-review-${{ github.workflow }}-' +
-      '${{ github.event.issue.number }}"\n' +
-      "      cancel-in-progress: false\n",
-  );
+  const group = "    concurrency:\n" +
+    '      group: "ai-review-${{ github.workflow }}-' +
+    '${{ github.event.issue.number }}"\n' +
+    "      cancel-in-progress: false\n";
+  assertStringIncludes(jobs.get("commandPreflight") ?? "", group);
+  assertStringIncludes(jobs.get("commandReview") ?? "", group);
   assertStringIncludes(jobs.get("commandReview") ?? "", "timeout-minutes: 15");
   assertStringIncludes(
     jobs.get("commandPreflight") ?? "",

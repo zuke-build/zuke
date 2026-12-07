@@ -102,9 +102,9 @@ interface GithubJobShape {
   /**
    * The concurrency group the jobs that read and write the review's state
    * share: where the pull request's number is in the event, and whether a
-   * newer run cancels this job. Unset keeps the job out of the group.
+   * newer run cancels this job.
    */
-  group?: { pull: string; cancelInProgress: boolean };
+  group: { pull: string; cancelInProgress: boolean };
   /** Whether the job may re-run a workflow run: `actions: write`. */
   actionsWrite?: boolean;
   /** The jobs this one runs after. */
@@ -745,14 +745,10 @@ class AiReviewWorkflow extends CiFile {
       // reply or command run reads the same threads on the new head — while
       // a reply or command run queues behind whatever is running and starts
       // from the state it posted.
-      ...(group !== undefined
-        ? {
-          concurrency: {
-            group: `ai-review-\${{ github.workflow }}-\${{ ${group.pull} }}`,
-            cancelInProgress: group.cancelInProgress,
-          },
-        }
-        : {}),
+      concurrency: {
+        group: `ai-review-\${{ github.workflow }}-\${{ ${group.pull} }}`,
+        cancelInProgress: group.cancelInProgress,
+      },
       // The write scope sits on the job that posts, not on the workflow: with
       // two jobs, a workflow-level write is broader than either needs, and
       // zizmor's excessive-permissions audit says so.
@@ -894,16 +890,19 @@ class AiReviewWorkflow extends CiFile {
    * jobs, because GitHub grants permissions per job, not per step. The
    * preflight job alone holds `actions: write`, which the re-run needs, and
    * it holds no secret but `GITHUB_TOKEN`; the review job holds the
-   * reviewers' secrets and no `actions` scope, so neither the reviewer process
-   * nor anything it loads can re-run, cancel or dispatch a workflow.
+   * reviewers' secrets and a workflow token with no `actions` scope. Secrets
+   * such as a GitHub App's private key carry whatever the App's installations
+   * grant, which this split cannot narrow.
    *
    * For a same-repository pull request the preflight re-runs the pull
    * request's own review, which puts the verdict on the check the pull
    * request shows, and hands back `rerun=true` so the review job does not
    * review it twice. A fork's pull request is never re-run, so the review job
-   * reviews it. The preflight job stays out of the concurrency group: it
-   * reads and writes none of the review's state, and the re-run's own job,
-   * which cancels what is in flight in that group, must not cancel it.
+   * reviews it. Both jobs share the review's concurrency group, so a command
+   * waits behind a review in flight and re-runs it once it has completed,
+   * instead of re-running a finished run whose re-run would cancel the
+   * command's own review mid-post. The re-run's job may cancel the
+   * preflight; that skips the review job, and the re-run reviews.
    */
   #rerunJobs(
     texts: readonly string[],
@@ -922,6 +921,7 @@ class AiReviewWorkflow extends CiFile {
         steps: [AiReviewWorkflow.#preflightStep(target, caller, true)],
         comments,
         actionsWrite: true,
+        group: { pull: "github.event.issue.number", cancelInProgress: false },
         outputs: {
           [ALLOWED_OUTPUT]: `\${{ ${step}.outcome == 'success' }}`,
           [RERUN_OUTPUT]: `\${{ ${step}.outputs.${RERUN_OUTPUT} }}`,
