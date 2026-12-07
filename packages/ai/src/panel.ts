@@ -99,7 +99,10 @@ export class Panel implements StaleScope {
   append = false;
   /** Each member's {@link ReviewFacts}, by name, once it has finished. */
   readonly facts = new Map<string, ReviewFacts>();
-  /** The first member's `.approve()` settings, when any member set them. */
+  /**
+   * The members' merged `.approve()` settings, when any member set them:
+   * request changes is on when any member asks for it.
+   */
   approval?: ApprovalSettings;
   /** The members' one withdrawal of stale approvals, once it has started. */
   stale?: Promise<void>;

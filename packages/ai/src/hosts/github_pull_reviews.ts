@@ -117,6 +117,16 @@ function toDecision(item: unknown): Decision | undefined {
   };
 }
 
+/** The REST URL of the pull request's repository. */
+function repoUrl(context: GithubContext): string {
+  return `${API}/repos/${context.owner}/${context.repo}`;
+}
+
+/** The REST URL of the pull request itself. */
+function pullUrl(context: GithubContext): string {
+  return `${repoUrl(context)}/pulls/${context.pull}`;
+}
+
 /**
  * The login the token authenticates as, or `undefined`. GraphQL's `viewer`
  * answers for an App installation token and the Actions token, where REST's
@@ -159,8 +169,7 @@ async function ownDecisions(
 ): Promise<Decision[]> {
   const marked: Decision[] = [];
   await paginateLinked(
-    `${API}/repos/${context.owner}/${context.repo}/pulls/${context.pull}` +
-      `/reviews?per_page=100`,
+    `${pullUrl(context)}/reviews?per_page=100`,
     githubHeaders(context.token),
     "GitHub",
     doFetch,
@@ -187,11 +196,10 @@ async function dismissesStaleOnPush(
   context: GithubContext,
   doFetch: typeof fetch,
 ): Promise<boolean> {
-  const repo = `${API}/repos/${context.owner}/${context.repo}`;
   try {
     const base = dig(
       await getGithubJson(
-        `${repo}/pulls/${context.pull}`,
+        pullUrl(context),
         context.token,
         doFetch,
       ),
@@ -201,7 +209,8 @@ async function dismissesStaleOnPush(
     if (typeof base !== "string" || base === "") return false;
     let dismisses = false;
     await paginateLinked(
-      `${repo}/rules/branches/${encodeURIComponent(base)}?per_page=100`,
+      `${repoUrl(context)}/rules/branches/${encodeURIComponent(base)}` +
+        `?per_page=100`,
       githubHeaders(context.token),
       "GitHub",
       doFetch,
@@ -228,8 +237,7 @@ async function send(
   doFetch: typeof fetch,
 ): Promise<boolean> {
   const response = await doFetch(
-    `${API}/repos/${context.owner}/${context.repo}/pulls/${context.pull}` +
-      `/reviews${suffix}`,
+    `${pullUrl(context)}/reviews${suffix}`,
     {
       method,
       headers: githubHeaders(context.token),
