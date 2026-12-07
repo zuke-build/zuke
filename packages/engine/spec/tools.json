@@ -65392,11 +65392,127 @@
               "returns": {
                 "kind": "output"
               }
+            },
+            {
+              "name": "install",
+              "doc": "Install the CLI from Claude Code's native release, the binary its own\ninstaller downloads, and resolve to the installed `claude`. The download\nis checked against a SHA-256 before it is installed: the one\nClaudeInstallSettings.checksums pins, or else the one the\nrelease's manifest records. Nothing runs at install time. Point a task at\nthe result with `.toolPath(...)`.\n\n```ts\nconst claude = await ClaudeTasks.install((s) => s.version(\"2.1.337\"));\nawait ClaudeTasks.run((s) => s.toolPath(String(claude)).prompt(\"hi\"));\n```",
+              "params": [
+                {
+                  "name": "configure",
+                  "type": {
+                    "kind": "configure",
+                    "settings": "ClaudeInstallSettings"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "string"
+              }
             }
           ]
         }
       ],
       "settings": [
+        {
+          "name": "ClaudeInstallSettings",
+          "doc": "Fluent settings for ClaudeTasks.install: the release to install and\nwhere to put it. version is required.",
+          "extends": null,
+          "setters": [
+            {
+              "name": "version",
+              "doc": "The exact release, such as `\"2.1.337\"`. A channel such as `latest` is\nrefused: a build installs the same CLI every time it runs.",
+              "params": [
+                {
+                  "name": "version",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "destDir",
+              "doc": "The directory to install `claude` into. Defaults to a per-version\ndirectory under `.zuke/tools`, so two versions never share a path.",
+              "params": [
+                {
+                  "name": "dir",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "checksums",
+              "doc": "Pin the binary's SHA-256 for each platform, keyed by the release's\nplatform name (`linux-x64`, `darwin-arm64`, `win32-x64`, …). With a pin\nthe release manifest is not fetched, so the integrity check does not\nrest on the download host. Without one, the checksum the release's\n`manifest.json` records is used; a platform missing from the pins is\nrefused, never installed unchecked.",
+              "params": [
+                {
+                  "name": "byPlatform",
+                  "type": {
+                    "kind": "record",
+                    "key": {
+                      "kind": "string"
+                    },
+                    "value": {
+                      "kind": "string"
+                    }
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "platform",
+              "doc": "Install for this platform rather than the host's.",
+              "params": [
+                {
+                  "name": "platform",
+                  "type": {
+                    "kind": "unknown"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "download",
+              "doc": "Override the downloader (an HTTPS download by default; a test seam).",
+              "params": [
+                {
+                  "name": "fn",
+                  "type": {
+                    "kind": "unknown"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            }
+          ]
+        },
         {
           "name": "ClaudeRunSettings",
           "doc": "Settings for a non-interactive `claude --print` run — the build-friendly\nway to send a single prompt and capture the response.",

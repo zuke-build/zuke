@@ -42,15 +42,10 @@ import {
   buildPrompt,
   buildVerifyPrompt,
 } from "./prompt.ts";
-import {
-  callProvider,
-  DEFAULT_MODELS,
-  resolveKey,
-  type Route,
-} from "./provider.ts";
-import type { ToolRunner } from "./claude_code.ts";
+import { callProvider, DEFAULT_MODELS, resolveKey } from "./provider.ts";
+import type { CliInstaller, ToolRunner } from "./claude_code.ts";
 import { FallbackSettings, resolveFallback } from "./fallback.ts";
-import { firstLine } from "./text.ts";
+import { resolveRoute, StickyRoute } from "./route.ts";
 import { type BudgetExhausted, cachedCall, type CachedResult } from "./call.ts";
 import { emptyAssessment, parseAssessment } from "./assessment.ts";
 import {
@@ -166,25 +161,6 @@ export type CommentTokenSource =
   | string
   | (() => Promise<string>);
 
-/** Where every call of one review goes, and what to do when it falls back. */
-interface ReviewRoute extends Route {
-  /** Retry knobs for an HTTP provider's transient failures. */
-  retry: RetryOptions;
-  /** The route to take when a call on this one fails. */
-  fallback?: Route;
-  /** Told each time the fallback answered a call. */
-  onFallback?: (used: { route: Route; reason: string }) => void;
-}
-
-/** The report's line for a call the fallback answered. */
-function fallbackNote(
-  primary: Provider,
-  used: { route: Route; reason: string },
-): string {
-  return `${primary} did not review (${firstLine(used.reason, 300)}); ` +
-    `${used.route.provider}/${used.route.model} reviewed instead.`;
-}
-
 /**
  * A fluent AI reviewer. Construct one via {@link securityReviewer} (and the
  * sibling factories), configure it, and attach it to a target with
@@ -217,6 +193,7 @@ export class Reviewer implements Validation {
   #fetch?: typeof fetch;
   #exec?: (argv: string[]) => Promise<string>;
   #runTool?: ToolRunner;
+  #installCli?: CliInstaller;
   #fallback?: FallbackSettings;
   #env: EnvReader = readEnv;
   #budget?: Budget;
@@ -508,6 +485,15 @@ export class Reviewer implements Validation {
   /** How a CLI provider's tool is run, e.g. `claude-code`'s (test seam). */
   runTool(impl: ToolRunner): this {
     this.#runTool = impl;
+    return this;
+  }
+
+  /**
+   * How a CLI provider's tool is installed, resolving to its path (test seam;
+   * `claude-code` installs its pinned release otherwise).
+   */
+  installCli(impl: CliInstaller): this {
+    this.#installCli = impl;
     return this;
   }
 
@@ -1204,10 +1190,11 @@ export class Reviewer implements Validation {
    * and fail toward keeping findings visible.
    */
   async #verdictCall(
-    call: ReviewRoute,
+    routes: StickyRoute,
     prompts: { system: string; user: string },
     allowed: string[],
   ): Promise<Map<string, Verdict>> {
+    const call = routes.current;
     const result = await callProvider(
       call.provider,
       call.key,
@@ -1220,6 +1207,9 @@ export class Reviewer implements Validation {
         retry: call.retry,
         ...(call.fallback !== undefined ? { fallback: call.fallback } : {}),
         ...(this.#runTool !== undefined ? { runTool: this.#runTool } : {}),
+        ...(this.#installCli !== undefined
+          ? { installCli: this.#installCli }
+          : {}),
         schema: {
           json: verdictsJsonSchema(allowed),
           gemini: verdictsGeminiSchema(allowed),
@@ -1231,7 +1221,7 @@ export class Reviewer implements Validation {
       result.usage,
       result.fallback?.route.model ?? call.model,
     );
-    if (result.fallback !== undefined) call.onFallback?.(result.fallback);
+    if (result.fallback !== undefined) routes.fellBack(result.fallback);
     return parseVerdicts(result.text, allowed);
   }
 
@@ -1250,7 +1240,7 @@ export class Reviewer implements Validation {
     priorState: ReviewState | undefined,
     shared: readonly StoredFinding[],
     contested: ReadonlySet<string>,
-    call: ReviewRoute,
+    routes: StickyRoute,
   ): Promise<RewordResult> {
     const result: RewordResult = {
       rewordedFrom: new Map(),
@@ -1334,7 +1324,7 @@ export class Reviewer implements Validation {
     }
     try {
       const verdicts = await this.#verdictCall(
-        call,
+        routes,
         buildDedupPrompt(this.#assessment, dedupNotes(plan)),
         DEDUP_VERDICTS,
       );
@@ -1570,39 +1560,15 @@ export class Reviewer implements Validation {
     primary: Provider,
     seat: PanelSeat | undefined,
   ): Promise<ReviewOutcome> {
-    // Every fallback that answers a call is said in the report, once per
-    // reason, so a stand-in review is never mistaken for the primary's.
-    const fallbackNotes: string[] = [];
-    // Holds the route once it is built, below; until then nothing can fall
-    // back but the missing key, which needs no switch.
-    const sticky: { route?: ReviewRoute } = {};
-    const noteFallback = (used: { route: Route; reason: string }): void => {
-      // Sticky: once the primary has failed, the rest of this review goes to
-      // the fallback directly. A primary that fails slowly — a CLI waiting out
-      // a revoked token, say — then costs its wait once, not once per call.
-      const route = sticky.route;
-      if (route !== undefined && route.fallback !== undefined) {
-        route.provider = used.route.provider;
-        route.key = used.route.key;
-        route.model = used.route.model;
-        route.fallback = undefined;
-      }
-      const note = fallbackNote(primary, used);
-      if (fallbackNotes.includes(note)) return;
-      fallbackNotes.push(note);
-      if (!this.#quiet) console.warn(`[${this.name}] ${note}`);
-    };
-    let backup = resolveFallback(this.#fallback);
-    let provider = primary;
-    let key = resolveKey(this.#apiKey);
-    let model = this.#model ?? DEFAULT_MODELS[primary];
-    if (key === "" && backup !== undefined) {
-      // No primary key, but a fallback with one: the fallback reviews, and
-      // the report says so rather than skipping the review.
-      noteFallback({ route: backup, reason: "no key is set" });
-      ({ provider, key, model } = backup);
-      backup = undefined;
-    }
+    const routing = resolveRoute(
+      {
+        provider: primary,
+        key: resolveKey(this.#apiKey),
+        model: this.#model ?? DEFAULT_MODELS[primary],
+      },
+      resolveFallback(this.#fallback),
+    );
+    const { provider, key, model } = routing.route;
     if (key === "") {
       if (this.#skipIfKeyMissing) {
         await this.#reportSkip(
@@ -1765,16 +1731,23 @@ export class Reviewer implements Validation {
       },
     };
     // Every call of this review goes the same way: the primary route, falling
-    // back to the same backup.
-    const route: ReviewRoute = {
-      provider,
-      key,
-      model,
-      retry,
-      ...(backup !== undefined ? { fallback: backup } : {}),
-      onFallback: noteFallback,
-    };
-    sticky.route = route;
+    // back to the same backup, and to the backup alone once it has answered.
+    const routes = new StickyRoute(
+      primary,
+      {
+        ...routing.route,
+        retry,
+        ...(routing.fallback !== undefined
+          ? { fallback: routing.fallback }
+          : {}),
+      },
+      (note) => {
+        if (!this.#quiet) console.warn(`[${this.name}] ${note}`);
+      },
+    );
+    if (routing.substituted !== undefined) {
+      routes.fellBack(routing.substituted);
+    }
     // Cost cache: an identical review (same provider, model, effort, and prompt)
     // reuses the prior response instead of paying for another call.
     let call: CachedResult<Assessment> | BudgetExhausted;
@@ -1791,8 +1764,13 @@ export class Reviewer implements Validation {
         effort: this.#effort,
         fetch: this.#fetch,
         retry,
-        ...(backup !== undefined ? { fallback: backup } : {}),
+        ...(routing.fallback !== undefined
+          ? { fallback: routing.fallback }
+          : {}),
         ...(this.#runTool !== undefined ? { runTool: this.#runTool } : {}),
+        ...(this.#installCli !== undefined
+          ? { installCli: this.#installCli }
+          : {}),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -1821,7 +1799,7 @@ export class Reviewer implements Validation {
       );
       return "skipped";
     }
-    if (call.fallback !== undefined) noteFallback(call.fallback);
+    if (call.fallback !== undefined) routes.fellBack(call.fallback);
     const assessment = call.value;
     const usage = call.usage;
     const fromCache = call.fromCache;
@@ -1844,7 +1822,7 @@ export class Reviewer implements Validation {
         discussion.priorState,
         discussion.shared,
         contestedPrior,
-        route,
+        routes,
       );
 
     // Sticky dismissals: a finding dismissed in an earlier discussion round is
@@ -2044,7 +2022,7 @@ export class Reviewer implements Validation {
             };
           });
           const verdicts = await this.#verdictCall(
-            route,
+            routes,
             buildVerifyPrompt(this.#assessment, candidates, diff, extras),
             ["confirmed", "refuted", "uncertain"],
           );
@@ -2153,7 +2131,7 @@ export class Reviewer implements Validation {
             });
           }
           const verdicts = await this.#verdictCall(
-            route,
+            routes,
             buildAdjudicatePrompt(this.#assessment, notes, diff),
             ["upheld", "dismissed"],
           );
@@ -2441,11 +2419,11 @@ export class Reviewer implements Validation {
         ...(refuted.length > 0 ? { refuted } : {}),
         ...(dismissed.length > 0 ? { dismissed } : {}),
         ...(fixed.length > 0 ? { fixed } : {}),
-        ...(fallbackNotes.length + reword.notes.length + runNotes.length +
+        ...(routes.notes.length + reword.notes.length + runNotes.length +
               threadNotes.length > 0
           ? {
             notes: [
-              ...fallbackNotes,
+              ...routes.notes,
               ...reword.notes,
               ...runNotes,
               ...threadNotes,

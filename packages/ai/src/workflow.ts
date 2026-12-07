@@ -42,7 +42,6 @@ import {
   type CiPinResolver,
   type CiPipeline,
   type CiProvider,
-  type CiStep,
   envVarName,
   generateCi,
   ZUKE_ACTION,
@@ -125,21 +124,11 @@ const DEFAULT_TARGET = "review";
 const DEFAULT_TIMEOUT_MINUTES = 15;
 
 /**
- * The Claude Code CLI release the generated workflow installs for a
- * `claude-code` reviewer, unless {@link AiReviewWorkflowSpec.claudeCodeVersion}
- * names another. Pinned, so a workflow regenerated from the same build installs
- * the same CLI.
+ * Where a `claude-code` reviewer downloads the Claude Code CLI from, for a
+ * blocking egress policy: the reviewer installs it itself, through
+ * `ClaudeTasks.install`, so the workflow has no install step of its own.
  */
-const CLAUDE_CODE_VERSION = "2.1.337";
-
-/** The npm package the Claude Code CLI is installed from. */
-const CLAUDE_CODE_PACKAGE = "@anthropic-ai/claude-code";
-
-/** The npm registry the CLI install reaches, for a blocking egress policy. */
-const NPM_REGISTRY_ENDPOINT = "registry.npmjs.org:443";
-
-/** A version spec safe to interpolate into the install command. */
-const SAFE_VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]*$/;
+const CLAUDE_DOWNLOADS_ENDPOINT = "downloads.claude.ai:443";
 
 /**
  * A comment command safe to quote inside the generated `if:` expression: words
@@ -382,15 +371,6 @@ export interface AiReviewWorkflowSpec {
    * release-asset hosts the bootstrap fetches from). Ignored when auditing.
    */
   allowedEndpoints?: readonly string[];
-  /**
-   * The Claude Code CLI release to install when a reviewer — or its fallback —
-   * uses the `claude-code` provider: an npm version of
-   * `@anthropic-ai/claude-code`, such as `"2.1.337"`. Defaults to the release
-   * this version of `@zuke/ai` was tested against. The install step, and the
-   * npm registry under a blocking {@link egress}, are only generated when a
-   * reviewer needs the CLI.
-   */
-  claudeCodeVersion?: string;
   /**
    * Refine the job that runs the review on demand when a maintainer comments
    * a command on a pull request — any pull request, a fork's included. The
@@ -636,16 +616,6 @@ class AiReviewWorkflow extends CiFile {
       assertSafeRef(spec.baseBranch, "baseBranch");
     }
     if (spec.target !== undefined) assertSafeRef(spec.target, "target");
-    if (
-      spec.claudeCodeVersion !== undefined &&
-      !SAFE_VERSION.test(spec.claudeCodeVersion)
-    ) {
-      throw new Error(
-        `aiReviewWorkflow: claudeCodeVersion ${
-          JSON.stringify(spec.claudeCodeVersion)
-        } is not an npm version; use one such as "${CLAUDE_CODE_VERSION}".`,
-      );
-    }
     this.#spec = spec;
   }
 
@@ -696,29 +666,6 @@ class AiReviewWorkflow extends CiFile {
   }
 
   /**
-   * The steps that install the CLIs the reviewers run — none unless a
-   * reviewer or its fallback uses a CLI provider. `when` is the `if:` of the
-   * review step they precede, so an install never runs for a review that
-   * will not.
-   */
-  #installSteps(when?: string): CiStep[] {
-    const providers = reviewerEnv(this.#spec.reviewers).providers;
-    if (!providers.some((provider) => CLI_PROVIDERS.has(provider))) return [];
-    const version = this.#spec.claudeCodeVersion ?? CLAUDE_CODE_VERSION;
-    return [{
-      name: "Install the Claude Code CLI",
-      ...(when !== undefined ? { if: when } : {}),
-      // A failed install must not cost the review: the reviewer then finds no
-      // CLI, and a reviewer with a fallback reviews on it instead. The command
-      // itself succeeds, because GitLab and Bitbucket join a job's steps into
-      // one script and Azure skips the steps after a failed one.
-      run: "npm install --global --no-fund --no-audit " +
-        `${CLAUDE_CODE_PACKAGE}@${version} || echo ` +
-        '"Claude Code CLI install failed; a reviewer with a fallback uses it"',
-    }];
-  }
-
-  /**
    * The GitHub jobs' hardening: the policy the spec asks for, and under
    * `"block"` the allow-list — the build's own endpoints first, then each
    * reviewer's provider host, which the generator adds so a policy that
@@ -732,13 +679,13 @@ class AiReviewWorkflow extends CiFile {
     }
     const providers = reviewerEnv(this.#spec.reviewers).providers;
     // A Set keeps the first occurrence of each, so the order is the build's
-    // own endpoints, then the providers', then the CLI's registry.
+    // own endpoints, then the providers', then the CLI's download host.
     const allowedEndpoints = [
       ...new Set([
         ...(this.#spec.allowedEndpoints ?? []),
         ...providers.map((provider) => `${PROVIDER_HOSTS[provider]}:443`),
         ...(providers.some((provider) => CLI_PROVIDERS.has(provider))
-          ? [NPM_REGISTRY_ENDPOINT]
+          ? [CLAUDE_DOWNLOADS_ENDPOINT]
           : []),
       ]),
     ];
@@ -884,7 +831,6 @@ class AiReviewWorkflow extends CiFile {
           run: `git fetch --no-tags --depth=1 origin ${baseBranch}`,
         }]
         : []),
-      ...this.#installSteps(),
       {
         name: "AI review with Zuke",
         run: `./zuke ${target}`,
@@ -971,7 +917,6 @@ class AiReviewWorkflow extends CiFile {
               },
             }]
             : []),
-          ...this.#installSteps(reviewWhen),
           {
             name: "AI review with Zuke",
             if: reviewWhen,
@@ -1015,7 +960,6 @@ class AiReviewWorkflow extends CiFile {
         runsOn: REVIEW_IMAGE,
         timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
         steps: [
-          ...this.#installSteps(),
           { name: "AI review with Zuke", run: `./zuke ${target}` },
         ],
       }],
@@ -1040,7 +984,6 @@ class AiReviewWorkflow extends CiFile {
         runsOn: REVIEW_IMAGE,
         timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
         steps: [
-          ...this.#installSteps(),
           { name: "AI review with Zuke", run: `./zuke ${target}` },
         ],
       }],
@@ -1069,7 +1012,6 @@ class AiReviewWorkflow extends CiFile {
         runsOn: "ubuntu-latest",
         timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
         steps: [
-          ...this.#installSteps(),
           { name: "AI review with Zuke", run: `./zuke ${target}`, env },
         ],
       }],

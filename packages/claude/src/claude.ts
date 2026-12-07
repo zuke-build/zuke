@@ -38,6 +38,8 @@ import {
   SubcommandSettings,
   ToolSettings,
 } from "@zuke/core/tooling";
+import type { AbsolutePath } from "@zuke/core";
+import { type ClaudeInstallSettings, installClaude } from "./install.ts";
 import type { CommandOutput } from "@zuke/core/shell";
 
 /** Output format for a headless `claude --print` run (`--output-format`). */
@@ -419,6 +421,20 @@ export interface ClaudeTasksApi {
   config(configure?: Configure<ClaudeConfigSettings>): Promise<CommandOutput>;
   /** Self-update the CLI (`claude update`). */
   update(configure?: Configure<ClaudeUpdateSettings>): Promise<CommandOutput>;
+  /**
+   * Install the CLI from Claude Code's native release, the binary its own
+   * installer downloads, and resolve to the installed `claude`. The download
+   * is checked against a SHA-256 before it is installed: the one
+   * {@link ClaudeInstallSettings.checksums} pins, or else the one the
+   * release's manifest records. Nothing runs at install time. Point a task at
+   * the result with `.toolPath(...)`.
+   *
+   * ```ts
+   * const claude = await ClaudeTasks.install((s) => s.version("2.1.337"));
+   * await ClaudeTasks.run((s) => s.toolPath(String(claude)).prompt("hi"));
+   * ```
+   */
+  install(configure: Configure<ClaudeInstallSettings>): Promise<AbsolutePath>;
 }
 
 /** Typed task functions for the Claude Code CLI. */
@@ -434,5 +450,8 @@ export const ClaudeTasks: ClaudeTasksApi = {
   },
   update(configure?: Configure<ClaudeUpdateSettings>): Promise<CommandOutput> {
     return runSettings(new ClaudeUpdateSettings(), configure);
+  },
+  install(configure: Configure<ClaudeInstallSettings>): Promise<AbsolutePath> {
+    return installClaude(configure);
   },
 };

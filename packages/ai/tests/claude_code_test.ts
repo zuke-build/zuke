@@ -26,7 +26,11 @@ import {
   securityReviewer,
   type ToolRunner,
 } from "../mod.ts";
-import { callClaudeCode } from "../src/claude_code.ts";
+import {
+  callClaudeCode,
+  CLAUDE_CODE_RELEASE,
+  cliEnv,
+} from "../src/claude_code.ts";
 import { resolveFallback } from "../src/fallback.ts";
 import { callProvider } from "../src/provider.ts";
 import { aiCache, type CacheEntry, type CacheStore } from "../src/cache.ts";
@@ -98,6 +102,9 @@ const PASS: Partial<Assessment> = {
   findings: [],
 };
 
+/** Where the fake install puts the CLI. */
+const CLI_PATH = "/opt/claude/bin/claude";
+
 const CALL = {
   token: TOKEN,
   model: "claude-opus-5-5",
@@ -105,13 +112,15 @@ const CALL = {
   user: "the diff",
   schema: { type: "object" },
   maxTokens: 16000,
+  installCli: () => Promise.resolve(CLI_PATH),
 };
 
 test("claude-code: the call is the locked-down headless review", async () => {
   const cli = fakeCli([ok(cliSuccess(PASS))]);
   await callClaudeCode({ ...CALL, effort: "high", runTool: cli.run });
   const argv = cli.argvs[0];
-  assertEquals(argv[0], "claude");
+  // The CLI the provider installed, not whatever `claude` is on PATH.
+  assertEquals(argv[0], CLI_PATH);
   assertEquals(argv.includes("--print"), true);
   assertEquals(flagValue(argv, "--output-format"), "json");
   assertEquals(flagValue(argv, "--system-prompt"), "You review code.");
@@ -638,4 +647,68 @@ test("a primary's own answer is cached as before", async () => {
   await review();
   await review();
   assertEquals(cli.argvs.length, 1);
+});
+
+test("claude-code: a failed install is a failed call, before the CLI runs", async () => {
+  const cli = fakeCli([ok(cliSuccess(PASS))]);
+  await assertRejects(
+    () =>
+      callClaudeCode({
+        ...CALL,
+        installCli: () => Promise.reject(new Error("checksum mismatch\nmore")),
+        runTool: cli.run,
+      }),
+    AiReviewError,
+    "claude-code CLI install failed: checksum mismatch",
+  );
+  assertEquals(cli.argvs.length, 0);
+  await assertRejects(
+    () =>
+      callClaudeCode({
+        ...CALL,
+        installCli: () => Promise.reject("offline"),
+        runTool: cli.run,
+      }),
+    AiReviewError,
+    "claude-code CLI install failed: offline",
+  );
+});
+
+test("claude-code: the CLI gets the subscription token and none of the job's other secrets", () => {
+  const env = cliEnv(TOKEN, 1000);
+  assertEquals(env.CLAUDE_CODE_OAUTH_TOKEN, TOKEN);
+  assertEquals(env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, "1000");
+  for (
+    const name of [
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_AUTH_TOKEN",
+      "GITHUB_TOKEN",
+      "GH_TOKEN",
+      "OPENAI_API_KEY",
+      "ZUKE_BUILD_APP_ID",
+      "ZUKE_BUILD_APP_KEY",
+      "ACTIONS_RUNTIME_TOKEN",
+      "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+      "ACTIONS_ID_TOKEN_REQUEST_URL",
+    ]
+  ) {
+    assertEquals(env[name], "", name);
+  }
+});
+
+test("claude-code: the pinned release has a SHA-256 for every platform it serves", () => {
+  for (
+    const platform of [
+      "linux-x64",
+      "linux-arm64",
+      "darwin-x64",
+      "darwin-arm64",
+      "win32-x64",
+      "win32-arm64",
+    ]
+  ) {
+    const sum = Object.entries(CLAUDE_CODE_RELEASE.checksums)
+      .find(([key]) => key === platform)?.[1];
+    assertEquals(/^[a-f0-9]{64}$/.test(sum ?? ""), true, platform);
+  }
 });

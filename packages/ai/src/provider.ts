@@ -11,10 +11,15 @@
 
 import type { AnyParameter } from "@zuke/core";
 import type { Effort, Provider, Usage } from "./types.ts";
-import { callClaudeCode, type ToolRunner } from "./claude_code.ts";
+import {
+  callClaudeCode,
+  type CliInstaller,
+  type ToolRunner,
+} from "./claude_code.ts";
 import { AiReviewError } from "./errors.ts";
 import { dig, expectString } from "./json.ts";
 import { retryingFetch, type RetryOptions } from "./retry.ts";
+import { messageOf } from "./text.ts";
 import { ASSESSMENT_GEMINI_SCHEMA, ASSESSMENT_JSON_SCHEMA } from "./schema.ts";
 import { buildUsage, num } from "./usage.ts";
 
@@ -76,6 +81,8 @@ export interface CallOptions {
   maxTokens?: number;
   /** How a CLI provider's tool is run (test seam; `settings.run()` otherwise). */
   runTool?: ToolRunner;
+  /** How a CLI provider's tool is installed (test seam; the pinned release otherwise). */
+  installCli?: CliInstaller;
   /**
    * Where to send the call when the primary one fails — a subscription out of
    * quota, a CLI that is missing or errors, an API that keeps failing after
@@ -158,7 +165,7 @@ export async function callProvider(
   try {
     return await callOne(provider, key, model, system, user, options);
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = messageOf(error);
     try {
       const result = await callOne(
         fallback.provider,
@@ -171,12 +178,9 @@ export async function callProvider(
       return { ...result, fallback: { route: fallback, reason } };
     } catch (fallbackError) {
       // Both failed: say why each did, not only the fallback's half.
-      const second = fallbackError instanceof Error
-        ? fallbackError.message
-        : String(fallbackError);
       throw new AiReviewError(
         `${provider} failed (${reason}); the fallback ${fallback.provider} ` +
-          `failed too: ${second}`,
+          `failed too: ${messageOf(fallbackError)}`,
       );
     }
   }
@@ -206,6 +210,9 @@ async function callOne(
       maxTokens,
       ...(options.effort !== undefined ? { effort: options.effort } : {}),
       ...(options.runTool !== undefined ? { runTool: options.runTool } : {}),
+      ...(options.installCli !== undefined
+        ? { installCli: options.installCli }
+        : {}),
     });
   }
   if (provider === "claude") {

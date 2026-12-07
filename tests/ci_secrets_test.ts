@@ -132,8 +132,8 @@ test("the gate and both review jobs block egress", () => {
   const gate = JSON.stringify(jobs(CI).get("ci") ?? {});
   assertEquals(gate.includes('"egress-policy":"block"'), true);
   // The launcher's bootstrap and GitHub, then the reviewers' providers — the
-  // Claude subscription and its OpenAI fallback — and the npm registry the
-  // Claude Code CLI installs from. Compared whole, so an endpoint arriving or
+  // Claude subscription and its OpenAI fallback — and the host the
+  // Claude Code CLI is downloaded from. Compared whole, so an endpoint arriving or
   // leaving is a deliberate edit here too.
   const expected = [
     "deno.land:443",
@@ -146,7 +146,7 @@ test("the gate and both review jobs block egress", () => {
     "release-assets.githubusercontent.com:443",
     "api.anthropic.com:443",
     "api.openai.com:443",
-    "registry.npmjs.org:443",
+    "downloads.claude.ai:443",
   ];
   for (const id of ["review", "commandReview"]) {
     const [prelude] = stepsOf(jobs(AI_REVIEW).get(id) ?? {});

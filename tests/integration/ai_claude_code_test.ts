@@ -66,6 +66,7 @@ function pipeline(
         .fallback((f) => f.provider("openai").apiKey("sk-openai"))
         .diff((d) => d.text(DIFF))
         .runTool(run).fetch(fetch)
+        .installCli(() => Promise.resolve("/opt/claude/bin/claude"))
     );
     deploy = target()
       .validateBefore(this.review)

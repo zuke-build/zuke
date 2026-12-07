@@ -23,12 +23,12 @@
  * @module
  */
 
-import { ClaudeRunSettings } from "@zuke/claude";
+import { ClaudeRunSettings, ClaudeTasks } from "@zuke/claude";
 import { type CommandOutput, CommandTimeoutError } from "@zuke/core/shell";
 import type { ToolSettings } from "@zuke/core/tooling";
 import { AiReviewError } from "./errors.ts";
 import { dig } from "./json.ts";
-import { firstLine } from "./text.ts";
+import { firstLine, messageOf, SNIPPET_MAX } from "./text.ts";
 import type { Effort, Usage } from "./types.ts";
 import { buildUsage, num } from "./usage.ts";
 
@@ -56,6 +56,71 @@ export interface ClaudeCodeCall {
   effort?: Effort;
   /** How to run the CLI (test seam). */
   runTool?: ToolRunner;
+  /** How to install the CLI and find its path (test seam). */
+  installCli?: CliInstaller;
+}
+
+/**
+ * Installs the Claude Code CLI and resolves to the binary's path:
+ * {@link ClaudeTasks.install} of the pinned release in production, a fake in
+ * tests.
+ */
+export type CliInstaller = () => Promise<string>;
+
+/**
+ * The Claude Code CLI release the provider installs, with the SHA-256 of each
+ * platform's binary as the release's manifest records it. Pinned here, so the
+ * download is checked against a hash this package ships rather than one
+ * fetched from the download host, and every review runs the same CLI.
+ */
+export const CLAUDE_CODE_RELEASE = {
+  version: "2.1.337",
+  checksums: {
+    "darwin-arm64":
+      "75b51a9f6ec341865954479a8ea2096e4831222816712b51bb32ace1ee45657f",
+    "darwin-x64":
+      "c42fbaf51be2563b983cc7ec7926688fa1dc994857c1c550220b0099fcdf4d8f",
+    "linux-arm64":
+      "1159d8c5981163c3c988f8f543f0314ae2decee19d9c97926bad203ce93fb5ca",
+    "linux-x64":
+      "e102f5752019657477a0f39f9c8eed2bab7bf99e6adbbe4be10f939a8990e282",
+    "win32-arm64":
+      "09e6e34667b9e6454ae6fb09c36c133a93f2253182f649c3e7951d16abb785ff",
+    "win32-x64":
+      "22c67de30d21ccd540329b9c81d045f023338be79ebfbce700be8656bae44a9a",
+  },
+} satisfies { version: string; checksums: Record<string, string> };
+
+/** The pinned install, once per process: a review makes several calls. */
+let installed: Promise<string> | undefined;
+
+/** Install the pinned release, through the typed `ClaudeTasks.install`. */
+function installPinned(): Promise<string> {
+  installed ??= ClaudeTasks.install((s) =>
+    s.version(CLAUDE_CODE_RELEASE.version)
+      .checksums(CLAUDE_CODE_RELEASE.checksums)
+  ).then(String, (error: unknown) => {
+    // A failed install is retried by the next call, not remembered.
+    installed = undefined;
+    throw error;
+  });
+  return installed;
+}
+
+/**
+ * The CLI's path, installing it when needed. An install that fails is a
+ * failed call, which a reviewer with a fallback answers on its fallback.
+ */
+async function cliPath(install: CliInstaller): Promise<string> {
+  try {
+    return await install();
+  } catch (error) {
+    throw new AiReviewError(
+      `claude-code CLI install failed: ${
+        firstLine(messageOf(error), SNIPPET_MAX)
+      }`,
+    );
+  }
 }
 
 /**
@@ -67,16 +132,34 @@ export interface ClaudeCodeCall {
  */
 const CLI_TIMEOUT_MS = 8 * 60 * 1000;
 
-/** How much of the CLI's own error text a failure message carries. */
-const ERROR_SNIPPET = 300;
+/**
+ * The job's other credentials, blanked for the CLI: it needs the subscription
+ * token and nothing else, so it is not handed the GitHub token, the other
+ * providers' keys, the GitHub App's private key or the runner's own tokens.
+ */
+const WITHHELD_ENV: readonly string[] = [
+  "GITHUB_TOKEN",
+  "GH_TOKEN",
+  "OPENAI_API_KEY",
+  "ZUKE_BUILD_APP_ID",
+  "ZUKE_BUILD_APP_KEY",
+  "ACTIONS_RUNTIME_TOKEN",
+  "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+  "ACTIONS_ID_TOKEN_REQUEST_URL",
+];
 
 /**
  * The environment the CLI runs with. Credentials that would take precedence
  * over the subscription token are blanked, so a stray `ANTHROPIC_API_KEY` in
- * the job cannot quietly turn a subscription review into an API-billed one.
+ * the job cannot quietly turn a subscription review into an API-billed one,
+ * and so are the job's other secrets ({@link WITHHELD_ENV}).
  */
-function cliEnv(token: string, maxTokens: number): Record<string, string> {
+export function cliEnv(
+  token: string,
+  maxTokens: number,
+): Record<string, string> {
   return {
+    ...Object.fromEntries(WITHHELD_ENV.map((name) => [name, ""])),
     CLAUDE_CODE_OAUTH_TOKEN: token,
     ANTHROPIC_API_KEY: "",
     ANTHROPIC_AUTH_TOKEN: "",
@@ -118,11 +201,11 @@ function parseJson(text: string): unknown {
 function failureReason(output: CommandOutput, data: unknown): string {
   const result = dig(data, "result");
   if (typeof result === "string" && result.trim() !== "") {
-    return firstLine(result, ERROR_SNIPPET);
+    return firstLine(result, SNIPPET_MAX);
   }
   const subtype = dig(data, "subtype");
   if (typeof subtype === "string") return subtype;
-  const stderr = firstLine(output.stderr, ERROR_SNIPPET);
+  const stderr = firstLine(output.stderr, SNIPPET_MAX);
   return stderr !== "" ? stderr : `exit ${output.code}`;
 }
 
@@ -157,7 +240,9 @@ async function run(
 export async function callClaudeCode(
   call: ClaudeCodeCall,
 ): Promise<{ text: string; usage?: Usage }> {
+  const tool = await cliPath(call.installCli ?? installPinned);
   const settings = new ClaudeRunSettings()
+    .toolPath(tool)
     .stdinPrompt(call.user)
     .systemPrompt(call.system)
     .jsonSchema(JSON.stringify(call.schema))

@@ -24,9 +24,7 @@ jobs:
         with:
           egress-policy: block
           persist-credentials: "false"
-          allowed-endpoints: "deno.land:443 dl.deno.land:443 jsr.io:443 github.com:443 api.github.com:443 codeload.github.com:443 objects.githubusercontent.com:443 release-assets.githubusercontent.com:443 api.anthropic.com:443 api.openai.com:443 registry.npmjs.org:443"
-      - name: Install the Claude Code CLI
-        run: "npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.337 || echo \"Claude Code CLI install failed; a reviewer with a fallback uses it\""
+          allowed-endpoints: "deno.land:443 dl.deno.land:443 jsr.io:443 github.com:443 api.github.com:443 codeload.github.com:443 objects.githubusercontent.com:443 release-assets.githubusercontent.com:443 api.anthropic.com:443 api.openai.com:443 downloads.claude.ai:443"
       - name: AI review with Zuke
         run: ./zuke review
         env:
@@ -53,7 +51,7 @@ jobs:
         with:
           egress-policy: block
           persist-credentials: "false"
-          allowed-endpoints: "deno.land:443 dl.deno.land:443 jsr.io:443 github.com:443 api.github.com:443 codeload.github.com:443 objects.githubusercontent.com:443 release-assets.githubusercontent.com:443 api.anthropic.com:443 api.openai.com:443 registry.npmjs.org:443"
+          allowed-endpoints: "deno.land:443 dl.deno.land:443 jsr.io:443 github.com:443 api.github.com:443 codeload.github.com:443 objects.githubusercontent.com:443 release-assets.githubusercontent.com:443 api.anthropic.com:443 api.openai.com:443 downloads.claude.ai:443"
       - name: Check the commenter may start a review
         id: callers
         run: ./zuke review --preflight
@@ -82,9 +80,6 @@ jobs:
           ZUKE_REVIEW_PR: "${{ github.event.issue.number }}"
           ZUKE_REVIEW_COMMENT: "${{ github.event.comment.id }}"
         continue-on-error: true
-      - name: Install the Claude Code CLI
-        if: "steps.callers.outcome == 'success' && steps.rerun.outputs.rerun != 'true'"
-        run: "npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.337 || echo \"Claude Code CLI install failed; a reviewer with a fallback uses it\""
       - name: AI review with Zuke
         if: "steps.callers.outcome == 'success' && steps.rerun.outputs.rerun != 'true'"
         run: ./zuke review

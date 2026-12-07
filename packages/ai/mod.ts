@@ -33,7 +33,7 @@ export type {
   Usage,
 } from "./src/types.ts";
 export { FallbackSettings } from "./src/fallback.ts";
-export type { ToolRunner } from "./src/claude_code.ts";
+export type { CliInstaller, ToolRunner } from "./src/claude_code.ts";
 export { AiFixer, aiFixer } from "./src/fixer.ts";
 export type { RunScope } from "./src/run_scope.ts";
 export type { Confidence, FileEdit, Fix, FixLocation } from "./src/fix.ts";

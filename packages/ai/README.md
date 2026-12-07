@@ -918,6 +918,9 @@ class Reviewer implements Validation
     The `fetch` implementation for the API call (test seam).
   runTool(impl: ToolRunner): this
     How a CLI provider's tool is run, e.g. `claude-code`'s (test seam).
+  installCli(impl: CliInstaller): this
+    How a CLI provider's tool is installed, resolving to its path (test seam;
+    `claude-code` installs its pinned release otherwise).
   exec(run: (argv: string[]) => Promise<string>): this
     The `git` runner used to produce the diff (test seam).
   env(reader: EnvReader): this
@@ -1128,13 +1131,6 @@ interface AiReviewWorkflowSpec
     every reviewer's provider host. For a Zuke launcher that is the Deno
     download, JSR, and GitHub (`github.com`, `api.github.com`, and the
     release-asset hosts the bootstrap fetches from). Ignored when auditing.
-  claudeCodeVersion?: string
-    The Claude Code CLI release to install when a reviewer — or its fallback —
-    uses the `claude-code` provider: an npm version of
-    `@anthropic-ai/claude-code`, such as `"2.1.337"`. Defaults to the release
-    this version of `@zuke/ai` was tested against. The install step, and the
-    npm registry under a blocking {@link egress}, are only generated when a
-    reviewer needs the CLI.
   command?: Configure<ReviewCommandSettings>
     Refine the job that runs the review on demand when a maintainer comments
     a command on a pull request — any pull request, a fork's included. The
@@ -1336,6 +1332,11 @@ type AgentRunner = (context: AgentContext) => Promise<AgentResult> | AgentResult
 
 type AssessmentType = "generic" | "security" | "secrets" | "correctness" | "license"
   The kind of review an assessment performs.
+
+type CliInstaller = () => Promise<string>
+  Installs the Claude Code CLI and resolves to the binary's path:
+  {@link ClaudeTasks.install} of the pinned release in production, a fake in
+  tests.
 
 type CommandRole = "read" | "triage" | "write" | "maintain" | "admin"
   A repository role a commenter may hold, as GitHub's collaborators API

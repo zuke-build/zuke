@@ -81,9 +81,16 @@ none of the checkout's CLAUDE.md, hooks, skills, plugins or MCP servers, so a
 pull request cannot reach the reviewer through the repository it changes. The
 diff goes on the CLI's stdin and the token in its environment, never on the
 command line. An `ANTHROPIC_API_KEY` in the job is blanked for the call, so it
-cannot turn a subscription review into an API-billed one. The CLI must be
-installed; `aiReviewWorkflow` installs a pinned release for a reviewer that
-needs it (see `claudeCodeVersion`).
+cannot turn a subscription review into an API-billed one, and so are the job's
+other credentials (the GitHub token, the OpenAI key, the GitHub App's key and
+the runner's own tokens), which the CLI has no use for. The reviewer installs
+the CLI itself, with `ClaudeTasks.install` from `@zuke/claude`: the native
+release Claude Code's own installer downloads, pinned to a version `@zuke/ai`
+was tested against and checked against the SHA-256 it ships for each platform
+before anything is installed. No package manager runs and no install script
+executes, and the workflow has no install step; under a blocking egress policy
+`aiReviewWorkflow` lets `downloads.claude.ai` through. An install that fails is
+a failed call, which the fallback answers.
 
 Reviews count against the subscription's usage limits, and a call that hits one
 fails. Give such a reviewer a fallback.
