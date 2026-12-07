@@ -9,7 +9,9 @@
  * withdraws an approval left on an older commit, never decides on a diff it
  * cannot pin to a commit, approves only where the base branch dismisses
  * stale approvals, never approves a run whose gate tripped with no finding
- * listed, reads only the App's own decisions, and refuses
+ * listed, reads only the App's own decisions, lifts its request for changes
+ * once nothing is open, holds the approval for a finding a maintainer
+ * accepted (but not for one a rebuttal dismissed), and refuses
  * `.approve()` without `.comment()`.
  */
 
@@ -21,12 +23,15 @@ import {
   type Reviewer,
   securityReviewer,
 } from "../../packages/ai/mod.ts";
+import { encodeState } from "../../packages/ai/src/state.ts";
+import { commentMarker } from "../../packages/ai/src/hosts/types.ts";
 import { runCli } from "./_harness.ts";
 import { withEnv } from "../_env.ts";
 
 const HEAD = "c".repeat(40);
 const OLD = "d".repeat(40);
 const PULL = "https://api.github.com/repos/zuke-build/zuke/pulls/801";
+const ISSUE = "https://api.github.com/repos/zuke-build/zuke/issues/801";
 
 const DIFF = "diff --git a/src/app.ts b/src/app.ts\n" +
   "--- a/src/app.ts\n+++ b/src/app.ts\n@@\n+const x = eval(input);\n";
@@ -58,13 +63,15 @@ interface Review {
 /**
  * A fake GitHub: the pull request's head and its reviews, which POSTs add (as
  * the bot) and PUTs dismiss, on a base branch whose ruleset dismisses stale
- * approvals, for a token that GraphQL knows as the bot. Any other GitHub call answers an empty listing or
- * an id; provider calls are answered from `responses` in order.
+ * approvals, for a token that GraphQL knows as the bot, with `comments` on
+ * the conversation. Any other GitHub call answers an empty listing or an id;
+ * provider calls are answered from `responses` in order.
  */
 function fakeGithub(
   responses: string[],
   reviews: Review[] = [],
   stale = true,
+  comments: unknown[] = [],
 ) {
   let served = 0;
   const impl: typeof fetch = (
@@ -111,6 +118,9 @@ function fakeGithub(
         });
       }
       return Promise.resolve(new Response(JSON.stringify(reviews)));
+    }
+    if (url.startsWith(`${ISSUE}/comments`) && method === "GET") {
+      return Promise.resolve(new Response(JSON.stringify(comments)));
     }
     if (url.startsWith("https://api.github.com/")) {
       return Promise.resolve(
@@ -180,8 +190,20 @@ async function review(
       ZUKE_REVIEW_COMMENT: undefined,
     },
     async () => {
-      const run = await runCli(Pipeline, ["deploy"]);
-      result = { code: run.code, output: `${run.out}\n${run.err}` };
+      // The decision's own console line is a warning, which the harness
+      // leaves alone.
+      const warned: string[] = [];
+      const warn = console.warn;
+      console.warn = (...a: unknown[]) => void warned.push(a.join(" "));
+      try {
+        const run = await runCli(Pipeline, ["deploy"]);
+        result = {
+          code: run.code,
+          output: [run.out, run.err, ...warned].join("\n"),
+        };
+      } finally {
+        console.warn = warn;
+      }
     },
   );
   return result;
@@ -320,4 +342,83 @@ test("another bot's marked review neither stands in for the App's decision nor i
     "APPROVED@c",
   ]);
   assertEquals(github.reviews[2].user.login, "zuke-build[bot]");
+});
+
+/** The App's request for changes on an older commit, as it stands. */
+const STANDING: Review = {
+  id: 1,
+  state: "CHANGES_REQUESTED",
+  commit_id: OLD,
+  body: "<!-- zuke-ai-decision:REQUEST_CHANGES -->\n7 open findings",
+  user: { login: "zuke-build[bot]", type: "Bot" },
+};
+
+/**
+ * The security reviewer's earlier comment, recording one finding a maintainer
+ * closed with `status`: dismissed on a rebuttal, or accepted.
+ */
+function closedBy(status: "dismissed" | "accepted"): unknown {
+  return {
+    id: 50,
+    body: `${commentMarker("security review")}\nearlier\n${
+      encodeState({
+        findings: [{
+          id: "f1",
+          title: "Unvalidated input",
+          severity: "medium",
+          status,
+          rationale: "validated upstream",
+          author: "maintainer",
+        }],
+      })
+    }`,
+    user: { login: "zuke-build[bot]", type: "Bot" },
+    author_association: "NONE",
+  };
+}
+
+test("a finding dismissed on a rebuttal is resolved: the clean run approves over the old request", async () => {
+  const github = fakeGithub(
+    [CLEAN, CLEAN],
+    [{ ...STANDING }],
+    true,
+    [closedBy("dismissed")],
+  );
+  const { code } = await review(
+    github,
+    (r) => r.comment().discussion().approve((a) => a.requestChanges()),
+  );
+  assertEquals(code, 0);
+  // The approval is the App's latest decision, so it replaces the request.
+  assertEquals(states(github.reviews), ["CHANGES_REQUESTED@d", "APPROVED@c"]);
+});
+
+test("a finding a maintainer accepted holds the approval, lifts the old request, and says why", async () => {
+  const github = fakeGithub(
+    [CLEAN, CLEAN],
+    [{ ...STANDING }],
+    true,
+    [closedBy("accepted")],
+  );
+  // The maintainer's decisions are read through the discussion.
+  const { code, output } = await review(
+    github,
+    (r) => r.comment().discussion().approve((a) => a.requestChanges()),
+  );
+  assertEquals(code, 0);
+  assertEquals(states(github.reviews), ["DISMISSED@d"]);
+  assertStringIncludes(
+    output,
+    "did not approve: a maintainer accepted 1 finding, so a person approves",
+  );
+});
+
+test("a clean run that cannot approve still lifts the App's old request for changes", async () => {
+  // The base branch keeps stale approvals, so nothing is approved; but no
+  // finding is open, so the request no longer stands either.
+  const github = fakeGithub([CLEAN, CLEAN], [{ ...STANDING }], false);
+  const { code, output } = await review(github);
+  assertEquals(code, 0);
+  assertEquals(states(github.reviews), ["DISMISSED@d"]);
+  assertStringIncludes(output, "did not approve:");
 });

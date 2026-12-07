@@ -4,8 +4,9 @@
 /**
  * GitHub pull-request reviews as a reviewer's decision: the `APPROVE` review a
  * reviewer set to `.approve()` submits when its review is clean, the
- * `REQUEST_CHANGES` review it submits while findings are open, and the
- * dismissal of an approval a later run no longer backs. GitHub counts only an
+ * `REQUEST_CHANGES` review it submits while findings are open, the dismissal
+ * of an approval a later run no longer backs, and of its own request for
+ * changes once nothing is open. GitHub counts only an
  * account's latest decision, so an approval after a request for changes
  * replaces it, and the other way round.
  *
@@ -18,7 +19,8 @@
  * login the token authenticates as — not the "any bot" rule comments use,
  * since a decision is what a merge rule counts. Only when that login cannot
  * be read does withdrawing fall back to every bot's marked approvals:
- * dismissing an approval that is not ours is the safe way to err.
+ * dismissing an approval that is not ours is the safe way to err. Lifting a
+ * request for changes never falls back: that one errs the unsafe way.
  *
  * Every operation here is total: a decision is a courtesy on top of the
  * review, and a host that refuses one must never fail it.
@@ -271,6 +273,34 @@ function dismiss(
   );
 }
 
+/**
+ * Dismiss the token's own marked reviews that `pick` chooses, with `message`;
+ * answers how many were dismissed. When the token's login cannot be read,
+ * `unknown` says which reviews count as its own instead.
+ */
+async function dismissOwn(
+  context: GithubContext,
+  pick: (decision: Decision) => boolean,
+  unknown: (decision: Decision) => boolean,
+  message: string,
+  doFetch: typeof fetch,
+): Promise<number> {
+  let dismissed = 0;
+  try {
+    const { marked, self } = await markedDecisions(context, doFetch);
+    const ours = marked.filter((d) =>
+      self === undefined ? unknown(d) : bySelf(d, self)
+    );
+    for (const decision of ours) {
+      if (!pick(decision)) continue;
+      if (await dismiss(context, decision.id, message, doFetch)) dismissed++;
+    }
+  } catch {
+    // A listing GitHub refused leaves what it could not read in place.
+  }
+  return dismissed;
+}
+
 /** The GitHub {@link PullReviews} of one pull request. */
 export function githubPullReviews(context: GithubContext): PullReviews {
   const head = async (
@@ -344,28 +374,26 @@ export function githubPullReviews(context: GithubContext): PullReviews {
           (latest.state === "CHANGES_REQUESTED" ||
             (latest.state === "DISMISSED" && latest.commit === sha)),
       ),
-    async withdraw(message, doFetch, keep) {
-      let withdrawn = 0;
-      try {
-        const { marked, self } = await markedDecisions(context, doFetch);
-        // An unknown login falls back to every bot's marked reviews, the
-        // shared {@link ownAuthor} rule: dismissing an approval that is not
-        // ours is the safe way to err.
-        const ours = self === undefined
-          ? marked.filter((d) => ownAuthor(d.comment, undefined))
-          : marked.filter((d) => bySelf(d, self));
-        for (const decision of ours) {
-          if (decision.state !== "APPROVED" || decision.commit === keep) {
-            continue;
-          }
-          if (await dismiss(context, decision.id, message, doFetch)) {
-            withdrawn++;
-          }
-        }
-      } catch {
-        // A listing GitHub refused leaves what it could not read in place.
-      }
-      return withdrawn;
-    },
+    // An unknown login withdraws every bot's marked approvals, the shared
+    // {@link ownAuthor} rule: dismissing an approval that is not ours is the
+    // safe way to err.
+    withdraw: (message, doFetch, keep) =>
+      dismissOwn(
+        context,
+        (d) => d.state === "APPROVED" && d.commit !== keep,
+        (d) => ownAuthor(d.comment, undefined),
+        message,
+        doFetch,
+      ),
+    // An unknown login lifts nothing: a request that is not ours may be what
+    // holds the pull request back.
+    lift: (message, doFetch) =>
+      dismissOwn(
+        context,
+        (d) => d.state === "CHANGES_REQUESTED",
+        () => false,
+        message,
+        doFetch,
+      ),
   };
 }

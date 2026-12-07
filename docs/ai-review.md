@@ -671,13 +671,13 @@ security = securityReviewer((r) =>
 );
 ```
 
-| The run                                                                                         | Decision                                                            |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| every reviewer reviewed the whole diff of the head and left nothing open                        | **approve** the head                                                |
-| any finding is still open, gating or not                                                        | withdraw the approval; **request changes** with `.requestChanges()` |
-| a finding a person closed, a member that skipped, a truncation, a file left out, a tripped gate | withdraw the approval; request nothing                              |
-| the head moved on since the checkout                                                            | withdraw approvals of older commits; the newer run decides          |
-| no reviewer reviewed anything (no key, a refused command)                                       | leave the pull request as it is                                     |
+| The run                                                                                                                 | Decision                                                            |
+| ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| every reviewer reviewed the whole diff of the head and left nothing open                                                | **approve** the head                                                |
+| any finding is still open, gating or not                                                                                | withdraw the approval; **request changes** with `.requestChanges()` |
+| nothing open, but a finding a maintainer accepted, a member that skipped, a truncation, a file left out, a tripped gate | withdraw the approval and lift the request; say why                 |
+| the head moved on since the checkout                                                                                    | withdraw approvals of older commits; the newer run decides          |
+| no reviewer reviewed anything (no key, a refused command)                                                               | leave the pull request as it is                                     |
 
 - **The run decides, not one reviewer.** In a
   [panel](#one-comment-for-a-runs-reviewers) (reviewers attached together to one
@@ -687,11 +687,12 @@ security = securityReviewer((r) =>
   reviewer you want counted to one target.
 - **"Clean" is the model's own verdict on the whole change.** A finding the
   verifier refuted, or one muted by `.suppress(...)`, does not count. A finding
-  a person accepted, or dismissed by rebutting it in the discussion, is no
-  longer open, so it requests no changes. It still blocks the approval, in that
-  run and every later one on the pull request: a person decided it, so a person
-  approves. Without this, a pull request's author could accept their own
-  findings and have the bot approve the change. A changed file that
+  fixed, or dismissed because a maintainer's rebuttal convinced the reviewer, is
+  resolved. A finding a maintainer **accepted** is not open, so it requests no
+  changes, but it is a known issue kept on purpose. It blocks the approval, in
+  that run and every later one on the pull request: a person decided to keep it,
+  so a person approves. Without this, a pull request's author could accept their
+  own findings and have the bot approve the change. A changed file that
   `.include(...)`, `.exclude(...)` or the default `**/*.lock` exclusion left out
   was never reviewed, and neither was a file whose name git quotes (non-ASCII,
   or holding a quote, tab or backslash), so a pull request that touches one is
@@ -717,9 +718,12 @@ security = securityReviewer((r) =>
   hides it.
 - **A decision replaces the previous one.** The host counts only the account's
   latest decision, so a clean run's approval replaces an earlier request for
-  changes. Nothing is resubmitted while the decision stands. A request for
-  changes that a maintainer dismisses stays dismissed on that commit; the next
-  push gets a fresh one if findings remain.
+  changes. A run with nothing open that cannot approve dismisses its own request
+  instead, so the pull request is not left showing changes requested for
+  findings that are gone, and prints why it did not approve. Nothing is
+  resubmitted while the decision stands. A request for changes that a maintainer
+  dismisses stays dismissed on that commit; the next push gets a fresh one if
+  findings remain.
 - **Best-effort.** A host that refuses a decision gets a console warning. The
   review never fails because of it. GitHub refuses both decisions on the
   author's own pull request, so a pull request the App opened is never approved

@@ -427,3 +427,43 @@ test("a viewer lookup whose request throws still withdraws through the bot fallb
       : gh.fetch(input, init);
   assertEquals(await githubPullReviews(CONTEXT).withdraw("x", refusing), 2);
 });
+
+test("lift dismisses the token's own standing requests for changes only", async () => {
+  const gh = github({
+    reviews: [
+      own(1, "REQUEST_CHANGES", "CHANGES_REQUESTED", A),
+      own(2, "APPROVE", "APPROVED", B),
+      own(3, "REQUEST_CHANGES", "DISMISSED", A),
+      foreign(4, "REQUEST_CHANGES", "CHANGES_REQUESTED", A),
+      {
+        id: 5,
+        state: "CHANGES_REQUESTED",
+        commit_id: A,
+        body: "please fix",
+        user: { login: "maintainer", type: "User" },
+      },
+    ],
+  });
+  assertEquals(await githubPullReviews(CONTEXT).lift("clean", gh.fetch), 1);
+  assertEquals(gh.writes, [
+    'PUT /reviews/1/dismissals {"message":"clean","event":"DISMISS"}',
+  ]);
+});
+
+test("a login the token cannot read lifts nothing: another's request may be what holds the pull request", async () => {
+  const gh = github({
+    reviews: [
+      own(1, "REQUEST_CHANGES", "CHANGES_REQUESTED", A),
+      foreign(2, "REQUEST_CHANGES", "CHANGES_REQUESTED", A),
+    ],
+    self: null,
+  });
+  assertEquals(await githubPullReviews(CONTEXT).lift("clean", gh.fetch), 0);
+  assertEquals(gh.writes, []);
+});
+
+test("a listing GitHub refuses lifts nothing and does not throw", async () => {
+  const failing: typeof fetch = () =>
+    Promise.resolve(new Response("{}", { status: 500 }));
+  assertEquals(await githubPullReviews(CONTEXT).lift("clean", failing), 0);
+});

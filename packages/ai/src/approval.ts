@@ -6,8 +6,9 @@
  *
  * A clean review approves the pull request; a review with open findings
  * withdraws that approval and, under `.requestChanges()`, requests changes;
- * a run that did not review the whole change withdraws the approval and
- * decides nothing else. The hosts count only an account's latest decision, so
+ * a run with nothing open that still cannot approve — it did not review the
+ * whole change, its gate failed, or a maintainer accepted a finding —
+ * withdraws the approval, lifts its own request for changes, and says why. The hosts count only an account's latest decision, so
  * an approval after a request for changes replaces it, and the other way
  * round.
  *
@@ -44,8 +45,8 @@ export class ApprovalSettings {
 
 /**
  * What one reviewer's run established, filled in as the review goes: the
- * commit it reviewed, the findings it left open, the findings a person closed,
- * and whether it saw the whole diff. Absent fields mean the review never got
+ * commit it reviewed, the findings it left open, the findings a maintainer
+ * accepted, and whether it saw the whole diff. Absent fields mean the review never got
  * that far.
  */
 export interface ReviewFacts {
@@ -54,12 +55,13 @@ export interface ReviewFacts {
   /** The findings still open once the review settled. */
   findings?: number;
   /**
-   * The findings a person closed through the discussion — accepted, or
-   * dismissed on their rebuttal. Not open, so they request no changes, but
-   * not the model's own clean verdict either: a person decided them, so a
-   * person approves.
+   * The findings a maintainer accepted: known issues left in the change on
+   * purpose. Not open, so they request no changes, but a person decided to
+   * keep them, so a person approves. A finding fixed, refuted, or dismissed
+   * on a rebuttal is resolved and does not count. Kept by id, since a panel's
+   * members each see the others' accepted findings too.
    */
-  closed?: number;
+  accepted?: ReadonlySet<string>;
   /**
    * Whether the review saw the whole diff: nothing truncated, and no changed
    * file left out by the include and exclude globs.
@@ -79,8 +81,16 @@ export type PullDecision =
   | { kind: "changes"; head: string; findings: number }
   /** The head moved past the reviewed commit; a newer run decides. */
   | { kind: "moved"; head: string }
-  /** No approval stands for the head; withdraw what there is. */
+  /**
+   * The head could not be read, so nothing is known about it: withdraw any
+   * approval.
+   */
   | { kind: "none" }
+  /**
+   * Nothing is open on the head, but the run cannot approve it, for
+   * `reason`: withdraw any approval and lift the request for changes.
+   */
+  | { kind: "held"; reason: string }
   /** No reviewer reviewed anything: leave the pull request as it is. */
   | { kind: "idle" };
 
@@ -89,8 +99,8 @@ export type PullDecision =
  * one per member for a panel, with a member that never reported counted as
  * `{}` — against `now`, the pull request's head now. Any open finding on
  * the head requests changes; an approval needs every reviewer to have
- * reviewed the whole diff of the head, left nothing open or closed by a
- * person, and passed its gate.
+ * reviewed the whole diff of the head, left nothing open, passed its gate,
+ * and had no finding accepted by a maintainer.
  */
 export function decide(
   facts: readonly ReviewFacts[],
@@ -108,13 +118,33 @@ export function decide(
   let findings = 0;
   for (const fact of reviewed) findings += fact.findings ?? 0;
   if (findings > 0) return { kind: "changes", head: current, findings };
-  const clean = facts.every((fact) =>
-    fact.head === current && fact.findings === 0 && fact.closed === 0 &&
-    fact.complete === true && fact.tripped !== true
-  );
-  return clean
+  const reason = holdReason(facts);
+  return reason === undefined
     ? { kind: "approve", head: current, base: now.base }
-    : { kind: "none" };
+    : { kind: "held", reason };
+}
+
+/**
+ * Why a run with nothing open on the head still cannot approve it, or
+ * `undefined` when it can. Every fact has the head by now, or none.
+ */
+function holdReason(facts: readonly ReviewFacts[]): string | undefined {
+  if (facts.some((fact) => fact.head === undefined)) {
+    return "a reviewer did not review the pull request's head";
+  }
+  if (facts.some((fact) => fact.complete !== true)) {
+    return "the review did not see the whole diff";
+  }
+  if (facts.some((fact) => fact.tripped === true)) {
+    return "the review's gate failed";
+  }
+  const ids = new Set(facts.flatMap((fact) => [...fact.accepted ?? []]));
+  const accepted = ids.size;
+  if (accepted > 0) {
+    const what = accepted === 1 ? "1 finding" : `${accepted} findings`;
+    return `a maintainer accepted ${what}, so a person approves`;
+  }
+  return undefined;
 }
 
 /** What withdrawn approvals say, by why. */
@@ -122,6 +152,9 @@ const STALE =
   "New commits since the Zuke AI review approved this pull request.";
 const UNBACKED =
   "The latest Zuke AI review did not pass clean, so its approval is withdrawn.";
+const RESOLVED =
+  "The latest Zuke AI review has no open findings, so its request for " +
+  "changes is lifted.";
 
 /**
  * Where {@link clearStale} remembers that it ran: a panel, whose members share
@@ -188,6 +221,7 @@ export async function settle(
       const risk = await reviews.staleApprovalRisk(decision.base, doFetch);
       if (risk !== undefined) {
         await reviews.withdraw(UNBACKED, doFetch);
+        await reviews.lift(RESOLVED, doFetch);
         return `did not approve: ${risk}`;
       }
       const posted = await reviews.approve(
@@ -201,13 +235,20 @@ export async function settle(
         doFetch,
         (await reviews.head(doFetch))?.sha,
       );
+      // A refusal leaves the reviewed head without an approval, but nothing
+      // is open on it; a moved head is the newer run's to decide.
+      if (posted === "refused") await reviews.lift(RESOLVED, doFetch);
       return posted === "moved"
         ? "did not approve: the pull request has new commits since the review"
         : "could not approve the pull request (the host refused)";
     }
     case "none":
       await reviews.withdraw(UNBACKED, doFetch);
-      return undefined;
+      return "made no decision: could not read the pull request's head";
+    case "held":
+      await reviews.withdraw(UNBACKED, doFetch);
+      await reviews.lift(RESOLVED, doFetch);
+      return `did not approve: ${decision.reason}`;
     case "changes": {
       await reviews.withdraw(UNBACKED, doFetch);
       if (!requestChanges) return undefined;

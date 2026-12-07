@@ -314,7 +314,8 @@ export interface PullHead {
 /**
  * The review decisions a reviewer submits on a pull request as its token: an
  * approval when its review is clean, a request for changes while findings are
- * open, and the withdrawal of an approval a later run no longer backs. Every
+ * open, the withdrawal of an approval a later run no longer backs, and the
+ * lifting of a request once nothing is open. Every
  * submission is pinned to the reviewed commit and made only while that commit
  * is the head. Only the token's own decisions, marked as the reviewer's, are
  * ever read or withdrawn. Nothing here throws: a decision is best-effort, and
@@ -342,6 +343,11 @@ export interface PullReviews {
     doFetch: typeof fetch,
     keep?: string,
   ): Promise<number>;
+  /**
+   * Lift the token's own standing requests for changes, with `message` as the
+   * reason. Answers how many it lifted.
+   */
+  lift(message: string, doFetch: typeof fetch): Promise<number>;
   /** The pull request's head now, or `undefined` when unreadable. */
   head(doFetch: typeof fetch): Promise<PullHead | undefined>;
   /**

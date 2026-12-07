@@ -496,11 +496,12 @@ export class Reviewer implements Validation {
    * Submit a review decision on the pull request as the comment token: approve
    * it when the review is clean, and withdraw that approval when a later run
    * is not. Clean means the whole diff reviewed (nothing truncated, no changed
-   * file left out by the globs) and no finding left open or closed by a
-   * person — a finding a maintainer accepted or argued away blocks the
-   * approval, since a person decided it. With `.requestChanges()` in
-   * `configure`, also request changes while findings are open; the next clean
-   * review replaces the request with an approval.
+   * file left out by the globs), a gate that passed, and no finding left open
+   * or accepted by a maintainer — an accepted finding is a known issue kept on
+   * purpose, so a person approves. A finding fixed, refuted, or dismissed on
+   * a rebuttal is resolved. With `.requestChanges()` in `configure`, also
+   * request changes while findings are open; the next review with nothing
+   * open lifts the request, and replaces it with an approval when it can.
    *
    * The decision is the run's: in a panel (see {@link comment}) it covers
    * every member once any of them sets this, approves only when every member
@@ -2696,14 +2697,19 @@ export class Reviewer implements Validation {
       gate.tripped,
     );
     facts.findings = assessment.findings.length;
-    // Every finding a person closed on this pull request, in any round: the
-    // ones recorded before (this reviewer's and its peers') and this round's.
-    // A finding accepted last round is not reported again, so this round's
-    // alone would let the next run approve around it.
-    facts.closed = new Set([
-      ...dismissedKnown.keys(),
-      ...dismissed.map((entry) => entry.finding.id ?? entry.finding.title),
-    ]).size;
+    // Every finding a maintainer accepted on this pull request, in any round:
+    // the ones recorded before (this reviewer's and its peers') and this
+    // round's. A finding accepted last round is not reported again, so this
+    // round's alone would let the next run approve around it. A finding
+    // dismissed on a rebuttal is resolved, like a fixed one, and not counted.
+    facts.accepted = new Set([
+      ...[...dismissedKnown.values()]
+        .filter((prior) => prior.status === "accepted")
+        .map((prior) => prior.id),
+      ...dismissed
+        .filter((entry) => entry.accepted === true)
+        .map((entry) => entry.finding.id ?? entry.finding.title),
+    ]);
     facts.complete = complete;
     facts.tripped = gate.tripped;
     if (gate.tripped) {
