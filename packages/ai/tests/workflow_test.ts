@@ -477,8 +477,8 @@ function commandBuild(
 function jobTexts(yaml: string): Map<string, string> {
   const jobs = new Map<string, string>();
   const body = yaml.split("\njobs:\n")[1] ?? "";
-  for (const chunk of body.split(/\n(?=  [A-Za-z]\w*:\n)/)) {
-    const id = /^  ([A-Za-z]\w*):/.exec(chunk)?.[1];
+  for (const chunk of body.split(/\n(?= {2}[A-Za-z]\w*:\n)/)) {
+    const id = /^ {2}([A-Za-z]\w*):/.exec(chunk)?.[1];
     if (id !== undefined) jobs.set(id, chunk);
   }
   return jobs;
