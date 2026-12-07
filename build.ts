@@ -167,6 +167,7 @@ import {
   checkPluginSkillsSync,
   syncPluginSkills,
 } from "./build/plugin_sync.ts";
+import { checkCliEmbed, syncCliEmbed } from "./build/cli_embed.ts";
 import { checkRootLaunchers, syncRootLaunchers } from "./build/launchers.ts";
 import { checkSkillTree } from "./build/skill_check.ts";
 import {
@@ -897,6 +898,33 @@ class ZukeBuild extends Build {
       ConsoleTasks.info("./zuke and zuke.ps1 are in sync with the template.");
     });
 
+  cliEmbedSync = target()
+    .description(
+      "Record the sources of every package the zuke binary embeds in packages/cli/embedded.sha256",
+    )
+    .executes(async () => {
+      ConsoleTasks.info(`Wrote ${await syncCliEmbed()}.`);
+    });
+
+  cliEmbedCheck = target()
+    .description(
+      "Verify packages/cli/embedded.sha256 records the embedded packages' current sources",
+    )
+    .executes(async () => {
+      const stale = await checkCliEmbed();
+      if (stale.length > 0) {
+        throw new Error(
+          `packages/cli/embedded.sha256 is out of date:\n  ${
+            stale.join("\n  ")
+          }\n` +
+            "The zuke binary embeds these packages, and only a change under " +
+            "packages/cli/ releases it. Run `./zuke cliEmbedSync` and commit " +
+            "the result, so the release that ships them ships the CLI too.",
+        );
+      }
+      ConsoleTasks.info("packages/cli/embedded.sha256 is current.");
+    });
+
   skillsCheck = target()
     .description(
       "Validate skills/ against the Agent Skills spec (frontmatter, names)",
@@ -1323,6 +1351,7 @@ class ZukeBuild extends Build {
       this.hclSyncCheck,
       this.pluginSyncCheck,
       this.launcherSyncCheck,
+      this.cliEmbedCheck,
       this.packageJsonSyncCheck,
       this.skillsCheck,
       this.graphDocCheck,
