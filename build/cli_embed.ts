@@ -58,10 +58,20 @@ function shipped(path: string): boolean {
  * What the fingerprint reads of a file: its text with LF line endings, and
  * for `deno.json` everything but the `version` a release PR rewrites.
  */
-async function fingerprinted(path: string, file: string): Promise<string> {
+async function fingerprinted(dir: string, relative: string): Promise<string> {
+  const file = `${dir}/${relative}`;
   const text = (await FileTasks.readText(file)).replaceAll("\r\n", "\n");
-  if (path !== "deno.json") return text;
-  const manifest: unknown = JSON.parse(text);
+  if (relative !== "deno.json") return text;
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(text);
+  } catch (error) {
+    throw new Error(
+      `${file} is not valid JSON: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
   if (typeof manifest !== "object" || manifest === null) return text;
   return JSON.stringify(
     Object.fromEntries(
@@ -87,7 +97,7 @@ export async function packageFingerprint(
   const lines: string[] = [];
   for (const path of files) {
     if (!(await FileTasks.stat(`${dir}/${path}`)).isFile) continue;
-    const text = await fingerprinted(path, `${dir}/${path}`);
+    const text = await fingerprinted(dir, path);
     lines.push(`${path} ${await sha256Hex(text)}`);
   }
   return await sha256Hex(lines.join("\n"));

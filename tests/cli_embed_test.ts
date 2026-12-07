@@ -11,7 +11,7 @@
 
 import { FileTasks } from "@zuke/core";
 import { test } from "./_testing.ts";
-import { assertEquals } from "./_assert.ts";
+import { assertEquals, assertRejects } from "./_assert.ts";
 import { withTemp } from "./_temp.ts";
 import {
   checkCliEmbed,
@@ -148,5 +148,16 @@ test("sync then check round-trips; each kind of drift is named", async () => {
       "core (not recorded)",
       "ai (not recorded)",
     ]);
+  });
+});
+
+test("a malformed deno.json is reported with its path", async () => {
+  await withTemp(async (root) => {
+    await write(root, { "packages/ai/deno.json": "{ not json" });
+    await assertRejects(
+      () => packageFingerprint(root, "ai"),
+      Error,
+      `${root}/packages/ai/deno.json is not valid JSON`,
+    );
   });
 });
