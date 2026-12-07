@@ -735,12 +735,14 @@ class AiReviewWorkflow extends CiFile {
       comments,
       group,
       actionsWrite = false,
+      needs,
+      outputs,
     } = shape;
     return {
       id,
       name,
       runsOn: "ubuntu-latest",
-      ...(shape.needs !== undefined ? { needs: shape.needs } : {}),
+      ...(needs !== undefined ? { needs } : {}),
       if: `\${{ ${gate} }}`,
       // One run per pull request, shared by every job of this workflow and
       // declared on the job, not the workflow. Keyed on the pull request
@@ -778,7 +780,7 @@ class AiReviewWorkflow extends CiFile {
           },
         }
         : {}),
-      ...(shape.outputs !== undefined ? { outputs: shape.outputs } : {}),
+      ...(outputs !== undefined ? { outputs } : {}),
       timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
       // Declared rather than built here, so the prelude is whatever core
       // renders for one — today a single `zuke-build/zuke` step that hardens
