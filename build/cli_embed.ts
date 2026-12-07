@@ -1,0 +1,139 @@
+// Copyright (c) 2026 the Zuke contributors
+// SPDX-License-Identifier: MIT
+
+/**
+ * The record that ties every package the `zuke` binary embeds to a CLI
+ * release.
+ *
+ * The binary embeds `@zuke/core`, `@zuke/engine` and every wrapper at the
+ * versions of the commit it is built from (`build/cli_binary.ts`), but it is
+ * only rebuilt when `@zuke/cli` is released, and release-please releases
+ * `@zuke/cli` only for a commit that changes a file under `packages/cli/`.
+ * So `packages/cli/embedded.json` holds a fingerprint of each embedded
+ * package's shipped sources, and `cliEmbedCheck` fails the gate when one is
+ * stale. A change to an embedded package therefore also changes a file of the
+ * CLI, and the release PR that releases the package releases the CLI with it.
+ *
+ * The fingerprint leaves out what release-please would not release a package
+ * for, or writes itself on a release PR: tests, the changelog, the README,
+ * the manifests and the version module. A release PR never makes it stale.
+ *
+ * @module
+ */
+
+import { FileTasks, glob, sha256Hex } from "@zuke/core";
+import { PACKAGES } from "./packages.ts";
+
+/** The record, relative to the repository root. */
+export const CLI_EMBED_RECORD = "packages/cli/embedded.json";
+
+/** Every package the binary embeds: all of them but the CLI itself. */
+export const EMBEDDED_PACKAGES: readonly string[] = PACKAGES.filter(
+  (name) => name !== "cli",
+);
+
+/**
+ * A package's files the fingerprint leaves out, relative to the package:
+ * none of them is in the binary, or release-please rewrites it itself.
+ */
+const UNSHIPPED = new Set([
+  "CHANGELOG.md",
+  "README.md",
+  "deno.json",
+  "package.json",
+  "src/version.ts",
+]);
+
+/** Whether a package-relative path is part of what the package ships. */
+function shipped(path: string): boolean {
+  return !UNSHIPPED.has(path) && !path.startsWith("tests/");
+}
+
+/**
+ * The fingerprint of one package under `root`: a SHA-256 over each shipped
+ * file's path and content, in sorted order. Line endings are normalised, so
+ * a Windows checkout that converted them fingerprints the same.
+ */
+export async function packageFingerprint(
+  root: string,
+  name: string,
+): Promise<string> {
+  const dir = `${root}/packages/${name}`;
+  const files = (await glob("**/*", { cwd: dir }))
+    .map((path) => path.replaceAll("\\", "/"))
+    .filter(shipped)
+    .sort();
+  const lines: string[] = [];
+  for (const path of files) {
+    if (!(await FileTasks.stat(`${dir}/${path}`)).isFile) continue;
+    const text = (await FileTasks.readText(`${dir}/${path}`))
+      .replaceAll("\r\n", "\n");
+    lines.push(`${path} ${await sha256Hex(text)}`);
+  }
+  return await sha256Hex(lines.join("\n"));
+}
+
+/** Each package's fingerprint under `root`, in `packages` order. */
+async function fingerprints(
+  root: string,
+  packages: readonly string[],
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const name of packages) {
+    out.set(name, await packageFingerprint(root, name));
+  }
+  return out;
+}
+
+/** The record's text for these fingerprints, as {@link syncCliEmbed} writes it. */
+function render(prints: ReadonlyMap<string, string>): string {
+  return `${JSON.stringify(Object.fromEntries(prints), null, 2)}\n`;
+}
+
+/** A recorded entry of a parsed record, or `undefined`. */
+function recordedOf(record: unknown, name: string): unknown {
+  if (typeof record !== "object" || record === null) return undefined;
+  return Object.getOwnPropertyDescriptor(record, name)?.value;
+}
+
+/** Write the record under `root`, returning its path. */
+export async function syncCliEmbed(
+  root = ".",
+  packages: readonly string[] = EMBEDDED_PACKAGES,
+): Promise<string> {
+  const path = `${root}/${CLI_EMBED_RECORD}`;
+  await FileTasks.writeText(path, render(await fingerprints(root, packages)));
+  return path;
+}
+
+/**
+ * What is stale in the record under `root`, as `<what> (<reason>)` lines;
+ * empty when it is exactly what {@link syncCliEmbed} would write.
+ */
+export async function checkCliEmbed(
+  root = ".",
+  packages: readonly string[] = EMBEDDED_PACKAGES,
+): Promise<string[]> {
+  const path = `${root}/${CLI_EMBED_RECORD}`;
+  if (!(await FileTasks.exists(path))) {
+    return [`${CLI_EMBED_RECORD} (missing)`];
+  }
+  const text = (await FileTasks.readText(path)).replaceAll("\r\n", "\n");
+  const prints = await fingerprints(root, packages);
+  if (text === render(prints)) return [];
+  let record: unknown;
+  try {
+    record = JSON.parse(text);
+  } catch {
+    return [`${CLI_EMBED_RECORD} (not JSON)`];
+  }
+  const stale: string[] = [];
+  for (const [name, print] of prints) {
+    const held = recordedOf(record, name);
+    if (held === undefined) stale.push(`${name} (not recorded)`);
+    else if (held !== print) stale.push(`${name} (changed)`);
+  }
+  return stale.length > 0
+    ? stale
+    : [`${CLI_EMBED_RECORD} (not as cliEmbedSync writes it)`];
+}

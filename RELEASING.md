@@ -141,6 +141,13 @@ in `build/cli_*.ts`):
    each of those releases: `publishJsr` finishes seconds before the registry
    shows what it accepted. Wrapper fixes reach the binary with the next CLI
    release, which is also the release the Python SDK vendors its facades from.
+   That release is the same one that ships the fix: `packages/cli/embedded.json`
+   records a fingerprint of each embedded package's sources, and the gate's
+   `cliEmbedCheck` fails until `./zuke cliEmbedSync` updates it. So a change to
+   core, the engine or a wrapper also changes a file under `packages/cli/`, and
+   release-please releases the CLI with it. The fingerprint leaves out tests,
+   the changelog, the README, the manifests and `src/version.ts`, so a release
+   PR never makes it stale.
 2. `cliSign` signs the macOS binaries with the Developer ID under the hardened
    runtime and notarizes them, on a macOS runner in the `cli-signing`
    environment. Missing credentials fail it: nothing is published unsigned.
