@@ -1487,7 +1487,12 @@ class ZukeBuild extends Build {
       // toward the default branch's required review only once the ruleset lets
       // it (no Code Owner review); a request for changes blocks the merge until
       // a clean run replaces it. See docs/ai-review.md, "Approving the pull
-      // request", for the settings and the trade it makes.
+      // request", for the settings and the trade it makes. The trade taken
+      // here: the master ruleset needs one approval, so a clean review is
+      // enough to make a pull request mergeable, and a diff that talks the
+      // model into a clean verdict gets that far; but only the maintainer may
+      // merge (Restrict updates, with the maintainer as the one bypass), so a
+      // person still signs off every merge.
       .approve((a) => a.requestChanges())
       // Dismissed false positives, kept auditable under "Suppressed": a build's
       // own readiness probe / tcpReachable run build-author code that connects
