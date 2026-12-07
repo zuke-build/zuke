@@ -229,7 +229,22 @@ export async function settle(
         approvalBody(names, decision.head),
         doFetch,
       );
-      if (posted === "posted") return undefined;
+      if (posted === "posted") {
+        // A push that landed between the host's head check and the approval
+        // has already had its stale approvals dismissed, so GitHub would
+        // leave this one standing for code no review saw.
+        // A head that cannot be read cannot confirm the approval either.
+        const after = (await reviews.head(doFetch))?.sha;
+        if (after === decision.head) return undefined;
+        if (after === undefined) {
+          await reviews.withdraw(UNBACKED, doFetch);
+          return "withdrew the approval: could not confirm the pull " +
+            "request's head after approving";
+        }
+        await reviews.withdraw(STALE, doFetch, after);
+        return "withdrew the approval: the pull request has new commits " +
+          "since the review";
+      }
       await reviews.withdraw(
         posted === "moved" ? STALE : UNBACKED,
         doFetch,

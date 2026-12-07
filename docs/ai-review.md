@@ -701,7 +701,9 @@ security = securityReviewer((r) =>
   is GitHub's merge commit, whose second parent is the head that was reviewed.
   The parents are read from the commit object, so a shallow (depth 1) clone
   works. The decision is submitted only while that commit is still the head, and
-  approvals on older commits are withdrawn as each run starts. A review of a
+  approvals on older commits are withdrawn as each run starts. The head is read
+  again once an approval is in: a push that landed meanwhile has already had its
+  stale approvals dismissed, so the reviewer withdraws its own. A review of a
   literal `.diff((d) => d.text(...))`, or of any checkout that is not the pull
   request's merge commit (`GITHUB_SHA`), such as a workflow that checks out the
   head itself, cannot be pinned and never decides.

@@ -23,7 +23,12 @@ const noFetch: typeof fetch = () => Promise.reject(new Error("unused"));
 
 /** A fake {@link PullReviews} logging every call, answering as configured. */
 function recorder(
-  options: { head?: string; post?: PullReviewPost; stale?: boolean } = {},
+  options: {
+    head?: string;
+    post?: PullReviewPost;
+    stale?: boolean;
+    unreadable?: boolean;
+  } = {},
 ) {
   const log: string[] = [];
   /** Each withdrawal's message, in order. */
@@ -35,7 +40,8 @@ function recorder(
         options.stale === false ? "keeps stale" : undefined,
       );
     },
-    head: () => Promise.resolve(at(options.head ?? A)),
+    head: () =>
+      Promise.resolve(options.unreadable ? undefined : at(options.head ?? A)),
     approve(sha) {
       log.push(`approve ${sha}`);
       return Promise.resolve(options.post ?? "posted");
@@ -186,6 +192,39 @@ test("settle: a clean run approves and leaves the rest alone", async () => {
   );
   assertEquals(problem, undefined);
   assertEquals(log, ["risk main", `approve ${A}`]);
+});
+
+test("settle: a push that lands while the approval is posted withdraws it", async () => {
+  // The head was A when the host checked, B once the approval was in.
+  const { reviews, log, messages } = recorder({ head: B });
+  assertEquals(
+    await settle(
+      { kind: "approve", head: A, base: "main" },
+      false,
+      ["r"],
+      reviews,
+      noFetch,
+    ),
+    "withdrew the approval: the pull request has new commits since the review",
+  );
+  assertEquals(log, ["risk main", `approve ${A}`, `withdraw keep=${B}`]);
+  assertStringIncludes(messages[0], "New commits since");
+});
+
+test("settle: an approval whose head cannot be read back is withdrawn", async () => {
+  const { reviews, log, messages } = recorder({ unreadable: true });
+  assertEquals(
+    await settle(
+      { kind: "approve", head: A, base: "main" },
+      false,
+      ["r"],
+      reviews,
+      noFetch,
+    ),
+    "withdrew the approval: could not confirm the pull request's head after approving",
+  );
+  assertEquals(log, ["risk main", `approve ${A}`, "withdraw keep=-"]);
+  assertStringIncludes(messages[0], "did not pass clean");
 });
 
 test("settle: where stale approvals outlive a push, nothing is approved and ours are withdrawn", async () => {

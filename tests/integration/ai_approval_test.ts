@@ -7,12 +7,12 @@
  * the reviewed commit only when every member is clean, requests changes while
  * any finding is open (and that the next clean run turns it into an approval),
  * withdraws an approval left on an older commit, never decides on a diff it
- * cannot pin to a commit, approves only where the base branch dismisses
- * stale approvals, never approves a run whose gate tripped with no finding
- * listed, reads only the App's own decisions, lifts its request for changes
- * once nothing is open, holds the approval for a finding a maintainer
- * accepted (but not for one a rebuttal dismissed), and refuses
- * `.approve()` without `.comment()`.
+ * cannot pin to a commit, approves only where the base branch dismisses stale
+ * approvals, never approves a run whose gate tripped with no finding listed,
+ * reads only the App's own decisions, lifts its request for changes once
+ * nothing is open, withdraws an approval a push overtook, holds the approval
+ * for a finding a maintainer accepted (but not for one a rebuttal dismissed),
+ * and refuses `.approve()` without `.comment()`.
  */
 
 import { test } from "../_testing.ts";
@@ -64,7 +64,8 @@ interface Review {
  * A fake GitHub: the pull request's head and its reviews, which POSTs add (as
  * the bot) and PUTs dismiss, on a base branch whose ruleset dismisses stale
  * approvals, for a token that GraphQL knows as the bot, with `comments` on
- * the conversation. Any other GitHub call answers an empty listing or an id;
+ * the conversation, and with `pushOnApprove` a push that lands as the
+ * approval is posted. Any other GitHub call answers an empty listing or an id;
  * provider calls are answered from `responses` in order.
  */
 function fakeGithub(
@@ -72,8 +73,10 @@ function fakeGithub(
   reviews: Review[] = [],
   stale = true,
   comments: unknown[] = [],
+  pushOnApprove = false,
 ) {
   let served = 0;
+  let head = HEAD;
   const impl: typeof fetch = (
     input: string | URL | Request,
     init?: RequestInit,
@@ -83,7 +86,7 @@ function fakeGithub(
     if (url === PULL) {
       return Promise.resolve(
         new Response(
-          JSON.stringify({ head: { sha: HEAD }, base: { ref: "master" } }),
+          JSON.stringify({ head: { sha: head }, base: { ref: "master" } }),
         ),
       );
     }
@@ -109,6 +112,7 @@ function fakeGithub(
         if (review !== undefined) review.state = "DISMISSED";
       } else if (method === "POST") {
         const sent = JSON.parse(String(init?.body));
+        if (pushOnApprove && sent.event === "APPROVE") head = OLD;
         reviews.push({
           id: reviews.length + 100,
           state: sent.event === "APPROVE" ? "APPROVED" : "CHANGES_REQUESTED",
@@ -421,4 +425,15 @@ test("a clean run that cannot approve still lifts the App's old request for chan
   assertEquals(code, 0);
   assertEquals(states(github.reviews), ["DISMISSED@d"]);
   assertStringIncludes(output, "did not approve:");
+});
+
+test("an approval a push overtook is withdrawn, since the push already dismissed stale ones", async () => {
+  const github = fakeGithub([CLEAN, CLEAN], [], true, [], true);
+  const { code, output } = await review(github);
+  assertEquals(code, 0);
+  assertEquals(states(github.reviews), ["DISMISSED@c"]);
+  assertStringIncludes(
+    output,
+    "withdrew the approval: the pull request has new commits",
+  );
 });
