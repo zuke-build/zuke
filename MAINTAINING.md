@@ -37,15 +37,14 @@ matches what a change touches. Releasing itself is in
 - `./zuke coreFloorCheck` verifies each package's declared `@zuke/core` floor
   (needs network). `deno task cov:report` prints a readable coverage table.
 
-### The lock
+### Why the lock is frozen
 
-Every entrypoint that loads `build.ts` — both launchers and the root tasks —
-passes `--frozen`, so a run cannot quietly heal a stale `deno.lock`. A green
-gate used to be able to mean "the lock resolves _now that we fixed it_" while
-CI, with the committed lock, failed with "The lockfile is out of date". `deno
-task` resolves the workspace before running its command, so it can still rewrite
-the lock ahead of a frozen run; `lockCheck` closes that by failing if the run
-left the lock modified.
+The rule is in [`AGENTS.md`](./AGENTS.md#commands). A green gate used to be able
+to mean "the lock resolves _now that we fixed it_" while CI, with the committed
+lock, failed with "The lockfile is out of date". `--frozen` stops a run healing
+it quietly; and because `deno task` resolves the workspace before its command
+starts, and so can still rewrite the lock first, `lockCheck` covers that path
+too.
 
 ## TypeScript 7
 
@@ -54,9 +53,8 @@ the ordinary `typescript` package; `@typescript/native-preview` and the `tsgo`
 binary name now mean the nightly channel. Deno can run it with `deno check
 --unstable-tsgo` (`DENO_UNSTABLE_TSGO=1`, or `"unstable": ["tsgo"]`), but its
 docs call that an unstable preview that may report different results and say not
-to rely on it for CI or release builds. So `deno check` with the default
-compiler stays the type-checker of the `check` task and the Deno lane (status as
-of 2026-07-30).
+to rely on it for CI or release builds, which is the reason for the rule in
+[`AGENTS.md`](./AGENTS.md#typescript-7--tsgo) (status as of 2026-07-30).
 
 The Node gate's `tsc` target runs TypeScript 7's own `tsc`, pinned in
 `package.json` (#993). It checks what `tsconfig.json` includes — the same roots
@@ -67,13 +65,12 @@ through an example to the same workspace members.
 
 ## Test layers in CI
 
-Integration tests (`tests/integration/`) are ordinary `*_test.ts` files: they
-run on Node in the gate (ci.yml's `ci` and `gate` jobs) and on Deno in its
-`test` job, each on all three OSes. The e2e suite (`tests/e2e/*_e2e.ts`) runs
-only through the `integration` build target, which the generated
-`.github/workflows/integration.yml` fans out over the three OS runners. That
-target globs `tests/e2e/*_e2e.ts`, so a new file is picked up on its own. The
-Deno lane's `test` target splits files across processes in
+The layers themselves are defined in [`AGENTS.md`](./AGENTS.md#testing). In CI,
+the integration tests run in ci.yml's `ci` and `gate` jobs on Node and in its
+`test` job on Deno, each on all three OSes. The generated
+`.github/workflows/integration.yml` fans the `integration` target out over the
+OS runners; the target globs the e2e files, so a new one is picked up on its
+own. The Deno lane's `test` target splits files across processes in
 `build/test_shards.ts`.
 
 ## Adding a package
@@ -83,8 +80,9 @@ Membership is declared in six places that must stay in lock-step:
 1. the `deno.json` workspace;
 2. `.release-please-config.json`;
 3. `.release-please-manifest.json`;
-4. the `PACKAGES` array in `build/packages.ts` (the JSR publish loop; a
-   dependent comes after its dependencies);
+4. the `PACKAGES` array in `build/packages.ts` (the JSR publish loop, ordered as
+   [`AGENTS.md`](./AGENTS.md#coding-guidelines-non-negotiable) guideline 12
+   says);
 5. the package table in `README.md`;
 6. the landing-page catalogue in `build/website_tools.ts` (`TOOL_GROUPS` for a
    CLI wrapper, `CORE_PACKAGES` for an engine or plugin package).
@@ -102,10 +100,10 @@ then. Omitting `build/packages.ts` means released but never published; omitting
 the `README.md` table hides it; omitting `build/website_tools.ts` fails the
 gate.
 
-A `@zuke/*` import between packages other than core must be listed in
-`PACKAGE_DEPENDENCIES`. The core-floor check resolves a listed sibling from the
-local workspace (it is released from the same commit) while still pinning core
-to its published floor.
+For a package that imports a sibling other than core (guideline 12's
+`PACKAGE_DEPENDENCIES` edge), the core-floor check resolves a listed sibling
+from the local workspace (it is released from the same commit) while still
+pinning core to its published floor.
 
 ## Agent skills and the plugin
 
