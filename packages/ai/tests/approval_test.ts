@@ -96,7 +96,7 @@ test("settle: a clean run approves and leaves the rest alone", async () => {
   const { reviews, log } = recorder();
   const problem = await settle(
     { kind: "approve", head: A },
-    new ApprovalSettings(),
+    false,
     ["security review"],
     reviews,
     noFetch,
@@ -109,7 +109,7 @@ test("settle: where stale approvals outlive a push, nothing is approved and ours
   const { reviews, log } = recorder({ stale: false });
   const problem = await settle(
     { kind: "approve", head: A },
-    new ApprovalSettings(),
+    false,
     ["r"],
     reviews,
     noFetch,
@@ -123,7 +123,7 @@ test("settle: an approval that did not land withdraws the rest, keeping the curr
   assertEquals(
     await settle(
       { kind: "approve", head: A },
-      new ApprovalSettings(),
+      false,
       ["r"],
       moved.reviews,
       noFetch,
@@ -135,7 +135,7 @@ test("settle: an approval that did not land withdraws the rest, keeping the curr
   assertEquals(
     await settle(
       { kind: "approve", head: A },
-      new ApprovalSettings(),
+      false,
       ["r"],
       refused.reviews,
       noFetch,
@@ -148,7 +148,7 @@ test("settle: findings withdraw the approval, and request changes only when aske
   const plain = recorder();
   await settle(
     { kind: "changes", head: A, findings: 2 },
-    new ApprovalSettings(),
+    false,
     ["r"],
     plain.reviews,
     noFetch,
@@ -158,7 +158,7 @@ test("settle: findings withdraw the approval, and request changes only when aske
   assertEquals(
     await settle(
       { kind: "changes", head: A, findings: 2 },
-      new ApprovalSettings().requestChanges(),
+      true,
       ["r"],
       asked.reviews,
       noFetch,
@@ -185,7 +185,7 @@ test("settle: a request for changes that did not land says why", async () => {
     assertEquals(
       await settle(
         { kind: "changes", head: A, findings: 1 },
-        new ApprovalSettings().requestChanges(),
+        true,
         ["r"],
         reviews,
         noFetch,
@@ -199,7 +199,7 @@ test("settle: an undecided run withdraws the approval and requests nothing", asy
   const { reviews, log } = recorder();
   await settle(
     { kind: "none" },
-    new ApprovalSettings().requestChanges(),
+    true,
     ["r"],
     reviews,
     noFetch,
@@ -212,7 +212,7 @@ test("settle: a moved head keeps the head's own approval, and says why", async (
   assertEquals(
     await settle(
       { kind: "moved", head: B },
-      new ApprovalSettings().requestChanges(),
+      true,
       ["r"],
       reviews,
       noFetch,
@@ -227,7 +227,7 @@ test("settle: an idle run touches nothing", async () => {
   assertEquals(
     await settle(
       { kind: "idle" },
-      new ApprovalSettings(),
+      false,
       ["r"],
       reviews,
       noFetch,

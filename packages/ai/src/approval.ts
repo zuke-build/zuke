@@ -154,12 +154,13 @@ function changesBody(findings: number, head: string): string {
 }
 
 /**
- * Carry out `decision` on the pull request, answering a line for the console
- * when something did not go as decided. Never throws.
+ * Carry out `decision` on the pull request, requesting changes for open
+ * findings only when `requestChanges` is set, and answering a line for the
+ * console when something did not go as decided. Never throws.
  */
 export async function settle(
   decision: PullDecision,
-  settings: ApprovalSettings,
+  requestChanges: boolean,
   names: readonly string[],
   reviews: PullReviews,
   doFetch: typeof fetch,
@@ -198,7 +199,7 @@ export async function settle(
       return undefined;
     case "changes": {
       await reviews.withdraw(UNBACKED, doFetch);
-      if (!settings.requestChanges_()) return undefined;
+      if (!requestChanges) return undefined;
       const posted = await reviews.requestChanges(
         decision.head,
         changesBody(decision.findings, decision.head),

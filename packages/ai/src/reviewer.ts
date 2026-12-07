@@ -1686,7 +1686,7 @@ export class Reviewer implements Validation {
       await clearStale(scope, reviews, doFetch);
       const problem = await settle(
         decide(facts, await reviews.head(doFetch)),
-        settings,
+        settings.requestChanges_(),
         names,
         reviews,
         doFetch,
