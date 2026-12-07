@@ -59,6 +59,14 @@ export interface Route {
   model: string;
 }
 
+/** A call the fallback answered: the route that did, and why the primary did not. */
+export interface FallbackUse {
+  /** The route that answered. */
+  route: Route;
+  /** Why the primary did not. */
+  reason: string;
+}
+
 /** Options threaded through {@link callProvider}. */
 export interface CallOptions {
   effort?: Effort;
@@ -102,7 +110,7 @@ export interface ProviderResult {
    * Set when the primary call failed and the fallback route answered: the
    * route that did, and why the primary failed.
    */
-  fallback?: { route: Route; reason: string };
+  fallback?: FallbackUse;
 }
 
 /** Read the token usage from a provider response, normalising field names. */
@@ -159,12 +167,10 @@ export async function callProvider(
   options: CallOptions,
 ): Promise<ProviderResult> {
   const fallback = options.fallback;
-  if (fallback === undefined) {
-    return await callOne(provider, key, model, system, user, options);
-  }
   try {
     return await callOne(provider, key, model, system, user, options);
   } catch (error) {
+    if (fallback === undefined) throw error;
     const reason = messageOf(error);
     try {
       const result = await callOne(

@@ -15,7 +15,11 @@
 
 import type { Budget } from "./budget.ts";
 import type { AiCache } from "./cache.ts";
-import { type CallOptions, callProvider, type Route } from "./provider.ts";
+import {
+  type CallOptions,
+  callProvider,
+  type FallbackUse,
+} from "./provider.ts";
 import type { Provider, Usage } from "./types.ts";
 
 /** A parsed provider response, and where it came from. */
@@ -30,7 +34,7 @@ export interface CachedResult<T> {
    * Set when the primary call failed and the fallback route answered: the
    * route that did, and why the primary failed.
    */
-  fallback?: { route: Route; reason: string };
+  fallback?: FallbackUse;
 }
 
 /**

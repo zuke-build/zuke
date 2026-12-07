@@ -8,7 +8,7 @@
  * @module
  */
 
-import type { Route } from "./provider.ts";
+import type { FallbackUse, Route } from "./provider.ts";
 import type { RetryOptions } from "./retry.ts";
 import { firstLine, SNIPPET_MAX } from "./text.ts";
 import type { Provider } from "./types.ts";
@@ -19,14 +19,6 @@ export interface ReviewRoute extends Route {
   retry: RetryOptions;
   /** The route to take when a call on this one fails. */
   fallback?: Route;
-}
-
-/** A call the fallback answered, and why the primary did not. */
-export interface FallbackUse {
-  /** The route that answered. */
-  route: Route;
-  /** Why the primary did not. */
-  reason: string;
 }
 
 /** The report's line for a call the fallback answered. */
