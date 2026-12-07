@@ -40,6 +40,15 @@ function sectionPath(section: string): string | undefined {
   return git?.[1];
 }
 
+/**
+ * How many file sections `diff` holds — counted by their `diff --git` headers,
+ * not by parsing paths, so a section whose path cannot be read (a name git
+ * quotes) still counts.
+ */
+export function fileSectionCount(diff: string): number {
+  return diff.split(/(?=^diff --git )/m).filter(isFileSection).length;
+}
+
 /** Drop diff sections whose file is excluded (or not included). */
 export function filterDiff(
   diff: string,

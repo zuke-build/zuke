@@ -124,7 +124,7 @@ import {
   settle,
 } from "./approval.ts";
 import { verdictsGeminiSchema, verdictsJsonSchema } from "./schema.ts";
-import { anchorableLines, changedPaths } from "./diff.ts";
+import { anchorableLines, changedPaths, fileSectionCount } from "./diff.ts";
 import { allReplies, withThreadRebuttals } from "./threads.ts";
 import {
   postThreads,
@@ -1653,6 +1653,12 @@ export class Reviewer implements Validation {
         `${ref}^{commit}`,
       ])).trim();
       if (!COMMIT.test(sha)) return undefined;
+      // A checkout, rather than the merge ref fetched here, is GitHub's merge
+      // only when it is the commit the event names: a workflow may check out
+      // the head itself, whose second parent its author chose.
+      if (headRef === undefined && sha !== this.#env("GITHUB_SHA")) {
+        return undefined;
+      }
       const parents = (await run(["git", "cat-file", "commit", sha]))
         .split("\n")
         .flatMap((line) => line.startsWith("parent ") ? [line.slice(7)] : []);
@@ -1914,8 +1920,8 @@ export class Reviewer implements Validation {
       facts.head = await this.#reviewedHead(resolved.headRef);
     }
     // A changed file the include and exclude globs left out was not reviewed.
-    let complete = changedPaths(diff).length ===
-      changedPaths(resolved.diff).length;
+    let complete = fileSectionCount(diff) ===
+      fileSectionCount(resolved.diff);
     if (this.#maxDiffTokens !== undefined) {
       const whole = diff;
       diff = truncate(diff, this.#maxDiffTokens);
@@ -2732,7 +2738,14 @@ export class Reviewer implements Validation {
       gate.tripped,
     );
     facts.findings = assessment.findings.length;
-    facts.closed = dismissed.length;
+    // Every finding a person closed on this pull request, in any round: the
+    // ones recorded before (this reviewer's and its peers') and this round's.
+    // A finding accepted last round is not reported again, so this round's
+    // alone would let the next run approve around it.
+    facts.closed = new Set([
+      ...dismissedKnown.keys(),
+      ...dismissed.map((entry) => entry.finding.id ?? entry.finding.title),
+    ]).size;
     facts.complete = complete;
     if (gate.tripped) {
       throw new AiReviewError(

@@ -17,6 +17,8 @@ import { captureLines } from "../../../tests/_console.ts";
 import { noRedactionContext } from "../../../tests/support/ai/_context.ts";
 
 const HEAD = "e".repeat(40);
+const MERGE = "f".repeat(40);
+const BASE = "0".repeat(40);
 
 const DIFF = "diff --git a/src/app.ts b/src/app.ts\n" +
   "--- a/src/app.ts\n+++ b/src/app.ts\n@@\n+const x = eval(input);\n";
@@ -70,6 +72,7 @@ async function review(
       GITHUB_TOKEN: "tkn",
       GITHUB_STEP_SUMMARY: undefined,
       ZUKE_REVIEW_PR: undefined,
+      GITHUB_SHA: MERGE,
       ...options.env,
     }, async () => {
       await securityReviewer((r) =>
@@ -82,9 +85,6 @@ async function review(
   );
   return { events, lines };
 }
-
-const MERGE = "f".repeat(40);
-const BASE = "0".repeat(40);
 
 /**
  * A depth-1 checkout of the pull request's merge commit, as `actions/checkout`
@@ -148,6 +148,15 @@ test("a head git cannot read, or answers oddly, is never approved", async () => 
   assertEquals(odd.events, []);
 });
 
+test("a checkout that is not the commit the event names cannot be pinned", async () => {
+  // The workflow checked out the head itself, a merge whose second parent its
+  // author chose — not GitHub's merge commit.
+  const { events } = await review(9112, merged, (r) => r, {
+    env: { GITHUB_SHA: "9".repeat(40) },
+  });
+  assertEquals(events, []);
+});
+
 test("a diff truncated by maxDiffTokens is never approved", async () => {
   const { events } = await review(9105, merged, (r) => r.maxDiffTokens(1));
   assertEquals(events, []);
@@ -157,6 +166,13 @@ test("a changed file the globs left out was not reviewed, so nothing is approved
   const lock = "diff --git a/deno.lock b/deno.lock\n" +
     "--- a/deno.lock\n+++ b/deno.lock\n@@\n+changed\n";
   const { events } = await review(9111, shallow({ diff: DIFF + lock }));
+  assertEquals(events, []);
+});
+
+test("a changed file whose name git quotes was not reviewed, so nothing is approved", async () => {
+  const quoted = 'diff --git "a/\\303\\261.ts" "b/\\303\\261.ts"\n' +
+    '--- "a/\\303\\261.ts"\n+++ "b/\\303\\261.ts"\n@@\n+hidden();\n';
+  const { events } = await review(9113, shallow({ diff: DIFF + quoted }));
   assertEquals(events, []);
 });
 

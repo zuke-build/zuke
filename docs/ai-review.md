@@ -671,13 +671,13 @@ security = securityReviewer((r) =>
 );
 ```
 
-| The run                                                                       | Decision                                                            |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| every reviewer reviewed the whole diff of the head and left nothing open      | **approve** the head                                                |
-| any finding is still open, gating or not                                      | withdraw the approval; **request changes** with `.requestChanges()` |
-| a finding a person closed, or a skip, a truncation, a file the globs left out | withdraw the approval; request nothing                              |
-| the head moved on since the checkout                                          | withdraw approvals of older commits; the newer run decides          |
-| no reviewer reviewed anything (no key, a refused command)                     | leave the pull request as it is                                     |
+| The run                                                                         | Decision                                                            |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| every reviewer reviewed the whole diff of the head and left nothing open        | **approve** the head                                                |
+| any finding is still open, gating or not                                        | withdraw the approval; **request changes** with `.requestChanges()` |
+| a finding a person closed, a member that skipped, a truncation, a file left out | withdraw the approval; request nothing                              |
+| the head moved on since the checkout                                            | withdraw approvals of older commits; the newer run decides          |
+| no reviewer reviewed anything (no key, a refused command)                       | leave the pull request as it is                                     |
 
 - **The run decides, not one reviewer.** In a
   [panel](#one-comment-for-a-runs-reviewers) (reviewers attached together to one
@@ -688,19 +688,22 @@ security = securityReviewer((r) =>
 - **"Clean" is the model's own verdict on the whole change.** A finding the
   verifier refuted, or one muted by `.suppress(...)`, does not count. A finding
   a person accepted, or dismissed by rebutting it in the discussion, is no
-  longer open, so it requests no changes. It still blocks the approval: a person
-  decided it, so a person approves. Without this, a pull request's author could
-  accept their own findings and have the bot approve the change. A changed file
-  that `.include(...)`, `.exclude(...)` or the default `**/*.lock` exclusion
-  left out was never reviewed, so a pull request that touches one is not
-  approved either.
+  longer open, so it requests no changes. It still blocks the approval, in that
+  run and every later one on the pull request: a person decided it, so a person
+  approves. Without this, a pull request's author could accept their own
+  findings and have the bot approve the change. A changed file that
+  `.include(...)`, `.exclude(...)` or the default `**/*.lock` exclusion left out
+  was never reviewed, and neither was a file whose name git quotes (non-ASCII,
+  or holding a quote, tab or backslash), so a pull request that touches one is
+  not approved either.
 - **The decision is pinned to the reviewed commit.** A pull request's checkout
   is GitHub's merge commit, whose second parent is the head that was reviewed.
   The parents are read from the commit object, so a shallow (depth 1) clone
   works. The decision is submitted only while that commit is still the head, and
   approvals on older commits are withdrawn as each run starts. A review of a
   literal `.diff((d) => d.text(...))`, or of any checkout that is not the pull
-  request's merge ref, cannot be pinned and never decides.
+  request's merge commit (`GITHUB_SHA`), such as a workflow that checks out the
+  head itself, cannot be pinned and never decides.
 - **A decision replaces the previous one.** The host counts only the account's
   latest decision, so a clean run's approval replaces an earlier request for
   changes. Nothing is resubmitted while the decision stands. A request for
