@@ -174,6 +174,14 @@ export async function settle(
       return "made no decision: the pull request has new commits since the " +
         "review";
     case "approve": {
+      if (!(await reviews.dismissesStale(doFetch))) {
+        await reviews.withdraw(UNBACKED, doFetch);
+        return "did not approve: the base branch's rules do not dismiss " +
+          "stale approvals when new commits are pushed, so an approval could " +
+          'outlive the commit it was given for — turn on "Dismiss stale ' +
+          'pull request approvals when new commits are pushed" in a ruleset ' +
+          "on the base branch";
+      }
       const posted = await reviews.approve(
         decision.head,
         approvalBody(names, decision.head),

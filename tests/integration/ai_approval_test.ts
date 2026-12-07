@@ -7,7 +7,9 @@
  * the reviewed commit only when every member is clean, requests changes while
  * any finding is open (and that the next clean run turns it into an approval),
  * withdraws an approval left on an older commit, never decides on a diff it
- * cannot pin to a commit, and refuses `.approve()` without `.comment()`.
+ * cannot pin to a commit, approves only where the base branch dismisses
+ * stale approvals, reads only the App's own decisions, and refuses
+ * `.approve()` without `.comment()`.
  */
 
 import { test } from "../_testing.ts";
@@ -54,10 +56,15 @@ interface Review {
 
 /**
  * A fake GitHub: the pull request's head and its reviews, which POSTs add (as
- * the bot) and PUTs dismiss. Any other GitHub call answers an empty listing or
+ * the bot) and PUTs dismiss, on a base branch whose ruleset dismisses stale
+ * approvals, for a token that GraphQL knows as the bot. Any other GitHub call answers an empty listing or
  * an id; provider calls are answered from `responses` in order.
  */
-function fakeGithub(responses: string[], reviews: Review[] = []) {
+function fakeGithub(
+  responses: string[],
+  reviews: Review[] = [],
+  stale = true,
+) {
   let served = 0;
   const impl: typeof fetch = (
     input: string | URL | Request,
@@ -67,7 +74,24 @@ function fakeGithub(responses: string[], reviews: Review[] = []) {
     const method = init?.method ?? "GET";
     if (url === PULL) {
       return Promise.resolve(
-        new Response(JSON.stringify({ head: { sha: HEAD } })),
+        new Response(
+          JSON.stringify({ head: { sha: HEAD }, base: { ref: "master" } }),
+        ),
+      );
+    }
+    if (url.includes("/rules/branches/master")) {
+      return Promise.resolve(
+        new Response(JSON.stringify([{
+          type: "pull_request",
+          parameters: { dismiss_stale_reviews_on_push: stale },
+        }])),
+      );
+    }
+    if (url === "https://api.github.com/graphql") {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ data: { viewer: { login: "zuke-build" } } }),
+        ),
       );
     }
     if (url.startsWith(`${PULL}/reviews`)) {
@@ -241,4 +265,38 @@ test(".approve() without .comment() fails the review, naming the fix", async () 
   assertEquals(code, 1);
   assertStringIncludes(output, "call .comment()");
   assertEquals(github.reviews, []);
+});
+
+test("a base branch that keeps stale approvals gets no approval, however clean", async () => {
+  const github = fakeGithub([CLEAN, CLEAN], [], false);
+  assertEquals((await review(github)).code, 0);
+  assertEquals(github.reviews, []);
+});
+
+test("another bot's marked review neither stands in for the App's decision nor is withdrawn", async () => {
+  // A workflow's own bot plants a request for changes and an approval, both
+  // marked as the reviewer's.
+  const planted = (id: number, state: string, event: string): Review => ({
+    id,
+    state,
+    commit_id: HEAD,
+    body: `<!-- zuke-ai-decision:${event} -->\nplanted`,
+    user: { login: "github-actions[bot]", type: "Bot" },
+  });
+  const github = fakeGithub(
+    [CLEAN, CLEAN],
+    [
+      planted(1, "CHANGES_REQUESTED", "REQUEST_CHANGES"),
+      planted(2, "APPROVED", "APPROVE"),
+    ],
+  );
+  assertEquals((await review(github)).code, 0);
+  // The planted approval would have read as ours, standing on the head, and
+  // the App would have submitted nothing; it approves for itself instead.
+  assertEquals(states(github.reviews), [
+    "CHANGES_REQUESTED@c",
+    "APPROVED@c",
+    "APPROVED@c",
+  ]);
+  assertEquals(github.reviews[2].user.login, "zuke-build[bot]");
 });

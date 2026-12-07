@@ -4718,13 +4718,35 @@ async function approveRound(
   const { fetch: inner, calls } = discussionFetch(comments, [
     claude(assessment),
   ]);
+  // The pull request's head and base, a base whose rules dismiss stale
+  // approvals, and the token's own login.
   const withHead: typeof fetch = (
     input: string | URL | Request,
     init?: RequestInit,
-  ) =>
-    String(input) === `${GITHUB_API}/repos/zuke-build/zuke/pulls/7`
-      ? Promise.resolve(new Response(JSON.stringify({ head: { sha: head } })))
-      : inner(input, init);
+  ) => {
+    const url = String(input);
+    if (url === `${GITHUB_API}/repos/zuke-build/zuke/pulls/7`) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ head: { sha: head }, base: { ref: "master" } }),
+        ),
+      );
+    }
+    if (url.includes("/rules/branches/master")) {
+      return Promise.resolve(
+        new Response(JSON.stringify([{
+          type: "pull_request",
+          parameters: { dismiss_stale_reviews_on_push: true },
+        }])),
+      );
+    }
+    if (url.endsWith("/graphql") && String(init?.body).includes("viewer")) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ data: { viewer: { login: "app" } } })),
+      );
+    }
+    return inner(input, init);
+  };
   const git = (argv: string[]) =>
     Promise.resolve(
       argv[1] === "rev-parse"

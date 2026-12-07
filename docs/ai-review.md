@@ -704,6 +704,17 @@ security = securityReviewer((r) =>
   literal `.diff((d) => d.text(...))`, or of any checkout that is not the pull
   request's merge commit (`GITHUB_SHA`), such as a workflow that checks out the
   head itself, cannot be pinned and never decides.
+- **Only where stale approvals are dismissed.** A push whose run never reaches
+  the reviewer would leave an approval standing for commits no review saw. So
+  the reviewer approves only when the base branch's ruleset has **Dismiss stale
+  pull request approvals when new commits are pushed** on, and GitHub itself
+  withdraws every approval on a push. Without it, the reviewer withdraws its
+  approvals and warns. Classic branch protection is not readable with the App's
+  token, so use a ruleset.
+- **Only its own decisions.** Reviews are read as the reviewer's only when they
+  open with its marker and were submitted by the login the token authenticates
+  as, so another bot's marked review neither stands in for its decision nor
+  hides it.
 - **A decision replaces the previous one.** The host counts only the account's
   latest decision, so a clean run's approval replaces an earlier request for
   changes. Nothing is resubmitted while the decision stands. A request for
@@ -726,10 +737,9 @@ approvals when the account that submits it has write access:
    also turn on **Settings → Actions → General → Allow GitHub Actions to create
    and approve pull requests**.
 2. In the ruleset (or branch protection) for the default branch, require a pull
-   request with **Required approvals** of at least 1. Also turn on **Dismiss
-   stale pull request approvals when new commits are pushed**: the reviewer
-   withdraws stale approvals as each run starts, and this closes the gap between
-   a push and that start.
+   request with **Required approvals** of at least 1, and turn on **Dismiss
+   stale pull request approvals when new commits are pushed**. The reviewer does
+   not approve without it.
 3. If **Require review from Code Owners** is on, the App's approval does not
    satisfy it, because an App cannot be a code owner. Turn that rule off, or
    narrow `CODEOWNERS` to the paths a person must approve.

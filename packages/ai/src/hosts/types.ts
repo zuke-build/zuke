@@ -313,12 +313,6 @@ export type PullReviewPost = "posted" | "moved" | "refused";
  * a host that refuses one must not fail a review.
  */
 export interface PullReviews {
-  /**
-   * Identifies the pull request across reviewers (host, project, number), as
-   * {@link ReviewReactions.key} does, so the reviewers of one run clear stale
-   * approvals once.
-   */
-  readonly key: string;
   /** Approve the pull request at commit `sha`, with `body`. */
   approve(sha: string, body: string, doFetch: typeof fetch): Promise<
     PullReviewPost
@@ -342,6 +336,14 @@ export interface PullReviews {
   ): Promise<number>;
   /** The pull request's head commit now, or `undefined` when unreadable. */
   head(doFetch: typeof fetch): Promise<string | undefined>;
+  /**
+   * Whether the host itself withdraws every approval when new commits are
+   * pushed to the pull request — `false` when it does not or cannot tell. An
+   * approval is only safe to give where it does: the reviewer withdraws its
+   * own on its next run, but a push whose run never reaches the reviewer
+   * would leave it standing for commits no review saw.
+   */
+  dismissesStale(doFetch: typeof fetch): Promise<boolean>;
 }
 
 /**

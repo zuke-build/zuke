@@ -33,8 +33,9 @@ const CLEAN = JSON.stringify({
 
 /**
  * Review pull request `pull` with `configure` on a fake GitHub whose head is
- * {@link HEAD}, from a checkout `git` describes. Resolves to the review
- * events GitHub was sent and the console lines.
+ * {@link HEAD}, on a base branch whose ruleset dismisses stale approvals
+ * unless `stale` is `false`, from a checkout `git` describes. Resolves to the
+ * review events GitHub was sent and the console lines.
  */
 async function review(
   pull: number,
@@ -47,6 +48,8 @@ async function review(
     run?: string;
     /** Reviews already on the pull request, as GitHub lists them. */
     reviews?: unknown[];
+    /** Whether the base branch's rules dismiss stale approvals; yes by default. */
+    stale?: boolean;
   } = {},
 ): Promise<{ events: string[]; lines: string[]; dismissed: string[] }> {
   const events: string[] = [];
@@ -63,7 +66,26 @@ async function review(
       }
       if (url.endsWith(`/pulls/${pull}`)) {
         return Promise.resolve(
-          new Response(JSON.stringify({ head: { sha: HEAD } })),
+          new Response(
+            JSON.stringify({ head: { sha: HEAD }, base: { ref: "main" } }),
+          ),
+        );
+      }
+      if (url.includes("/rules/branches/main")) {
+        return Promise.resolve(
+          new Response(JSON.stringify([{
+            type: "pull_request",
+            parameters: {
+              dismiss_stale_reviews_on_push: options.stale ?? true,
+            },
+          }])),
+        );
+      }
+      if (url.endsWith("/graphql")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ data: { viewer: { login: "zuke-build" } } }),
+          ),
         );
       }
       if (method === "POST" && url.endsWith(`/pulls/${pull}/reviews`)) {
@@ -258,4 +280,15 @@ test("stale approvals are cleared by every run, with nothing remembered between 
   const second = await review(9114, merged, (r) => r, options);
   assertEquals(first.dismissed.length, 1);
   assertEquals(second.dismissed.length, 1);
+});
+
+test("a base branch whose rules keep stale approvals is never approved, and says why", async () => {
+  const { events, lines } = await review(9115, merged, (r) => r, {
+    stale: false,
+  });
+  assertEquals(events, []);
+  assertStringIncludes(
+    lines.join("\n"),
+    "Dismiss stale pull request approvals",
+  );
 });

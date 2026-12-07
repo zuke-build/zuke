@@ -14,8 +14,11 @@
  * review runs is never judged on the strength of a review that did not see it.
  * Only reviews that are the token's own **and** open with a
  * {@link pullReviewMarker} are read as the reviewer's. The marker alone could
- * be planted, so authorship is the shared {@link ownAuthor} rule the comments
- * use; dismissing an approval that is not ours is the safe way to err.
+ * be planted, and so could a review by another bot, so authorship is the very
+ * login the token authenticates as — not the "any bot" rule comments use,
+ * since a decision is what a merge rule counts. Only when that login cannot
+ * be read does withdrawing fall back to every bot's marked approvals:
+ * dismissing an approval that is not ours is the safe way to err.
  *
  * Every operation here is total: a decision is a courtesy on top of the
  * review, and a host that refuses one must never fail it.
@@ -25,9 +28,12 @@
 
 import { dig } from "../json.ts";
 import type { GithubContext } from "./github.ts";
-import { selfLogin } from "./github.ts";
-import { GITHUB_API as API, githubHeaders } from "./github_api.ts";
-import { headSha } from "./github_threads.ts";
+import {
+  getGithubJson,
+  GITHUB_API as API,
+  githubHeaders,
+} from "./github_api.ts";
+import { graphql, headSha } from "./github_threads.ts";
 import {
   type HostComment,
   ownAuthor,
@@ -112,14 +118,44 @@ function toDecision(item: unknown): Decision | undefined {
 }
 
 /**
+ * The login the token authenticates as, or `undefined`. GraphQL's `viewer`
+ * answers for an App installation token and the Actions token, where REST's
+ * `/user` refuses both.
+ */
+async function viewerLogin(
+  context: GithubContext,
+  doFetch: typeof fetch,
+): Promise<string | undefined> {
+  const { data } = await graphql(
+    context,
+    doFetch,
+    "query { viewer { login } }",
+    {},
+  );
+  const login = dig(data, "viewer", "login");
+  return typeof login === "string" && login !== "" ? login : undefined;
+}
+
+/**
+ * Whether `decision` was submitted by `self`. A bot's review names it with
+ * the `[bot]` suffix, which the viewer's login may lack.
+ */
+function bySelf(decision: Decision, self: string): boolean {
+  const { author, bot } = decision.comment;
+  return author === self || (bot && author === `${self}[bot]`);
+}
+
+/**
  * The token's own decisions on the pull request, oldest first: reviews that
- * open with a {@link pullReviewMarker} and are authored by a bot or by the
- * login the token authenticates as — resolved only when a marked review is not
- * a bot's, as `findOwn` does for comments.
+ * open with a {@link pullReviewMarker} and were submitted by the login the
+ * token authenticates as. When that login cannot be read, `unknown` decides:
+ * `"none"` reads no review as ours, `"bots"` every bot's — the shared
+ * {@link ownAuthor} rule, for withdrawing, where overreaching is safe.
  */
 async function ownDecisions(
   context: GithubContext,
   doFetch: typeof fetch,
+  unknown: "none" | "bots",
 ): Promise<Decision[]> {
   const marked: Decision[] = [];
   await paginateLinked(
@@ -133,9 +169,51 @@ async function ownDecisions(
       if (decision !== undefined) marked.push(decision);
     },
   );
-  if (marked.every((decision) => decision.comment.bot)) return marked;
-  const self = await selfLogin(context.token, doFetch);
-  return marked.filter((decision) => ownAuthor(decision.comment, self));
+  if (marked.length === 0) return marked;
+  const self = await viewerLogin(context, doFetch);
+  if (self !== undefined) return marked.filter((d) => bySelf(d, self));
+  return unknown === "bots"
+    ? marked.filter((d) => ownAuthor(d.comment, undefined))
+    : [];
+}
+
+/**
+ * Whether the rules on the pull request's base branch dismiss stale approvals
+ * when new commits are pushed: a ruleset's `pull_request` rule with
+ * `dismiss_stale_reviews_on_push`. Classic branch protection is not readable
+ * without admin rights, so it does not count. Any failure answers `false`.
+ */
+async function dismissesStaleOnPush(
+  context: GithubContext,
+  doFetch: typeof fetch,
+): Promise<boolean> {
+  const repo = `${API}/repos/${context.owner}/${context.repo}`;
+  try {
+    const base = dig(
+      await getGithubJson(
+        `${repo}/pulls/${context.pull}`,
+        context.token,
+        doFetch,
+      ),
+      "base",
+      "ref",
+    );
+    if (typeof base !== "string" || base === "") return false;
+    let dismisses = false;
+    await paginateLinked(
+      `${repo}/rules/branches/${encodeURIComponent(base)}?per_page=100`,
+      githubHeaders(context.token),
+      "GitHub",
+      doFetch,
+      (rule) => {
+        dismisses ||= dig(rule, "type") === "pull_request" &&
+          dig(rule, "parameters", "dismiss_stale_reviews_on_push") === true;
+      },
+    );
+    return dismisses;
+  } catch {
+    return false;
+  }
 }
 
 /** Submit a review of `sha`; `true` when GitHub accepted it. */
@@ -207,7 +285,7 @@ export function githubPullReviews(context: GithubContext): PullReviews {
     if (now === undefined) return "refused";
     if (now !== sha) return "moved";
     try {
-      const latest = (await ownDecisions(context, doFetch)).at(-1);
+      const latest = (await ownDecisions(context, doFetch, "none")).at(-1);
       if (latest !== undefined && done(latest)) return "posted";
       return await submit(context, event, sha, body, doFetch)
         ? "posted"
@@ -217,8 +295,8 @@ export function githubPullReviews(context: GithubContext): PullReviews {
     }
   };
   return {
-    key: `github\n${context.owner}/${context.repo}\n${context.pull}`,
     head,
+    dismissesStale: (doFetch) => dismissesStaleOnPush(context, doFetch),
     approve: (sha, body, doFetch) =>
       decide(
         "APPROVE",
@@ -245,7 +323,7 @@ export function githubPullReviews(context: GithubContext): PullReviews {
     async withdraw(message, doFetch, keep) {
       let withdrawn = 0;
       try {
-        for (const decision of await ownDecisions(context, doFetch)) {
+        for (const decision of await ownDecisions(context, doFetch, "bots")) {
           if (decision.state !== "APPROVED" || decision.commit === keep) {
             continue;
           }

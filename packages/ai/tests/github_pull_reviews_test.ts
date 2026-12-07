@@ -41,14 +41,18 @@ function own(
 
 /**
  * A fake GitHub holding the pull request's head and reviews, logging every
- * write as `METHOD path body`.
+ * write as `METHOD path body`. `self` is the login GraphQL's `viewer` answers
+ * with — the App's, without its `[bot]` suffix, unless named — and `null`
+ * makes the query fail.
  */
 function github(
   options: {
     head?: string;
     reviews?: unknown[];
-    self?: string;
+    self?: string | null;
     refuse?: boolean;
+    base?: string;
+    rules?: unknown[];
   } = {},
 ) {
   const writes: string[] = [];
@@ -58,6 +62,16 @@ function github(
   ) => {
     const url = String(input);
     const method = init?.method ?? "GET";
+    if (url === "https://api.github.com/graphql") {
+      const self = options.self === undefined ? "zuke-build" : options.self;
+      return Promise.resolve(
+        new Response(JSON.stringify(
+          self === null
+            ? { errors: [{ message: "Resource not accessible" }] }
+            : { data: { viewer: { login: self } } },
+        )),
+      );
+    }
     if (method !== "GET") {
       writes.push(`${method} ${url.slice(PULL.length)} ${init?.body ?? ""}`);
       return Promise.resolve(
@@ -66,17 +80,24 @@ function github(
     }
     if (url === PULL) {
       return Promise.resolve(
-        new Response(JSON.stringify({ head: { sha: options.head ?? A } })),
+        new Response(JSON.stringify({
+          head: { sha: options.head ?? A },
+          base: { ref: options.base ?? "main" },
+        })),
+      );
+    }
+    const rules = "https://api.github.com/repos/o/r/rules/branches/";
+    if (url.startsWith(rules) && options.rules !== undefined) {
+      return Promise.resolve(
+        url === `${rules}${encodeURIComponent(options.base ?? "main")}` +
+            "?per_page=100"
+          ? new Response(JSON.stringify(options.rules))
+          : new Response("{}", { status: 404 }),
       );
     }
     if (url.startsWith(`${PULL}/reviews`)) {
       return Promise.resolve(
         new Response(JSON.stringify(options.reviews ?? [])),
-      );
-    }
-    if (url === "https://api.github.com/user" && options.self !== undefined) {
-      return Promise.resolve(
-        new Response(JSON.stringify({ login: options.self })),
       );
     }
     return Promise.resolve(new Response("{}", { status: 404 }));
@@ -244,5 +265,112 @@ test("the GitHub host offers pull reviews only with a pull-request context", () 
     "t",
     env({ GITHUB_REPOSITORY: "o/r", GITHUB_REF: "refs/pull/7/merge" }),
   );
-  assertEquals(reviews?.key, "github\no/r\n7");
+  assertEquals(reviews === undefined, false);
+});
+
+/** A marked review by another bot, which a workflow could post. */
+function foreign(
+  id: number,
+  event: "APPROVE" | "REQUEST_CHANGES",
+  state: string,
+  commit: string,
+): FakeReview {
+  return {
+    ...own(id, event, state, commit),
+    user: { login: "github-actions[bot]", type: "Bot" },
+  };
+}
+
+test("another bot's marked approval is not ours: approve still submits its own", async () => {
+  const gh = github({ reviews: [foreign(1, "APPROVE", "APPROVED", A)] });
+  assertEquals(
+    await githubPullReviews(CONTEXT).approve(A, "clean", gh.fetch),
+    "posted",
+  );
+  assertStringIncludes(gh.writes[0], '"event":"APPROVE"');
+});
+
+test("another bot's marked request for changes does not stand in for ours", async () => {
+  const gh = github({
+    reviews: [
+      own(1, "APPROVE", "APPROVED", A),
+      foreign(2, "REQUEST_CHANGES", "CHANGES_REQUESTED", A),
+    ],
+  });
+  assertEquals(
+    await githubPullReviews(CONTEXT).requestChanges(A, "found", gh.fetch),
+    "posted",
+  );
+  assertStringIncludes(gh.writes[0], '"event":"REQUEST_CHANGES"');
+});
+
+test("withdraw leaves another bot's marked approval alone", async () => {
+  const gh = github({
+    reviews: [
+      own(1, "APPROVE", "APPROVED", A),
+      foreign(2, "APPROVE", "APPROVED", A),
+    ],
+  });
+  assertEquals(await githubPullReviews(CONTEXT).withdraw("x", gh.fetch), 1);
+  assertEquals(gh.writes.length, 1);
+  assertStringIncludes(gh.writes[0], "/reviews/1/dismissals");
+});
+
+test("a login the token cannot read: no review stands for ours, and withdrawing errs wide", async () => {
+  const reviews = [
+    own(1, "APPROVE", "APPROVED", A),
+    foreign(2, "APPROVE", "APPROVED", B),
+  ];
+  const approving = github({ reviews, self: null });
+  assertEquals(
+    await githubPullReviews(CONTEXT).approve(A, "clean", approving.fetch),
+    "posted",
+  );
+  assertEquals(approving.writes.length, 1);
+  const withdrawing = github({ reviews, self: null });
+  assertEquals(
+    await githubPullReviews(CONTEXT).withdraw("x", withdrawing.fetch),
+    2,
+  );
+});
+
+test("the token's own login matches a bot's review with or without its suffix", async () => {
+  const gh = github({
+    reviews: [own(1, "APPROVE", "APPROVED", A)],
+    self: "zuke-build[bot]",
+  });
+  assertEquals(await githubPullReviews(CONTEXT).withdraw("x", gh.fetch), 1);
+});
+
+/** A ruleset's pull-request rule, dismissing stale approvals when `stale`. */
+const prRule = (stale: boolean) => ({
+  type: "pull_request",
+  parameters: { dismiss_stale_reviews_on_push: stale },
+});
+
+test("dismissesStale reads the base branch's pull-request rule", async () => {
+  const reviews = githubPullReviews(CONTEXT);
+  const on = github({
+    base: "release/1",
+    rules: [{ type: "deletion" }, prRule(true)],
+  });
+  assertEquals(await reviews.dismissesStale(on.fetch), true);
+  for (const rules of [[prRule(false)], [{ type: "deletion" }], []]) {
+    assertEquals(
+      await reviews.dismissesStale(github({ rules }).fetch),
+      false,
+    );
+  }
+});
+
+test("dismissesStale answers false when the rules or the base cannot be read", async () => {
+  const reviews = githubPullReviews(CONTEXT);
+  // No rules endpoint: classic branch protection, or a token that may not read.
+  assertEquals(await reviews.dismissesStale(github().fetch), false);
+  const failing: typeof fetch = () =>
+    Promise.resolve(new Response("{}", { status: 500 }));
+  assertEquals(await reviews.dismissesStale(failing), false);
+  const noBase: typeof fetch = () =>
+    Promise.resolve(new Response(JSON.stringify({ head: { sha: A } })));
+  assertEquals(await reviews.dismissesStale(noBase), false);
 });

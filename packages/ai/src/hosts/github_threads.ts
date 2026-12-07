@@ -33,7 +33,7 @@ import {
   type ThreadResolution,
 } from "./types.ts";
 
-/** The GitHub GraphQL endpoint — used only to resolve and unresolve threads. */
+/** The GitHub GraphQL endpoint. */
 const GRAPHQL = "https://api.github.com/graphql";
 
 /**
@@ -210,7 +210,7 @@ function reasonOf(message: string): string {
  * gets to show, since that is where GitHub says why (a token that may not
  * resolve threads, a thread that no longer exists).
  */
-async function graphql(
+export async function graphql(
   context: GithubContext,
   doFetch: typeof fetch,
   query: string,

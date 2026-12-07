@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { test } from "../../../tests/_testing.ts";
-import { assertEquals } from "../../../tests/_assert.ts";
+import { assertEquals, assertStringIncludes } from "../../../tests/_assert.ts";
 import {
   ApprovalSettings,
   clearStale,
@@ -19,11 +19,11 @@ const noFetch: typeof fetch = () => Promise.reject(new Error("unused"));
 
 /** A fake {@link PullReviews} logging every call, answering as configured. */
 function recorder(
-  options: { head?: string; post?: PullReviewPost; key?: string } = {},
+  options: { head?: string; post?: PullReviewPost; stale?: boolean } = {},
 ) {
   const log: string[] = [];
   const reviews: PullReviews = {
-    key: options.key ?? "pr",
+    dismissesStale: () => Promise.resolve(options.stale ?? true),
     head: () => Promise.resolve(options.head ?? A),
     approve(sha) {
       log.push(`approve ${sha}`);
@@ -103,6 +103,19 @@ test("settle: a clean run approves and leaves the rest alone", async () => {
   );
   assertEquals(problem, undefined);
   assertEquals(log, [`approve ${A}`]);
+});
+
+test("settle: where stale approvals outlive a push, nothing is approved and ours are withdrawn", async () => {
+  const { reviews, log } = recorder({ stale: false });
+  const problem = await settle(
+    { kind: "approve", head: A },
+    new ApprovalSettings(),
+    ["r"],
+    reviews,
+    noFetch,
+  );
+  assertStringIncludes(problem ?? "", "Dismiss stale pull request approvals");
+  assertEquals(log, ["withdraw keep=-"]);
 });
 
 test("settle: an approval that did not land withdraws the rest, keeping the current head's", async () => {
@@ -225,7 +238,7 @@ test("settle: an idle run touches nothing", async () => {
 });
 
 test("clearStale: once per scope, keeping the head's approval", async () => {
-  const { reviews, log } = recorder({ head: B, key: "stale-pr" });
+  const { reviews, log } = recorder({ head: B });
   const scope: StaleScope = {};
   await clearStale(scope, reviews, noFetch);
   await clearStale(scope, reviews, noFetch);
