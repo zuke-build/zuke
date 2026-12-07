@@ -146,8 +146,8 @@ in `build/cli_*.ts`):
    `cliEmbedCheck` fails until `./zuke cliEmbedSync` updates it. So a change to
    core, the engine or a wrapper also changes a file under `packages/cli/`, and
    release-please releases the CLI with it. The fingerprint leaves out tests,
-   the changelog, the README, the manifests and `src/version.ts`, so a release
-   PR never makes it stale.
+   the changelog, the README, `package.json`, `src/version.ts` and the `version`
+   in `deno.json`, so a release PR never makes it stale.
 2. `cliSign` signs the macOS binaries with the Developer ID under the hardened
    runtime and notarizes them, on a macOS runner in the `cli-signing`
    environment. Missing credentials fail it: nothing is published unsigned.

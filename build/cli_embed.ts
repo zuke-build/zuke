@@ -16,7 +16,11 @@
  *
  * The fingerprint leaves out what release-please would not release a package
  * for, or writes itself on a release PR: tests, the changelog, the README,
- * the manifests and the version module. A release PR never makes it stale.
+ * the npm manifest, the version module and `deno.json`'s `version`. A release
+ * PR never makes it stale. The rest of `deno.json` is in it: its imports and
+ * exports decide what the binary resolves. So are only the files a checkout
+ * holds, never a dot-file or `node_modules`, so a stray `.DS_Store` or an
+ * editor's swap file does not make it differ between machines.
  *
  * @module
  */
@@ -39,14 +43,31 @@ export const EMBEDDED_PACKAGES: readonly string[] = PACKAGES.filter(
 const UNSHIPPED = new Set([
   "CHANGELOG.md",
   "README.md",
-  "deno.json",
   "package.json",
   "src/version.ts",
 ]);
 
 /** Whether a package-relative path is part of what the package ships. */
 function shipped(path: string): boolean {
-  return !UNSHIPPED.has(path) && !path.startsWith("tests/");
+  const segments = path.split("/");
+  return !UNSHIPPED.has(path) && segments[0] !== "tests" &&
+    !segments.some((part) => part.startsWith(".") || part === "node_modules");
+}
+
+/**
+ * What the fingerprint reads of a file: its text with LF line endings, and
+ * for `deno.json` everything but the `version` a release PR rewrites.
+ */
+async function fingerprinted(path: string, file: string): Promise<string> {
+  const text = (await FileTasks.readText(file)).replaceAll("\r\n", "\n");
+  if (path !== "deno.json") return text;
+  const manifest: unknown = JSON.parse(text);
+  if (typeof manifest !== "object" || manifest === null) return text;
+  return JSON.stringify(
+    Object.fromEntries(
+      Object.entries(manifest).filter(([key]) => key !== "version"),
+    ),
+  );
 }
 
 /**
@@ -66,8 +87,7 @@ export async function packageFingerprint(
   const lines: string[] = [];
   for (const path of files) {
     if (!(await FileTasks.stat(`${dir}/${path}`)).isFile) continue;
-    const text = (await FileTasks.readText(`${dir}/${path}`))
-      .replaceAll("\r\n", "\n");
+    const text = await fingerprinted(path, `${dir}/${path}`);
     lines.push(`${path} ${await sha256Hex(text)}`);
   }
   return await sha256Hex(lines.join("\n"));

@@ -49,7 +49,8 @@ test("the fingerprint follows the shipped sources only", async () => {
       "packages/ai/src/review.ts": "export const a = 1;\n",
       "packages/ai/src/version.ts": 'export const VERSION = "1.0.0";\n',
       "packages/ai/tests/review_test.ts": "// a test\n",
-      "packages/ai/deno.json": '{"version":"1.0.0"}\n',
+      "packages/ai/deno.json":
+        '{"name":"@zuke/ai","version":"1.0.0","exports":{".":"./mod.ts"}}\n',
       "packages/ai/package.json": "{}\n",
       "packages/ai/README.md": "# ai\n",
       "packages/ai/CHANGELOG.md": "# Changelog\n",
@@ -59,10 +60,19 @@ test("the fingerprint follows the shipped sources only", async () => {
     await write(root, {
       "packages/ai/src/version.ts": 'export const VERSION = "1.1.0";\n',
       "packages/ai/tests/review_test.ts": "// another test\n",
-      "packages/ai/deno.json": '{"version":"1.1.0"}\n',
+      "packages/ai/deno.json":
+        '{"name":"@zuke/ai","version":"1.1.0","exports":{".":"./mod.ts"}}\n',
       "packages/ai/package.json": '{"version":"1.1.0"}\n',
       "packages/ai/README.md": "# ai, reworded\n",
       "packages/ai/CHANGELOG.md": "# Changelog\n\n## 1.1.0\n",
+    });
+    assertEquals(await packageFingerprint(root, "ai"), before);
+    // Nor does what one machine has and another lacks: a Finder or editor
+    // dot-file, or an npm workspace's node_modules.
+    await write(root, {
+      "packages/ai/.DS_Store": "finder",
+      "packages/ai/src/.review.ts.swp": "vim",
+      "packages/ai/node_modules/x/index.js": "dep",
     });
     assertEquals(await packageFingerprint(root, "ai"), before);
     // A Windows checkout's line endings fingerprint the same.
@@ -77,7 +87,21 @@ test("the fingerprint follows the shipped sources only", async () => {
     const edited = await packageFingerprint(root, "ai");
     assertEquals(edited !== before, true);
     await write(root, { "packages/ai/src/more/extra.ts": "export {};\n" });
-    assertEquals(await packageFingerprint(root, "ai") !== edited, true);
+    const added = await packageFingerprint(root, "ai");
+    assertEquals(added !== edited, true);
+    // So does a manifest change other than the version: its exports and
+    // imports decide what the binary resolves.
+    await write(root, {
+      "packages/ai/deno.json":
+        '{"name":"@zuke/ai","version":"1.1.0","exports":{".":"./mod.ts","./x":"./src/more/extra.ts"}}\n',
+    });
+    const exported = await packageFingerprint(root, "ai");
+    assertEquals(exported !== added, true);
+    await write(root, {
+      "packages/ai/deno.json":
+        '{"name":"@zuke/ai","version":"1.1.0","exports":{".":"./mod.ts","./x":"./src/more/extra.ts"},"imports":{"@zuke/core":"jsr:@zuke/core@^1.90.0"}}\n',
+    });
+    assertEquals(await packageFingerprint(root, "ai") !== exported, true);
   });
 });
 
