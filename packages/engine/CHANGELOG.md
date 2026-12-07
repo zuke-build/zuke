@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.0](https://github.com/zuke-build/zuke/compare/engine-v1.9.0...engine-v1.10.0) (2026-12-07)
+
+
+### Features
+
+* **ai:** re-run a command's pull request review in code, not in the workflow YAML ([#1287](https://github.com/zuke-build/zuke/issues/1287)) ([755df63](https://github.com/zuke-build/zuke/commit/755df63d706f14da4c3c7e692d4ffaed30e5155f))
+
 ## [1.9.0](https://github.com/zuke-build/zuke/compare/engine-v1.8.0...engine-v1.9.0) (2026-12-07)
 
 
