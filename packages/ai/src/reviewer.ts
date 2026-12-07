@@ -2706,9 +2706,13 @@ export class Reviewer implements Validation {
       ...[...dismissedKnown.values()]
         .filter((prior) => prior.status === "accepted")
         .map((prior) => prior.id),
-      ...dismissed
-        .filter((entry) => entry.accepted === true)
-        .map((entry) => entry.finding.id ?? entry.finding.title),
+      // Keyed by id alone, as the stored records are: an accepted finding is
+      // matched by its id, so this round's always carry one.
+      ...dismissed.flatMap((entry) =>
+        entry.accepted === true && entry.finding.id !== undefined
+          ? [entry.finding.id]
+          : []
+      ),
     ]);
     facts.complete = complete;
     facts.tripped = gate.tripped;
