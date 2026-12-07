@@ -374,3 +374,19 @@ test("dismissesStale answers false when the rules or the base cannot be read", a
     Promise.resolve(new Response(JSON.stringify({ head: { sha: A } })));
   assertEquals(await reviews.dismissesStale(noBase), false);
 });
+
+test("a viewer lookup whose request throws still withdraws through the bot fallback", async () => {
+  // GraphQL refused at the transport while REST still answers: the shared
+  // helper turns the throw into a reason, so the lookup reads as unknown.
+  const gh = github({
+    reviews: [
+      own(1, "APPROVE", "APPROVED", A),
+      foreign(2, "APPROVE", "APPROVED", A),
+    ],
+  });
+  const refusing: typeof fetch = (input, init) =>
+    String(input) === "https://api.github.com/graphql"
+      ? Promise.reject(new Error("connection reset"))
+      : gh.fetch(input, init);
+  assertEquals(await githubPullReviews(CONTEXT).withdraw("x", refusing), 2);
+});

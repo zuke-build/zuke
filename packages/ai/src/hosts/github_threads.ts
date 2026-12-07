@@ -208,7 +208,8 @@ function reasonOf(message: string): string {
  * non-empty `errors` array, so checking `response.ok` alone would read a
  * failed mutation as a success; the first error's message is what the caller
  * gets to show, since that is where GitHub says why (a token that may not
- * resolve threads, a thread that no longer exists).
+ * resolve threads, a thread that no longer exists). Never throws: a request
+ * that fails to send is a reason too.
  */
 export async function graphql(
   context: GithubContext,
