@@ -49,9 +49,9 @@ test("run: stdinPrompt pipes the prompt and keeps it out of argv", () => {
   assertEquals(settings.peekStdin(), "a very long diff");
 });
 
-test("run: stdinPrompt takes precedence over prompt", () => {
+test("run: prompt and stdinPrompt together send both, none dropped", () => {
   const settings = new SpyRun().prompt("argv one").stdinPrompt("stdin one");
-  assertEquals(settings.argv(), ["claude", "--print"]);
+  assertEquals(settings.argv(), ["claude", "--print", "argv one"]);
   assertEquals(settings.peekStdin(), "stdin one");
 });
 

@@ -27459,7 +27459,7 @@ class ClaudeRunSettings extends ToolSettings
   stdinPrompt(text: string): this
     Send the prompt on standard input instead of as an argument — `claude --print` with no prompt operand reads it from stdin. For a prompt too
     large for a command line, or one that should not appear in the process
-    table. Takes precedence over {@link prompt}.
+    table. With a {@link prompt} too, both are sent, as `cat file | claude -p "question"` sends both: the prompt operand, and stdin as its input.
   systemPrompt(text: string): this
     Replace the default system prompt entirely (`--system-prompt`).
   jsonSchema(schema: string): this

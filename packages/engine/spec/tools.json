@@ -65841,7 +65841,7 @@
             },
             {
               "name": "stdinPrompt",
-              "doc": "Send the prompt on standard input instead of as an argument — `claude\n--print` with no prompt operand reads it from stdin. For a prompt too\nlarge for a command line, or one that should not appear in the process\ntable. Takes precedence over prompt.",
+              "doc": "Send the prompt on standard input instead of as an argument — `claude\n--print` with no prompt operand reads it from stdin. For a prompt too\nlarge for a command line, or one that should not appear in the process\ntable. With a prompt too, both are sent, as `cat file | claude -p\n\"question\"` sends both: the prompt operand, and stdin as its input.",
               "params": [
                 {
                   "name": "text",

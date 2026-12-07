@@ -216,7 +216,8 @@ export class ClaudeRunSettings extends ToolSettings {
    * Send the prompt on standard input instead of as an argument — `claude
    * --print` with no prompt operand reads it from stdin. For a prompt too
    * large for a command line, or one that should not appear in the process
-   * table. Takes precedence over {@link prompt}.
+   * table. With a {@link prompt} too, both are sent, as `cat file | claude -p
+   * "question"` sends both: the prompt operand, and stdin as its input.
    */
   stdinPrompt(text: string): this {
     this.#stdinPrompt = text;
@@ -294,14 +295,12 @@ export class ClaudeRunSettings extends ToolSettings {
   /** Assemble the `claude --print` argv. */
   protected override buildArgs(): string[] {
     const argv = ["--print"];
-    if (this.#stdinPrompt === undefined) {
-      if (this.#prompt === undefined) {
-        throw new Error(
-          "ClaudeTasks.run: .prompt() or .stdinPrompt() is required.",
-        );
-      }
-      argv.push(this.#prompt);
+    if (this.#prompt === undefined && this.#stdinPrompt === undefined) {
+      throw new Error(
+        "ClaudeTasks.run: .prompt() or .stdinPrompt() is required.",
+      );
     }
+    if (this.#prompt !== undefined) argv.push(this.#prompt);
     if (this.#model !== undefined) argv.push("--model", this.#model);
     if (this.#fallbackModel !== undefined) {
       argv.push("--fallback-model", this.#fallbackModel);
