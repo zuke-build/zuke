@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.14.3](https://github.com/zuke-build/zuke/compare/cli-v2.14.2...cli-v2.14.3) (2026-12-07)
+
+
+### Bug Fixes
+
+* **ai:** give only the re-run its own job with actions: write ([#1292](https://github.com/zuke-build/zuke/issues/1292)) ([492db5c](https://github.com/zuke-build/zuke/commit/492db5c41f408748f416c6d30610da9ac411ecfc))
+
 ## [2.14.2](https://github.com/zuke-build/zuke/compare/cli-v2.14.1...cli-v2.14.2) (2026-12-07)
 
 
