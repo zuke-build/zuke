@@ -303,7 +303,10 @@ export interface ReviewHost {
  */
 export type PullReviewPost = "posted" | "moved" | "refused";
 
-/** The pull request's head commit and the branch it merges into, read together. */
+/**
+ * The pull request's head commit and the branch it merges into, read
+ * together.
+ */
 export interface PullHead {
   /** The head commit. */
   readonly sha: string;
@@ -315,11 +318,11 @@ export interface PullHead {
  * The review decisions a reviewer submits on a pull request as its token: an
  * approval when its review is clean, a request for changes while findings are
  * open, the withdrawal of an approval a later run no longer backs, and the
- * lifting of a request once nothing is open. Every
- * submission is pinned to the reviewed commit and made only while that commit
- * is the head. Only the token's own decisions, marked as the reviewer's, are
- * ever read or withdrawn. Nothing here throws: a decision is best-effort, and
- * a host that refuses one must not fail a review.
+ * lifting of a request once nothing is open. Every submission is pinned to the
+ * reviewed commit and made only while that commit is the head. Only the token's
+ * own decisions, marked as the reviewer's, are ever read or withdrawn. Nothing
+ * here throws: a decision is best-effort, and a host that refuses one must not
+ * fail a review.
  */
 export interface PullReviews {
   /** Approve the pull request at commit `sha`, with `body`. */

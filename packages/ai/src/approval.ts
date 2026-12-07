@@ -5,12 +5,12 @@
  * The reviewer's decision on the pull request — what `.approve()` turns on.
  *
  * A clean review approves the pull request; a review with open findings
- * withdraws that approval and, under `.requestChanges()`, requests changes;
- * a run with nothing open that still cannot approve — it did not review the
- * whole change, its gate failed, or a maintainer accepted a finding —
- * withdraws the approval, lifts its own request for changes, and says why. The hosts count only an account's latest decision, so
- * an approval after a request for changes replaces it, and the other way
- * round.
+ * withdraws that approval and, under `.requestChanges()`, requests changes; a
+ * run with nothing open that still cannot approve — it did not review the whole
+ * change, its gate failed, or a maintainer accepted a finding — withdraws the
+ * approval, lifts its own request for changes, and says why. The hosts count
+ * only an account's latest decision, so an approval after a request for changes
+ * replaces it, and the other way round.
  *
  * The decision is made for the whole run — a reviewer alone, or the panel of
  * reviewers on one target — and pinned to the commit that was reviewed, so a
@@ -44,9 +44,9 @@ export class ApprovalSettings {
 }
 
 /**
- * What one reviewer's run established, filled in as the review goes: the
- * commit it reviewed, the findings it left open, the findings a maintainer
- * accepted, and whether it saw the whole diff. Absent fields mean the review never got
+ * What one reviewer's run established, filled in as the review goes: the commit
+ * it reviewed, the findings it left open, the findings a maintainer accepted,
+ * and whether it saw the whole diff. Absent fields mean the review never got
  * that far.
  */
 export interface ReviewFacts {
