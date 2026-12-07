@@ -303,6 +303,14 @@ export interface ReviewHost {
  */
 export type PullReviewPost = "posted" | "moved" | "refused";
 
+/** The pull request's head commit and the branch it merges into, read together. */
+export interface PullHead {
+  /** The head commit. */
+  readonly sha: string;
+  /** The base branch it merges into; empty when the host did not say. */
+  readonly base: string;
+}
+
 /**
  * The review decisions a reviewer submits on a pull request as its token: an
  * approval when its review is clean, a request for changes while findings are
@@ -334,18 +342,21 @@ export interface PullReviews {
     doFetch: typeof fetch,
     keep?: string,
   ): Promise<number>;
-  /** The pull request's head commit now, or `undefined` when unreadable. */
-  head(doFetch: typeof fetch): Promise<string | undefined>;
+  /** The pull request's head now, or `undefined` when unreadable. */
+  head(doFetch: typeof fetch): Promise<PullHead | undefined>;
   /**
-   * Whether the host itself withdraws every approval when new commits are
-   * pushed to the pull request — `false` when it does not or cannot tell. An
-   * approval is only safe to give where it does: the reviewer withdraws its
-   * own on its next run, but a push whose run never reaches the reviewer
-   * would leave it standing for commits no review saw. It asks about the
-   * base branch that the last {@link head} read, so it is `false` before
-   * any head has been read.
+   * Why an approval on a pull request into `base` could outlive its commit,
+   * in the host's own words and naming the setting that fixes it, or
+   * `undefined` when the host itself withdraws every approval when new
+   * commits are pushed. A host that cannot tell answers a reason too. An
+   * approval is only safe to give where there is none: the reviewer
+   * withdraws its own on its next run, but a push whose run never reaches the
+   * reviewer would leave it standing for commits no review saw.
    */
-  dismissesStale(doFetch: typeof fetch): Promise<boolean>;
+  staleApprovalRisk(
+    base: string,
+    doFetch: typeof fetch,
+  ): Promise<string | undefined>;
 }
 
 /**

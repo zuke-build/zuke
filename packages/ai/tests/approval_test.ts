@@ -15,6 +15,9 @@ import type { PullReviewPost, PullReviews } from "../src/hosts/types.ts";
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 
+/** The head `sha`, merging into `main`. */
+const at = (sha: string) => ({ sha, base: "main" });
+
 const noFetch: typeof fetch = () => Promise.reject(new Error("unused"));
 
 /** A fake {@link PullReviews} logging every call, answering as configured. */
@@ -25,8 +28,13 @@ function recorder(
   /** Each withdrawal's message, in order. */
   const messages: string[] = [];
   const reviews: PullReviews = {
-    dismissesStale: () => Promise.resolve(options.stale ?? true),
-    head: () => Promise.resolve(options.head ?? A),
+    staleApprovalRisk(base) {
+      log.push(`risk ${base}`);
+      return Promise.resolve(
+        options.stale === false ? "keeps stale" : undefined,
+      );
+    },
+    head: () => Promise.resolve(at(options.head ?? A)),
     approve(sha) {
       log.push(`approve ${sha}`);
       return Promise.resolve(options.post ?? "posted");
@@ -48,7 +56,11 @@ function recorder(
 const clean = (head = A) => ({ head, findings: 0, closed: 0, complete: true });
 
 test("decide: every reviewer clean on the current head approves it", () => {
-  assertEquals(decide([clean(), clean()], A), { kind: "approve", head: A });
+  assertEquals(decide([clean(), clean()], at(A)), {
+    kind: "approve",
+    head: A,
+    base: "main",
+  });
 });
 
 test("decide: open findings request changes, summed across reviewers, even beside a skip", () => {
@@ -57,39 +69,44 @@ test("decide: open findings request changes, summed across reviewers, even besid
       { head: A, findings: 1, closed: 0, complete: true },
       {},
       { head: A, findings: 1, closed: 0, complete: false },
-    ], A),
+    ], at(A)),
     { kind: "changes", head: A, findings: 2 },
   );
 });
 
 test("decide: a finding a person closed blocks the approval but requests nothing", () => {
   assertEquals(
-    decide([clean(), { head: A, findings: 0, closed: 1, complete: true }], A),
+    decide(
+      [clean(), { head: A, findings: 0, closed: 1, complete: true }],
+      at(A),
+    ),
     { kind: "none" },
   );
 });
 
 test("decide: a head that moved past the reviewed commit decides nothing", () => {
-  assertEquals(decide([clean(A), clean(B)], B), { kind: "moved", head: B });
+  assertEquals(decide([clean(A), clean(B)], at(B)), { kind: "moved", head: B });
   assertEquals(
-    decide([{ head: A, findings: 2, closed: 0, complete: true }], B),
+    decide([{ head: A, findings: 2, closed: 0, complete: true }], at(B)),
     { kind: "moved", head: B },
   );
 });
 
 test("decide: no reviewer reviewed anything, so the pull request is left alone", () => {
-  assertEquals(decide([{}, {}], A), { kind: "idle" });
-  assertEquals(decide([], A), { kind: "idle" });
+  assertEquals(decide([{}, {}], at(A)), { kind: "idle" });
+  assertEquals(decide([], at(A)), { kind: "idle" });
 });
 
 test("decide: nothing approves without a whole, clean review of the head", () => {
   // A skipped member, a truncated diff, an unpinned diff, an unreadable head.
-  assertEquals(decide([clean(), {}], A), { kind: "none" });
-  assertEquals(decide([{ ...clean(), complete: false }], A), { kind: "none" });
-  assertEquals(decide([{ findings: 0, closed: 0, complete: true }], A), {
+  assertEquals(decide([clean(), {}], at(A)), { kind: "none" });
+  assertEquals(decide([{ ...clean(), complete: false }], at(A)), {
     kind: "none",
   });
-  assertEquals(decide([{ findings: 3, closed: 0, complete: true }], A), {
+  assertEquals(decide([{ findings: 0, closed: 0, complete: true }], at(A)), {
+    kind: "none",
+  });
+  assertEquals(decide([{ findings: 3, closed: 0, complete: true }], at(A)), {
     kind: "none",
   });
   assertEquals(decide([clean()], undefined), { kind: "none" });
@@ -98,34 +115,35 @@ test("decide: nothing approves without a whole, clean review of the head", () =>
 test("settle: a clean run approves and leaves the rest alone", async () => {
   const { reviews, log } = recorder();
   const problem = await settle(
-    { kind: "approve", head: A },
+    { kind: "approve", head: A, base: "main" },
     false,
     ["security review"],
     reviews,
     noFetch,
   );
   assertEquals(problem, undefined);
-  assertEquals(log, [`approve ${A}`]);
+  assertEquals(log, ["risk main", `approve ${A}`]);
 });
 
 test("settle: where stale approvals outlive a push, nothing is approved and ours are withdrawn", async () => {
   const { reviews, log } = recorder({ stale: false });
   const problem = await settle(
-    { kind: "approve", head: A },
+    { kind: "approve", head: A, base: "main" },
     false,
     ["r"],
     reviews,
     noFetch,
   );
-  assertStringIncludes(problem ?? "", "Dismiss stale pull request approvals");
-  assertEquals(log, ["withdraw keep=-"]);
+  // The host's own reason is passed on; nothing in the decision names a host.
+  assertEquals(problem, "did not approve: keeps stale");
+  assertEquals(log, ["risk main", "withdraw keep=-"]);
 });
 
 test("settle: an approval that did not land withdraws the rest, keeping the current head's", async () => {
   const moved = recorder({ post: "moved", head: B });
   assertEquals(
     await settle(
-      { kind: "approve", head: A },
+      { kind: "approve", head: A, base: "main" },
       false,
       ["r"],
       moved.reviews,
@@ -133,12 +151,12 @@ test("settle: an approval that did not land withdraws the rest, keeping the curr
     ),
     "did not approve: the pull request has new commits since the review",
   );
-  assertEquals(moved.log, [`approve ${A}`, `withdraw keep=${B}`]);
+  assertEquals(moved.log, ["risk main", `approve ${A}`, `withdraw keep=${B}`]);
   assertStringIncludes(moved.messages[0], "New commits since");
   const refused = recorder({ post: "refused" });
   assertEquals(
     await settle(
-      { kind: "approve", head: A },
+      { kind: "approve", head: A, base: "main" },
       false,
       ["r"],
       refused.reviews,

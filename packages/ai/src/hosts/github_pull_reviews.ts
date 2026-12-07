@@ -38,6 +38,7 @@ import {
   type HostComment,
   ownAuthor,
   paginateLinked,
+  type PullHead,
   type PullReviewPost,
   type PullReviews,
 } from "./types.ts";
@@ -176,6 +177,12 @@ async function ownDecisions(
     : [];
 }
 
+/** Why an approval could outlive its commit here, and the setting to fix it. */
+const KEEPS_STALE = "the base branch's rules do not dismiss stale approvals " +
+  "when new commits are pushed, so an approval could outlive the commit it " +
+  'was given for — turn on "Dismiss stale pull request approvals when new ' +
+  'commits are pushed" in a ruleset on the base branch';
+
 /**
  * Whether the rules on `base` dismiss stale approvals when new commits are
  * pushed: a ruleset's `pull_request` rule with `dismiss_stale_reviews_on_push`.
@@ -262,14 +269,15 @@ function dismiss(
 
 /** The GitHub {@link PullReviews} of one pull request. */
 export function githubPullReviews(context: GithubContext): PullReviews {
-  /** The base branch the last {@link head} read, beside its head commit. */
-  let base: string | undefined;
-  const head = async (doFetch: typeof fetch) => {
-    base = undefined;
+  const head = async (
+    doFetch: typeof fetch,
+  ): Promise<PullHead | undefined> => {
     try {
       const pull = await readPull(context, doFetch);
-      base = pullField(pull, "base", "ref");
-      return pullField(pull, "head", "sha");
+      const sha = pullField(pull, "head", "sha");
+      return sha === undefined
+        ? undefined
+        : { sha, base: pullField(pull, "base", "ref") ?? "" };
     } catch {
       return undefined;
     }
@@ -287,7 +295,7 @@ export function githubPullReviews(context: GithubContext): PullReviews {
   ): Promise<PullReviewPost> => {
     const now = await head(doFetch);
     if (now === undefined) return "refused";
-    if (now !== sha) return "moved";
+    if (now.sha !== sha) return "moved";
     try {
       const latest = (await ownDecisions(context, doFetch, "none")).at(-1);
       if (latest !== undefined && done(latest)) return "posted";
@@ -300,9 +308,10 @@ export function githubPullReviews(context: GithubContext): PullReviews {
   };
   return {
     head,
-    dismissesStale: async (doFetch) =>
-      base !== undefined && base !== "" &&
-      await dismissesStaleOnPush(context, base, doFetch),
+    staleApprovalRisk: async (base, doFetch) =>
+      base !== "" && await dismissesStaleOnPush(context, base, doFetch)
+        ? undefined
+        : KEEPS_STALE,
     approve: (sha, body, doFetch) =>
       decide(
         "APPROVE",

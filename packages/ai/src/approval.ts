@@ -20,7 +20,7 @@
  * @module
  */
 
-import type { PullReviews } from "./hosts/types.ts";
+import type { PullHead, PullReviews } from "./hosts/types.ts";
 
 /** Fluent settings for `Reviewer.approve`. */
 export class ApprovalSettings {
@@ -69,7 +69,7 @@ export interface ReviewFacts {
 
 /** What a run decides for the pull request. */
 export type PullDecision =
-  | { kind: "approve"; head: string }
+  | { kind: "approve"; head: string; base: string }
   | { kind: "changes"; head: string; findings: number }
   /** The head moved past the reviewed commit; a newer run decides. */
   | { kind: "moved"; head: string }
@@ -81,19 +81,20 @@ export type PullDecision =
 /**
  * The run's decision from every reviewer's facts — one for a reviewer alone,
  * one per member for a panel, with a member that never reported counted as
- * `{}` — against `current`, the pull request's head now. Any open finding on
+ * `{}` — against `now`, the pull request's head now. Any open finding on
  * the head requests changes; an approval needs every reviewer to have
  * reviewed the whole diff of the head and left nothing open or closed by a
  * person.
  */
 export function decide(
   facts: readonly ReviewFacts[],
-  current: string | undefined,
+  now: PullHead | undefined,
 ): PullDecision {
   if (facts.every((fact) => fact.findings === undefined)) {
     return { kind: "idle" };
   }
-  if (current === undefined) return { kind: "none" };
+  if (now === undefined) return { kind: "none" };
+  const current = now.sha;
   const reviewed = facts.filter((fact) => fact.head !== undefined);
   if (reviewed.some((fact) => fact.head !== current)) {
     return { kind: "moved", head: current };
@@ -105,7 +106,9 @@ export function decide(
     fact.head === current && fact.findings === 0 && fact.closed === 0 &&
     fact.complete === true
   );
-  return clean ? { kind: "approve", head: current } : { kind: "none" };
+  return clean
+    ? { kind: "approve", head: current, base: now.base }
+    : { kind: "none" };
 }
 
 /** What withdrawn approvals say, by why. */
@@ -135,7 +138,7 @@ export function clearStale(
 ): Promise<void> {
   scope.stale ??= (async () => {
     const head = await reviews.head(doFetch);
-    await reviews.withdraw(STALE, doFetch, head);
+    await reviews.withdraw(STALE, doFetch, head?.sha);
   })();
   return scope.stale;
 }
@@ -176,13 +179,10 @@ export async function settle(
       return "made no decision: the pull request has new commits since the " +
         "review";
     case "approve": {
-      if (!(await reviews.dismissesStale(doFetch))) {
+      const risk = await reviews.staleApprovalRisk(decision.base, doFetch);
+      if (risk !== undefined) {
         await reviews.withdraw(UNBACKED, doFetch);
-        return "did not approve: the base branch's rules do not dismiss " +
-          "stale approvals when new commits are pushed, so an approval could " +
-          'outlive the commit it was given for — turn on "Dismiss stale ' +
-          'pull request approvals when new commits are pushed" in a ruleset ' +
-          "on the base branch";
+        return `did not approve: ${risk}`;
       }
       const posted = await reviews.approve(
         decision.head,
@@ -193,7 +193,7 @@ export async function settle(
       await reviews.withdraw(
         posted === "moved" ? STALE : UNBACKED,
         doFetch,
-        await reviews.head(doFetch),
+        (await reviews.head(doFetch))?.sha,
       );
       return posted === "moved"
         ? "did not approve: the pull request has new commits since the review"

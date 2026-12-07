@@ -348,55 +348,68 @@ const prRule = (stale: boolean) => ({
   parameters: { dismiss_stale_reviews_on_push: stale },
 });
 
-/** `dismissesStale` on a fresh host, after the head read it depends on. */
-async function staleAfterHead(doFetch: typeof fetch): Promise<boolean> {
-  const reviews = githubPullReviews(CONTEXT);
-  await reviews.head(doFetch);
-  return await reviews.dismissesStale(doFetch);
+/** Whether a pull request into `base` is safe to approve: no risk named. */
+async function safe(base: string, doFetch: typeof fetch): Promise<boolean> {
+  const risk = await githubPullReviews(CONTEXT).staleApprovalRisk(
+    base,
+    doFetch,
+  );
+  if (risk !== undefined) {
+    // GitHub's own words, naming the setting that fixes it.
+    assertStringIncludes(risk, "Dismiss stale pull request approvals");
+  }
+  return risk === undefined;
 }
 
-test("dismissesStale reads the base branch's pull-request rule", async () => {
-  const on = github({
-    base: "release/1",
-    rules: [{ type: "deletion" }, prRule(true)],
-  });
-  assertEquals(await staleAfterHead(on.fetch), true);
-  for (const rules of [[prRule(false)], [{ type: "deletion" }], []]) {
-    assertEquals(await staleAfterHead(github({ rules }).fetch), false);
-  }
-});
-
-test("dismissesStale takes the base from the head read, reading the pull request once", async () => {
-  const on = github({ rules: [prRule(true)] });
+test("head reads the head commit and the base branch from one response", async () => {
+  const gh = github({ head: B, base: "release/1" });
   const pulls: string[] = [];
   const counting: typeof fetch = (input, init) => {
     if (String(input) === PULL) pulls.push(String(input));
-    return on.fetch(input, init);
+    return gh.fetch(input, init);
   };
-  const reviews = githubPullReviews(CONTEXT);
-  // Before any head read there is no base to ask about, and nothing is sent.
-  assertEquals(await reviews.dismissesStale(counting), false);
-  assertEquals(pulls.length, 0);
-  assertEquals(await reviews.head(counting), A);
-  assertEquals(await reviews.dismissesStale(counting), true);
+  assertEquals(await githubPullReviews(CONTEXT).head(counting), {
+    sha: B,
+    base: "release/1",
+  });
   assertEquals(pulls.length, 1);
-});
-
-test("dismissesStale answers false when the rules or the base cannot be read", async () => {
-  // No rules endpoint: classic branch protection, or a token that may not read.
-  assertEquals(await staleAfterHead(github().fetch), false);
-  const failing: typeof fetch = () =>
-    Promise.resolve(new Response("{}", { status: 500 }));
-  assertEquals(await staleAfterHead(failing), false);
+  // A pull request that names no base still has a head; no SHA, no head.
   const noBase: typeof fetch = () =>
     Promise.resolve(new Response(JSON.stringify({ head: { sha: A } })));
-  assertEquals(await staleAfterHead(noBase), false);
-  // A head read that fails forgets the base an earlier one read.
-  const on = github({ rules: [prRule(true)] });
-  const reviews = githubPullReviews(CONTEXT);
-  await reviews.head(on.fetch);
-  await reviews.head(failing);
-  assertEquals(await reviews.dismissesStale(on.fetch), false);
+  assertEquals(await githubPullReviews(CONTEXT).head(noBase), {
+    sha: A,
+    base: "",
+  });
+  const noHead: typeof fetch = () =>
+    Promise.resolve(new Response(JSON.stringify({ base: { ref: "main" } })));
+  assertEquals(await githubPullReviews(CONTEXT).head(noHead), undefined);
+});
+
+test("staleApprovalRisk reads the base branch's pull-request rule", async () => {
+  const rules = [{ type: "deletion" }, prRule(true)];
+  assertEquals(
+    await safe("release/1", github({ base: "release/1", rules }).fetch),
+    true,
+  );
+  for (const others of [[prRule(false)], [{ type: "deletion" }], []]) {
+    assertEquals(await safe("main", github({ rules: others }).fetch), false);
+  }
+});
+
+test("staleApprovalRisk names the risk when the rules or the base cannot be read", async () => {
+  // No rules endpoint: classic branch protection, or a token that may not read.
+  assertEquals(await safe("main", github().fetch), false);
+  const failing: typeof fetch = () =>
+    Promise.resolve(new Response("{}", { status: 500 }));
+  assertEquals(await safe("main", failing), false);
+  // No base to ask about: nothing is sent, and the risk stands.
+  const unsent: string[] = [];
+  const recording: typeof fetch = (input) => {
+    unsent.push(String(input));
+    return Promise.reject(new Error("unused"));
+  };
+  assertEquals(await safe("", recording), false);
+  assertEquals(unsent, []);
 });
 
 test("a viewer lookup whose request throws still withdraws through the bot fallback", async () => {
