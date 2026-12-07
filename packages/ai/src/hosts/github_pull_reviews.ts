@@ -4,11 +4,10 @@
 /**
  * GitHub pull-request reviews as a reviewer's decision: the `APPROVE` review a
  * reviewer set to `.approve()` submits when its review is clean, the
- * `REQUEST_CHANGES` review it submits while findings are open, the dismissal
- * of an approval a later run no longer backs, and of its own request for
- * changes once nothing is open. GitHub counts only an
- * account's latest decision, so an approval after a request for changes
- * replaces it, and the other way round.
+ * `REQUEST_CHANGES` review it submits while findings are open, the dismissal of
+ * an approval a later run no longer backs, and of its own request for changes
+ * once nothing is open. GitHub counts only an account's latest decision, so an
+ * approval after a request for changes replaces it, and the other way round.
  *
  * Every decision is pinned to a commit (`commit_id`) and submitted only while
  * that commit is still the pull request's head, so a push that lands while the
@@ -17,10 +16,10 @@
  * {@link pullReviewMarker} are read as the reviewer's. The marker alone could
  * be planted, and so could a review by another bot, so authorship is the very
  * login the token authenticates as — not the "any bot" rule comments use,
- * since a decision is what a merge rule counts. Only when that login cannot
- * be read does withdrawing fall back to every bot's marked approvals:
- * dismissing an approval that is not ours is the safe way to err. Lifting a
- * request for changes never falls back: that one errs the unsafe way.
+ * since a decision is what a merge rule counts. Only when that login cannot be read
+ * does withdrawing fall back to every bot's marked approvals: dismissing an
+ * approval that is not ours is the safe way to err. Lifting a request for
+ * changes never falls back: that one errs the unsafe way.
  *
  * Every operation here is total: a decision is a courtesy on top of the
  * review, and a host that refuses one must never fail it.
