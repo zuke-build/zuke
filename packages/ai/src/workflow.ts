@@ -81,6 +81,16 @@ const CALLERS_STEP_ID = "callers";
  */
 const PREFLIGHT_JOB_ID = "commandPreflight";
 
+/**
+ * The concurrency group every command job queues in: the pull request's
+ * number from the comment event, never cancelling what is in flight. One
+ * value, so the preflight and the review can never land in different groups.
+ */
+const COMMAND_GROUP: GithubJobShape["group"] = {
+  pull: "github.event.issue.number",
+  cancelInProgress: false,
+};
+
 /** The preflight job's output saying the commenter may start a review. */
 const ALLOWED_OUTPUT = "allowed";
 
@@ -866,8 +876,8 @@ class AiReviewWorkflow extends CiFile {
     target: string,
     caller: Record<string, string>,
     env: Record<string, string>,
+    comments: boolean,
   ): CiJob {
-    const comments = reviewerEnv(this.#spec.reviewers).commentEnabled;
     return this.#githubJob({
       id: "commandReview",
       name: "AI review on command",
@@ -881,7 +891,7 @@ class AiReviewWorkflow extends CiFile {
         ),
       ],
       comments,
-      group: { pull: "github.event.issue.number", cancelInProgress: false },
+      group: COMMAND_GROUP,
     });
   }
 
@@ -909,8 +919,8 @@ class AiReviewWorkflow extends CiFile {
     target: string,
     caller: Record<string, string>,
     env: Record<string, string>,
+    comments: boolean,
   ): CiJob[] {
-    const comments = reviewerEnv(this.#spec.reviewers).commentEnabled;
     const step = `steps.${CALLERS_STEP_ID}`;
     const needs = `needs.${PREFLIGHT_JOB_ID}.outputs`;
     return [
@@ -921,7 +931,7 @@ class AiReviewWorkflow extends CiFile {
         steps: [AiReviewWorkflow.#preflightStep(target, caller, true)],
         comments,
         actionsWrite: true,
-        group: { pull: "github.event.issue.number", cancelInProgress: false },
+        group: COMMAND_GROUP,
         outputs: {
           [ALLOWED_OUTPUT]: `\${{ ${step}.outcome == 'success' }}`,
           [RERUN_OUTPUT]: `\${{ ${step}.outputs.${RERUN_OUTPUT} }}`,
@@ -935,7 +945,7 @@ class AiReviewWorkflow extends CiFile {
           `${needs}.${ALLOWED_OUTPUT} == 'true' && ${needs}.${RERUN_OUTPUT} != 'true'`,
         steps: [AiReviewWorkflow.#commandReviewStep(target, env)],
         comments,
-        group: { pull: "github.event.issue.number", cancelInProgress: false },
+        group: COMMAND_GROUP,
       }),
     ];
   }
@@ -1018,8 +1028,22 @@ class AiReviewWorkflow extends CiFile {
       const canRerun = command.secrets.every((name) => name in env);
       jobs.push(
         ...(canRerun
-          ? this.#rerunJobs(command.texts, target, caller, commandEnv)
-          : [this.#commandJob(command.texts, target, caller, commandEnv)]),
+          ? this.#rerunJobs(
+            command.texts,
+            target,
+            caller,
+            commandEnv,
+            reviewers.commentEnabled,
+          )
+          : [
+            this.#commandJob(
+              command.texts,
+              target,
+              caller,
+              commandEnv,
+              reviewers.commentEnabled,
+            ),
+          ]),
       );
     }
     return {
