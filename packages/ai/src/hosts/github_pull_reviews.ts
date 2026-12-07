@@ -216,49 +216,59 @@ async function dismissesStaleOnPush(
   }
 }
 
-/** Submit a review of `sha`; `true` when GitHub accepted it. */
-async function submit(
+/**
+ * Send `payload` as JSON with `method` to the pull request's reviews,
+ * `suffix` below them; `true` when GitHub accepted it.
+ */
+async function send(
   context: GithubContext,
-  event: DecisionEvent,
-  sha: string,
-  body: string,
+  method: "POST" | "PUT",
+  suffix: string,
+  payload: Record<string, string>,
   doFetch: typeof fetch,
 ): Promise<boolean> {
   const response = await doFetch(
     `${API}/repos/${context.owner}/${context.repo}/pulls/${context.pull}` +
-      `/reviews`,
+      `/reviews${suffix}`,
     {
-      method: "POST",
+      method,
       headers: githubHeaders(context.token),
-      body: JSON.stringify({
-        commit_id: sha,
-        event,
-        body: `${pullReviewMarker(event)}\n${body}`,
-      }),
+      body: JSON.stringify(payload),
     },
   );
   await response.body?.cancel();
   return response.ok;
 }
 
+/** Submit a review of `sha`; `true` when GitHub accepted it. */
+function submit(
+  context: GithubContext,
+  event: DecisionEvent,
+  sha: string,
+  body: string,
+  doFetch: typeof fetch,
+): Promise<boolean> {
+  return send(context, "POST", "", {
+    commit_id: sha,
+    event,
+    body: `${pullReviewMarker(event)}\n${body}`,
+  }, doFetch);
+}
+
 /** Dismiss the review `id` with `message`; `true` when GitHub accepted it. */
-async function dismiss(
+function dismiss(
   context: GithubContext,
   id: number,
   message: string,
   doFetch: typeof fetch,
 ): Promise<boolean> {
-  const response = await doFetch(
-    `${API}/repos/${context.owner}/${context.repo}/pulls/${context.pull}` +
-      `/reviews/${id}/dismissals`,
-    {
-      method: "PUT",
-      headers: githubHeaders(context.token),
-      body: JSON.stringify({ message, event: "DISMISS" }),
-    },
+  return send(
+    context,
+    "PUT",
+    `/${id}/dismissals`,
+    { message, event: "DISMISS" },
+    doFetch,
   );
-  await response.body?.cancel();
-  return response.ok;
 }
 
 /** The GitHub {@link PullReviews} of one pull request. */
