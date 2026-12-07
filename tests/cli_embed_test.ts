@@ -169,10 +169,11 @@ test("a file that is not UTF-8 fails closed, naming it", async () => {
       `${root}/packages/ai/logo.png`,
       new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe]),
     );
-    await assertRejects(
+    const error = await assertRejects(
       () => packageFingerprint(root, "ai"),
       Error,
       `${root}/packages/ai/logo.png is not UTF-8 text`,
     );
+    assertEquals(error.cause instanceof TypeError, true);
   });
 });

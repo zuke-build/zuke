@@ -64,13 +64,15 @@ const UTF8 = new TextDecoder("utf-8", { fatal: true });
  */
 async function fingerprinted(dir: string, relative: string): Promise<string> {
   const file = `${dir}/${relative}`;
+  const bytes = await FileTasks.readBytes(file);
   let decoded: string;
   try {
-    decoded = UTF8.decode(await FileTasks.readBytes(file));
-  } catch {
+    decoded = UTF8.decode(bytes);
+  } catch (error) {
     throw new Error(
       `${file} is not UTF-8 text: the CLI embed fingerprint hashes text, ` +
         "so a binary file in a package would go unnoticed",
+      { cause: error },
     );
   }
   const text = decoded.replaceAll("\r\n", "\n");
