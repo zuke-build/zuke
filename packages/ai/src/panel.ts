@@ -24,6 +24,7 @@
  * @module
  */
 
+import type { ApprovalSettings, ReviewFacts } from "./approval.ts";
 import { AiReviewError } from "./errors.ts";
 import { cell, html } from "./markdown.ts";
 import { location, severityLabel } from "./report.ts";
@@ -96,6 +97,10 @@ export class Panel {
   readonly errors: Array<{ name: string; error: unknown }> = [];
   /** Whether any member posts in `"append"` mode. */
   append = false;
+  /** Each member's {@link ReviewFacts}, by name, once it has finished. */
+  readonly facts = new Map<string, ReviewFacts>();
+  /** The first member's `.approve()` settings, when any member set them. */
+  approval?: ApprovalSettings;
 
   /** A panel of the reviewers named `members`, in the order they run. */
   constructor(members: readonly string[]) {

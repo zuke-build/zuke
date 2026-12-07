@@ -1,0 +1,174 @@
+// Copyright (c) 2026 the Zuke contributors
+// SPDX-License-Identifier: MIT
+
+/**
+ * The reviewer's decision on the pull request — what `.approve()` turns on.
+ *
+ * A clean review approves the pull request; a review with open findings
+ * withdraws that approval and, under `.requestChanges()`, requests changes;
+ * a run that did not review the whole change withdraws the approval and
+ * decides nothing else. The hosts count only an account's latest decision, so
+ * an approval after a request for changes replaces it, and the other way
+ * round.
+ *
+ * The decision is made for the whole run — a reviewer alone, or the panel of
+ * reviewers on one target — and pinned to the commit that was reviewed, so a
+ * push that lands meanwhile is never approved on the strength of a review
+ * that did not see it. Every step is best-effort: a host refusing a decision
+ * warns and never fails the review.
+ *
+ * @module
+ */
+
+import type { PullReviews } from "./hosts/types.ts";
+
+/** Fluent settings for {@link "./reviewer.ts".Reviewer.approve}. */
+export class ApprovalSettings {
+  #requestChanges = false;
+
+  /**
+   * Also request changes while the review has open findings — any finding,
+   * gating or not — so the pull request shows "changes requested" until a
+   * clean review replaces it with an approval.
+   */
+  requestChanges(enabled = true): this {
+    this.#requestChanges = enabled;
+    return this;
+  }
+
+  /** Whether `.requestChanges()` is set. */
+  requestChanges_(): boolean {
+    return this.#requestChanges;
+  }
+}
+
+/**
+ * What one reviewer's run established, filled in as the review goes: the
+ * commit it reviewed, how many findings it left open, and whether it saw the
+ * whole diff. Absent fields mean the review never got that far.
+ */
+export interface ReviewFacts {
+  /** The pull request's head commit the reviewed diff came from. */
+  head?: string;
+  /** The findings still open once the review settled. */
+  findings?: number;
+  /** Whether the review saw the whole diff — none of it truncated. */
+  complete?: boolean;
+}
+
+/** What a run decides for the pull request. */
+export type PullDecision =
+  | { kind: "approve"; head: string }
+  | { kind: "changes"; head: string; findings: number }
+  | { kind: "none" };
+
+/**
+ * The run's decision from every reviewer's facts — one for a reviewer alone,
+ * one per member for a panel, with a member that never reported counted as
+ * `{}`. Any open finding requests changes; an approval needs every reviewer
+ * to have reviewed the whole diff, at one commit, and found nothing.
+ */
+export function decide(facts: readonly ReviewFacts[]): PullDecision {
+  const found = facts.filter((fact) => (fact.findings ?? 0) > 0);
+  if (found.length > 0) {
+    const head = found[0].head;
+    if (head === undefined || found.some((fact) => fact.head !== head)) {
+      return { kind: "none" };
+    }
+    let findings = 0;
+    for (const fact of found) findings += fact.findings ?? 0;
+    return { kind: "changes", head, findings };
+  }
+  const head = facts[0]?.head;
+  if (head === undefined) return { kind: "none" };
+  const clean = facts.every((fact) =>
+    fact.head === head && fact.findings === 0 && fact.complete === true
+  );
+  return clean ? { kind: "approve", head } : { kind: "none" };
+}
+
+/** What withdrawn approvals say, by why. */
+const STALE =
+  "New commits since the Zuke AI review approved this pull request.";
+const UNBACKED =
+  "The latest Zuke AI review did not pass clean, so its approval is withdrawn.";
+
+/**
+ * The runs whose stale approvals were already cleared, by run and pull
+ * request — once per run, however many reviewers approve in it.
+ */
+const CLEARED = new Map<string, Promise<void>>();
+
+/**
+ * Withdraw approvals on any commit but the pull request's current head, once
+ * per `run`: a push since then means they stand for code no review saw.
+ */
+export function clearStale(
+  run: string,
+  reviews: PullReviews,
+  doFetch: typeof fetch,
+): Promise<void> {
+  const key = `${run}\n${reviews.key}`;
+  let cleared = CLEARED.get(key);
+  if (cleared === undefined) {
+    cleared = (async () => {
+      const head = await reviews.head(doFetch);
+      await reviews.withdraw(STALE, doFetch, head);
+    })();
+    CLEARED.set(key, cleared);
+  }
+  return cleared;
+}
+
+/** The body of an approval of `head` by the reviewers `names`. */
+function approvalBody(names: readonly string[], head: string): string {
+  return `✅ Zuke AI review (${names.join(", ")}) passed on \`${head}\` ` +
+    "with no open findings.";
+}
+
+/** The body of a request for changes at `head`. */
+function changesBody(findings: number, head: string): string {
+  const what = findings === 1 ? "1 open finding" : `${findings} open findings`;
+  return `Zuke AI review has ${what} on \`${head}\`; see its comment. A ` +
+    "review that passes clean replaces this with an approval.";
+}
+
+/**
+ * Carry out `decision` on the pull request, answering a line for the console
+ * when something did not go as decided. Never throws.
+ */
+export async function settle(
+  decision: PullDecision,
+  settings: ApprovalSettings,
+  names: readonly string[],
+  reviews: PullReviews,
+  doFetch: typeof fetch,
+): Promise<string | undefined> {
+  if (decision.kind === "approve") {
+    const posted = await reviews.approve(
+      decision.head,
+      approvalBody(names, decision.head),
+      doFetch,
+    );
+    if (posted === "posted") return undefined;
+    // An approval that did not land leaves none standing: whatever approval
+    // there was is for a commit this run did not approve.
+    await reviews.withdraw(UNBACKED, doFetch, await reviews.head(doFetch));
+    return posted === "moved"
+      ? "did not approve: the pull request has new commits since the review"
+      : "could not approve the pull request (the host refused)";
+  }
+  await reviews.withdraw(UNBACKED, doFetch);
+  if (decision.kind === "none" || !settings.requestChanges_()) {
+    return undefined;
+  }
+  const posted = await reviews.requestChanges(
+    decision.head,
+    changesBody(decision.findings, decision.head),
+    doFetch,
+  );
+  if (posted === "posted") return undefined;
+  return posted === "moved"
+    ? "did not request changes: the pull request has new commits since the review"
+    : "could not request changes on the pull request (the host refused)";
+}

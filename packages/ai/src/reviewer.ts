@@ -74,6 +74,7 @@ import {
   commentMarker,
   type HostComment,
   parseCommentMarker,
+  type PullReviews,
   type ReplySignal,
 } from "./hosts/types.ts";
 import type { RetryInfo, RetryOptions } from "./retry.ts";
@@ -115,6 +116,13 @@ import {
   sameAs,
 } from "./dedup.ts";
 import { parseVerdicts, type Verdict } from "./verdicts.ts";
+import {
+  ApprovalSettings,
+  clearStale,
+  decide,
+  type ReviewFacts,
+  settle,
+} from "./approval.ts";
 import { verdictsGeminiSchema, verdictsJsonSchema } from "./schema.ts";
 import { anchorableLines, changedPaths } from "./diff.ts";
 import { allReplies, withThreadRebuttals } from "./threads.ts";
@@ -218,6 +226,7 @@ export class Reviewer implements Validation {
   #fileContextTokens?: number;
   #verify = false;
   #discussion?: DiscussionSettings;
+  #approval?: ApprovalSettings;
 
   /** A name for diagnostics — `"<assessment> review"`. */
   name: string;
@@ -476,6 +485,28 @@ export class Reviewer implements Validation {
    */
   reactions(enabled: boolean): this {
     this.#reactions = enabled;
+    return this;
+  }
+
+  /**
+   * Submit a review decision on the pull request as the comment token: approve
+   * it when the review is clean — the whole diff reviewed and no finding left
+   * open — and withdraw that approval when a later run is not. With
+   * `.requestChanges()` in `configure`, also request changes while findings
+   * are open; the next clean review replaces the request with an approval.
+   *
+   * The decision is the run's: in a panel (see {@link comment}) it approves
+   * only when every member is clean, and any member's open finding requests
+   * changes. It is pinned to the commit that was reviewed and submitted only
+   * while that commit is still the head; approvals on older commits are
+   * withdrawn as each run starts. A skipped review, a truncated diff, an empty
+   * diff or a literal `.diff((d) => d.text(...))` never approves. Needs
+   * `.comment()`. GitHub only for now; elsewhere it warns and does nothing.
+   * Best-effort: a host refusing a decision warns, never fails the review.
+   */
+  approve(configure?: Configure<ApprovalSettings>): this {
+    const settings = new ApprovalSettings();
+    this.#approval = configure ? configure(settings) : settings;
     return this;
   }
 
@@ -1529,16 +1560,25 @@ export class Reviewer implements Validation {
    */
   async validate(context: ValidationContext): Promise<void> {
     const seat = this.#seatIn(context);
-    if (seat === undefined) return await this.#validate(context, undefined);
+    const facts: ReviewFacts = {};
+    if (seat === undefined) {
+      try {
+        return await this.#validate(context, undefined, facts);
+      } finally {
+        await this.#settleDecision(runOf(context), [facts], [this.name]);
+      }
+    }
     const { panel } = seat;
     panel.append ||= this.#commentMode === "append";
+    panel.approval ??= this.#approval;
     try {
-      await this.#validate(context, seat);
+      await this.#validate(context, seat, facts);
     } catch (error) {
       // Held back for the last member to raise, so the reviewers after this
       // one still run and the comment carries every verdict.
       panel.errors.push({ name: this.name, error });
     }
+    panel.facts.set(this.name, facts);
     await this.#carryState(seat, context.redact);
     if (!seat.last) return;
     closePanel(panel);
@@ -1554,11 +1594,120 @@ export class Reviewer implements Validation {
     } catch (error) {
       posting = { error };
     }
+    // After the comment, so the decision's "see its comment" finds it.
+    await this.#settleDecision(
+      runOf(context),
+      panel.members.map((name) => panel.facts.get(name) ?? {}),
+      panel.members,
+      panel.approval,
+    );
     // The members' failures outrank anything posting raised: a gate that
     // tripped fails the target with its own reason.
     const failure = panel.failure();
     if (failure !== undefined) throw failure;
     if (posting !== undefined) throw posting.error;
+  }
+
+  /**
+   * The pull request's head commit behind the reviewed diff, or `undefined`
+   * when it cannot be told: a literal diff, or a ref git cannot read. A pull
+   * request's checkout is its merge onto the base, whose second parent is the
+   * head that was merged; a checkout that is not a merge is its own head.
+   */
+  async #reviewedHead(
+    headRef: string | undefined,
+  ): Promise<string | undefined> {
+    if (this.#diff.text_() !== undefined) return undefined;
+    const ref = headRef ?? "HEAD";
+    const run = this.#run();
+    for (const candidate of [`${ref}^2`, ref]) {
+      try {
+        const sha = (await run([
+          "git",
+          "rev-parse",
+          "--verify",
+          "--quiet",
+          `${candidate}^{commit}`,
+        ])).trim();
+        if (/^[0-9a-f]{40,64}$/.test(sha)) return sha;
+      } catch {
+        // Not a merge (no second parent), or no such ref: try the next.
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * The host's review decisions on this pull request with the comment token,
+   * or `undefined` — warning why — when there are none to make.
+   */
+  async #pullReviews(): Promise<PullReviews | undefined> {
+    const host = detectReviewHost(this.#env);
+    if (host === undefined) return undefined;
+    if (host.pullReviews === undefined) {
+      console.warn(
+        `[${this.name}] .approve() is not supported on ${host.label} — ` +
+          "no review decision is submitted",
+      );
+      return undefined;
+    }
+    const token = await this.#resolveCommentToken(host);
+    return host.pullReviews(token, this.#env);
+  }
+
+  /**
+   * Withdraw approvals on commits other than the pull request's head, once
+   * per run, before the review — a push since means no review saw them.
+   * Best-effort: nothing here fails the review.
+   */
+  async #clearStaleDecisions(run: string): Promise<void> {
+    if (this.#approval === undefined) return;
+    try {
+      const reviews = await this.#pullReviews();
+      if (reviews !== undefined) {
+        await clearStale(run, reviews, this.#fetch ?? fetch);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(
+        `[${this.name}] could not withdraw stale approvals: ${message}`,
+      );
+    }
+  }
+
+  /**
+   * Submit the run's decision on the pull request from every reviewer's
+   * `facts` — see {@link approve}. Does nothing unless `settings` (this
+   * reviewer's own, or its panel's) asks for it; never throws.
+   */
+  async #settleDecision(
+    run: string,
+    facts: readonly ReviewFacts[],
+    names: readonly string[],
+    settings: ApprovalSettings | undefined = this.#approval,
+  ): Promise<void> {
+    if (settings === undefined || !this.#speaks) return;
+    try {
+      const reviews = await this.#pullReviews();
+      if (reviews === undefined) return;
+      const doFetch = this.#fetch ?? fetch;
+      // Cleared here too, so a panel whose only approving member is not the
+      // last still clears before it decides — once per run either way.
+      await clearStale(run, reviews, doFetch);
+      const problem = await settle(
+        decide(facts),
+        settings,
+        names,
+        reviews,
+        doFetch,
+      );
+      if (problem !== undefined) console.warn(`[${this.name}] ${problem}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(
+        `[${this.name}] could not submit its review decision: ${message}`,
+      );
+    }
   }
 
   /**
@@ -1620,10 +1769,17 @@ export class Reviewer implements Validation {
   async #validate(
     context: ValidationContext,
     seat: PanelSeat | undefined,
+    facts: ReviewFacts,
   ): Promise<void> {
     const provider = this.#provider;
     if (provider === undefined) {
       throw new AiReviewError("a provider is required; call .provider(...)");
+    }
+    if (this.#approval !== undefined && !this.#speaks) {
+      throw new AiReviewError(
+        `${this.name}: .approve() posts its decision as the reviewer's ` +
+          "comment does; call .comment() and do not set .quiet()",
+      );
     }
     // A comment command from someone who may not start a review ends here,
     // before a key is spent or a reaction goes on the pull request.
@@ -1632,12 +1788,13 @@ export class Reviewer implements Validation {
     // the verdict an earlier run left rather than letting it stand for this
     // commit.
     const finish = await this.#startProgress(runOf(context));
+    await this.#clearStaleDecisions(runOf(context));
     // Anything that escapes the review — the gate tripping, an error under
     // `onError("fail")` — is a failed review.
     let outcome: ReviewOutcome = "failed";
     let unreviewed = false;
     try {
-      outcome = await this.#review(context, provider, seat);
+      outcome = await this.#review(context, provider, seat, facts);
     } finally {
       unreviewed = await finish(outcome);
     }
@@ -1656,6 +1813,7 @@ export class Reviewer implements Validation {
     context: ValidationContext,
     primary: Provider,
     seat: PanelSeat | undefined,
+    facts: ReviewFacts,
   ): Promise<ReviewOutcome> {
     const routing = resolveRoute(
       {
@@ -1720,8 +1878,14 @@ export class Reviewer implements Validation {
       );
       return "passed";
     }
+    if (this.#approval !== undefined) {
+      facts.head = await this.#reviewedHead(resolved.headRef);
+    }
+    let complete = true;
     if (this.#maxDiffTokens !== undefined) {
+      const whole = diff;
       diff = truncate(diff, this.#maxDiffTokens);
+      complete = diff === whole;
     }
 
     // Extra context for a deeper review: the conventions document and the
@@ -2533,6 +2697,8 @@ export class Reviewer implements Validation {
       commentExtra,
       gate.tripped,
     );
+    facts.findings = assessment.findings.length;
+    facts.complete = complete;
     if (gate.tripped) {
       throw new AiReviewError(
         `${this.name} of "${context.target}" failed: ${gate.reason}. ${assessment.summary}`,

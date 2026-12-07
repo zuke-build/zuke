@@ -285,6 +285,63 @@ export interface ReviewHost {
    * {@link reactions}.
    */
   replyReactions?(token: string, env: EnvReader): ReplyReactions | undefined;
+  /**
+   * Resolve the host context and return the review decisions a reviewer set
+   * to `.approve()` submits — approve, request changes, withdraw — or
+   * `undefined` without a pull-request context, as in `prepare`. Optional: on
+   * a host without it, `.approve()` warns and does nothing.
+   */
+  pullReviews?(token: string, env: EnvReader): PullReviews | undefined;
+}
+
+/**
+ * How a {@link PullReviews} submission ended: `"posted"` when the host now
+ * shows the token's decision — including when it already did; `"moved"` when
+ * the pull request's head is no longer the commit that was reviewed, so
+ * nothing was submitted; `"refused"` when the host declined (no permission,
+ * the token's own pull request, a host error).
+ */
+export type PullReviewPost = "posted" | "moved" | "refused";
+
+/**
+ * The review decisions a reviewer submits on a pull request as its token: an
+ * approval when its review is clean, a request for changes while findings are
+ * open, and the withdrawal of an approval a later run no longer backs. Every
+ * submission is pinned to the reviewed commit and made only while that commit
+ * is the head. Only the token's own decisions, marked as the reviewer's, are
+ * ever read or withdrawn. Nothing here throws: a decision is best-effort, and
+ * a host that refuses one must not fail a review.
+ */
+export interface PullReviews {
+  /**
+   * Identifies the pull request across reviewers (host, project, number), as
+   * {@link ReviewReactions.key} does, so the reviewers of one run clear stale
+   * approvals once.
+   */
+  readonly key: string;
+  /** Approve the pull request at commit `sha`, with `body`. */
+  approve(sha: string, body: string, doFetch: typeof fetch): Promise<
+    PullReviewPost
+  >;
+  /**
+   * Request changes at commit `sha`, with `body` — unless the token's latest
+   * decision already requests them, or a maintainer dismissed its request on
+   * this very commit.
+   */
+  requestChanges(sha: string, body: string, doFetch: typeof fetch): Promise<
+    PullReviewPost
+  >;
+  /**
+   * Withdraw the token's own approvals, except one on the commit `keep` when
+   * it is given, with `message` as the reason. Answers how many it withdrew.
+   */
+  withdraw(
+    message: string,
+    doFetch: typeof fetch,
+    keep?: string,
+  ): Promise<number>;
+  /** The pull request's head commit now, or `undefined` when unreadable. */
+  head(doFetch: typeof fetch): Promise<string | undefined>;
 }
 
 /**

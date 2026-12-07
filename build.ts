@@ -1481,6 +1481,13 @@ class ZukeBuild extends Build {
       // a finding as accepted for the PR — the honest vehicle for "by design"
       // that the reworded-finding loop on #634 lacked (#637, #641).
       .discussion((d) => d.threads().commands("@zuke-build"))
+      // The reviewers' decision on the pull request, as `zuke-build[bot]`:
+      // approve when every reviewer of the target passes with no open
+      // finding, request changes while any is open. The App's approval counts
+      // toward the default branch's required review; a request for changes
+      // blocks the merge until a clean run replaces it. See docs/ai-review.md,
+      // "Approving the pull request".
+      .approve((a) => a.requestChanges())
       // Dismissed false positives, kept auditable under "Suppressed": a build's
       // own readiness probe / tcpReachable run build-author code that connects
       // to an address the author typed — no more capability than any other line
@@ -1715,6 +1722,8 @@ class ZukeBuild extends Build {
       // a reworded false positive — so it verifies now as well.
       .conventionsFile("AGENTS.md")
       .discussion((d) => d.threads().commands("@zuke-build"))
+      // The panel's decision — see the security review's `.approve(...)`.
+      .approve((a) => a.requestChanges())
       .verify()
       // Dismissed false positives from the v2 PR, kept auditable under
       // "Suppressed": `31ce99tz9w4ef` claims the comment upsert trusts any

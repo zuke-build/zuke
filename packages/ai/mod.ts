@@ -45,6 +45,7 @@ export type {
 } from "./src/agent_fixer.ts";
 export { type DiffFetch, DiffSettings } from "./src/diff.ts";
 export { GateSettings } from "./src/gate.ts";
+export { ApprovalSettings } from "./src/approval.ts";
 export type { GateRule } from "./src/gate.ts";
 export type { EnvReader } from "./src/hosts.ts";
 export type { RetryInfo, RetryOptions } from "./src/retry.ts";

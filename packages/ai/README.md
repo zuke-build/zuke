@@ -521,6 +521,16 @@ class AiReviewError extends Error
   override name: string
     The error name.
 
+class ApprovalSettings
+  Fluent settings for {@link "./reviewer.ts".Reviewer.approve}.
+
+  requestChanges(enabled: boolean): this
+    Also request changes while the review has open findings — any finding,
+    gating or not — so the pull request shows "changes requested" until a
+    clean review replaces it with an approval.
+  requestChanges_(): boolean
+    Whether `.requestChanges()` is set.
+
 class Budget
   A running token and cost budget for AI provider calls. Build one with
   {@link budget}, set caps with the fluent setters, then fold each call's usage
@@ -917,6 +927,21 @@ class Reviewer implements Validation
     GitLab have the reactions; on Azure DevOps and Bitbucket this is a no-op.
     `false` turns all of it off, as does `.quiet()`, under which the reviewer
     does not speak on the pull request.
+  approve(configure?: Configure<ApprovalSettings>): this
+    Submit a review decision on the pull request as the comment token: approve
+    it when the review is clean — the whole diff reviewed and no finding left
+    open — and withdraw that approval when a later run is not. With
+    `.requestChanges()` in `configure`, also request changes while findings
+    are open; the next clean review replaces the request with an approval.
+
+    The decision is the run's: in a panel (see {@link comment}) it approves
+    only when every member is clean, and any member's open finding requests
+    changes. It is pinned to the commit that was reviewed and submitted only
+    while that commit is still the head; approvals on older commits are
+    withdrawn as each run starts. A skipped review, a truncated diff, an empty
+    diff or a literal `.diff((d) => d.text(...))` never approves. Needs
+    `.comment()`. GitHub only for now; elsewhere it warns and does nothing.
+    Best-effort: a host refusing a decision warns, never fails the review.
   badge(emoji: string): this
     The emoji that marks this reviewer's findings — in the combined comment
     the reviewers of one target share (see {@link comment}), and on the review
