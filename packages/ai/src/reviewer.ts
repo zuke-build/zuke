@@ -124,6 +124,7 @@ import {
   settle,
 } from "./approval.ts";
 import { reviewedHead } from "./reviewed_head.ts";
+import { messageOf } from "./text.ts";
 import { verdictsGeminiSchema, verdictsJsonSchema } from "./schema.ts";
 import { anchorableLines, changedPaths, fileSectionCount } from "./diff.ts";
 import { allReplies, withThreadRebuttals } from "./threads.ts";
@@ -1654,9 +1655,10 @@ export class Reviewer implements Validation {
         await clearStale(run, reviews, this.#fetch ?? fetch);
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
       console.warn(
-        `[${this.name}] could not withdraw stale approvals: ${message}`,
+        `[${this.name}] could not withdraw stale approvals: ${
+          messageOf(error)
+        }`,
       );
     }
   }
@@ -1689,9 +1691,10 @@ export class Reviewer implements Validation {
       );
       if (problem !== undefined) console.warn(`[${this.name}] ${problem}`);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
       console.warn(
-        `[${this.name}] could not submit its review decision: ${message}`,
+        `[${this.name}] could not submit its review decision: ${
+          messageOf(error)
+        }`,
       );
     }
   }

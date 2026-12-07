@@ -43,7 +43,10 @@ async function review(
   options: { env?: Record<string, string | undefined>; github?: number } = {},
 ): Promise<{ events: string[]; lines: string[] }> {
   const events: string[] = [];
-  const impl = ((input: string | URL | Request, init?: RequestInit) => {
+  const impl: typeof fetch = (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
     const url = String(input);
     const method = init?.method ?? "GET";
     if (url.startsWith("https://api.github.com/")) {
@@ -63,7 +66,7 @@ async function review(
       );
     }
     return Promise.resolve(new Response(CLEAN));
-  }) as typeof fetch;
+  };
   const lines = await captureLines(() =>
     withEnv({
       GITHUB_ACTIONS: "true",

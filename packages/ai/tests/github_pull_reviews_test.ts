@@ -52,7 +52,10 @@ function github(
   } = {},
 ) {
   const writes: string[] = [];
-  const impl = ((input: string | URL | Request, init?: RequestInit) => {
+  const impl: typeof fetch = (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
     const url = String(input);
     const method = init?.method ?? "GET";
     if (method !== "GET") {
@@ -77,7 +80,7 @@ function github(
       );
     }
     return Promise.resolve(new Response("{}", { status: 404 }));
-  }) as typeof fetch;
+  };
   return { fetch: impl, writes };
 }
 
@@ -102,9 +105,8 @@ test("approve refuses a commit that is no longer the head", async () => {
 });
 
 test("an unreadable head is never approved", async () => {
-  const failing =
-    (() =>
-      Promise.resolve(new Response("{}", { status: 500 }))) as typeof fetch;
+  const failing: typeof fetch = () =>
+    Promise.resolve(new Response("{}", { status: 500 }));
   const reviews = githubPullReviews(CONTEXT);
   assertEquals(await reviews.head(failing), undefined);
   assertEquals(await reviews.approve(A, "clean", failing), "refused");
@@ -133,11 +135,10 @@ test("a host refusal is refused, never thrown", async () => {
   const reviews = githubPullReviews(CONTEXT);
   assertEquals(await reviews.approve(A, "clean", gh.fetch), "refused");
   assertEquals(await reviews.requestChanges(A, "found", gh.fetch), "refused");
-  const broken =
-    ((input: string | URL | Request) =>
-      String(input) === PULL
-        ? Promise.resolve(new Response(JSON.stringify({ head: { sha: A } })))
-        : Promise.resolve(new Response("{}", { status: 500 }))) as typeof fetch;
+  const broken: typeof fetch = (input: string | URL | Request) =>
+    String(input) === PULL
+      ? Promise.resolve(new Response(JSON.stringify({ head: { sha: A } })))
+      : Promise.resolve(new Response("{}", { status: 500 }));
   assertEquals(await reviews.approve(A, "clean", broken), "refused");
   assertEquals(await reviews.withdraw("why", broken), 0);
 });

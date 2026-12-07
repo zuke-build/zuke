@@ -59,7 +59,10 @@ interface Review {
  */
 function fakeGithub(responses: string[], reviews: Review[] = []) {
   let served = 0;
-  const impl = ((input: string | URL | Request, init?: RequestInit) => {
+  const impl: typeof fetch = (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
     const url = String(input);
     const method = init?.method ?? "GET";
     if (url === PULL) {
@@ -91,7 +94,7 @@ function fakeGithub(responses: string[], reviews: Review[] = []) {
     }
     const next = responses[Math.min(served++, responses.length - 1)];
     return Promise.resolve(new Response(next));
-  }) as typeof fetch;
+  };
   return { fetch: impl, reviews };
 }
 

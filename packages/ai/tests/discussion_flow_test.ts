@@ -4718,11 +4718,13 @@ async function approveRound(
   const { fetch: inner, calls } = discussionFetch(comments, [
     claude(assessment),
   ]);
-  const withHead =
-    ((input: string | URL | Request, init?: RequestInit) =>
-      String(input) === `${GITHUB_API}/repos/zuke-build/zuke/pulls/7`
-        ? Promise.resolve(new Response(JSON.stringify({ head: { sha: head } })))
-        : inner(input, init)) as typeof fetch;
+  const withHead: typeof fetch = (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) =>
+    String(input) === `${GITHUB_API}/repos/zuke-build/zuke/pulls/7`
+      ? Promise.resolve(new Response(JSON.stringify({ head: { sha: head } })))
+      : inner(input, init);
   const git = (argv: string[]) =>
     Promise.resolve(
       argv[1] === "rev-parse"

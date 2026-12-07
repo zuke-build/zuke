@@ -14,7 +14,7 @@ import type { PullReviewPost, PullReviews } from "../src/hosts/types.ts";
 const A = "a".repeat(40);
 const B = "b".repeat(40);
 
-const noFetch = (() => Promise.reject(new Error("unused"))) as typeof fetch;
+const noFetch: typeof fetch = () => Promise.reject(new Error("unused"));
 
 /** A fake {@link PullReviews} logging every call, answering as configured. */
 function recorder(
