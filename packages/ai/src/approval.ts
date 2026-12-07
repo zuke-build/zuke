@@ -147,7 +147,7 @@ function holdReason(facts: readonly ReviewFacts[]): string | undefined {
   return undefined;
 }
 
-/** What withdrawn approvals say, by why. */
+/** What withdrawn approvals and lifted requests say, by why. */
 const STALE =
   "New commits since the Zuke AI review approved this pull request.";
 const UNBACKED =
@@ -155,6 +155,9 @@ const UNBACKED =
 const RESOLVED =
   "The latest Zuke AI review has no open findings, so its request for " +
   "changes is lifted.";
+
+/** Why a decision was not made, or not kept, when the head moved on. */
+const MOVED = "the pull request has new commits since the review";
 
 /**
  * Where {@link clearStale} remembers that it ran: a panel, whose members share
@@ -215,8 +218,7 @@ export async function settle(
       // if any, is a newer run's. They go because of the new commits, not
       // because a review failed.
       await reviews.withdraw(STALE, doFetch, decision.head);
-      return "made no decision: the pull request has new commits since the " +
-        "review";
+      return `made no decision: ${MOVED}`;
     case "approve": {
       const risk = await reviews.staleApprovalRisk(decision.base, doFetch);
       if (risk !== undefined) {
@@ -242,8 +244,7 @@ export async function settle(
             "request's head after approving";
         }
         await reviews.withdraw(STALE, doFetch, after);
-        return "withdrew the approval: the pull request has new commits " +
-          "since the review";
+        return `withdrew the approval: ${MOVED}`;
       }
       await reviews.withdraw(
         posted === "moved" ? STALE : UNBACKED,
@@ -254,7 +255,7 @@ export async function settle(
       // is open on it; a moved head is the newer run's to decide.
       if (posted === "refused") await reviews.lift(RESOLVED, doFetch);
       return posted === "moved"
-        ? "did not approve: the pull request has new commits since the review"
+        ? `did not approve: ${MOVED}`
         : "could not approve the pull request (the host refused)";
     }
     case "none":
@@ -274,7 +275,7 @@ export async function settle(
       );
       if (posted === "posted") return undefined;
       return posted === "moved"
-        ? "did not request changes: the pull request has new commits since the review"
+        ? `did not request changes: ${MOVED}`
         : "could not request changes on the pull request (the host refused)";
     }
   }
