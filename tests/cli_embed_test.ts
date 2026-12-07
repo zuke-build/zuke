@@ -154,11 +154,12 @@ test("sync then check round-trips; each kind of drift is named", async () => {
 test("a malformed deno.json is reported with its path", async () => {
   await withTemp(async (root) => {
     await write(root, { "packages/ai/deno.json": "{ not json" });
-    await assertRejects(
+    const error = await assertRejects(
       () => packageFingerprint(root, "ai"),
       Error,
       `${root}/packages/ai/deno.json is not valid JSON`,
     );
+    assertEquals(error.cause instanceof SyntaxError, true);
   });
 });
 

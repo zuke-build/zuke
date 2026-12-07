@@ -85,6 +85,7 @@ async function fingerprinted(dir: string, relative: string): Promise<string> {
       `${file} is not valid JSON: ${
         error instanceof Error ? error.message : String(error)
       }`,
+      { cause: error },
     );
   }
   if (typeof manifest !== "object" || manifest === null) return text;
