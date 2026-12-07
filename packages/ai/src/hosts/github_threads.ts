@@ -20,10 +20,15 @@
  */
 
 import { dig } from "../json.ts";
-import { githubHeaders, githubPullUrl } from "./github_api.ts";
+import {
+  githubHeaders,
+  githubPullUrl,
+  graphql,
+  pullField,
+  readPull,
+} from "./github_api.ts";
 import { type GithubContext, selfLogin, withPushAccess } from "./github.ts";
 import {
-  ensureOk,
   type HostComment,
   MAX_COMMENT_PAGES,
   paginateLinked,
@@ -32,9 +37,6 @@ import {
   type ThreadPost,
   type ThreadResolution,
 } from "./types.ts";
-
-/** The GitHub GraphQL endpoint. */
-const GRAPHQL = "https://api.github.com/graphql";
 
 /**
  * Statuses that end the whole phase rather than one comment: rate limiting,
@@ -106,27 +108,6 @@ export async function listReviewComments(
   };
 }
 
-/** The pull request itself, as GitHub returns it; throws when unreadable. */
-export async function readPull(
-  context: GithubContext,
-  doFetch: typeof fetch,
-): Promise<unknown> {
-  const response = await doFetch(githubPullUrl(context), {
-    headers: githubHeaders(context.token),
-  });
-  await ensureOk(response, "GitHub");
-  return await response.json();
-}
-
-/** The string at `path` in a pull request {@link readPull} returned. */
-export function pullField(
-  pull: unknown,
-  ...path: [string, string]
-): string | undefined {
-  const value = dig(pull, ...path);
-  return typeof value === "string" ? value : undefined;
-}
-
 /** The pull request's head commit SHA — a new thread must anchor to a commit. */
 export async function headSha(
   context: GithubContext,
@@ -190,72 +171,6 @@ const THREAD_IDS_QUERY =
     reviewThreads(first:100, after:$cursor){
       nodes { id comments(first:1){ nodes { databaseId } } }
       pageInfo { hasNextPage endCursor } } } } }`;
-
-/** What one GraphQL call came back with: its `data`, or why there is none. */
-interface GraphqlResult {
-  /** The `data` payload, on success. */
-  data?: unknown;
-  /** Why the call failed, as a short host-derived string, on failure. */
-  reason?: string;
-}
-
-/** Cap on the reason text kept from a failed GraphQL call. */
-const MAX_REASON_LENGTH = 200;
-
-/**
- * A GraphQL error's message as one bounded line: GitHub's messages are prose,
- * but they are still host output headed for a report, so newlines and length
- * are both capped.
- */
-function reasonOf(message: string): string {
-  const flat = message.replace(/\s+/g, " ").trim();
-  return flat.length > MAX_REASON_LENGTH
-    ? `${flat.slice(0, MAX_REASON_LENGTH)}…`
-    : flat;
-}
-
-/**
- * Post one GraphQL request, returning the `data` payload — or the reason
- * there is none. GraphQL reports errors in a **200** response carrying a
- * non-empty `errors` array, so checking `response.ok` alone would read a
- * failed mutation as a success; the first error's message is what the caller
- * gets to show, since that is where GitHub says why (a token that may not
- * resolve threads, a thread that no longer exists). Never throws: a request
- * that fails to send is a reason too.
- */
-export async function graphql(
-  context: GithubContext,
-  doFetch: typeof fetch,
-  query: string,
-  variables: Record<string, unknown>,
-): Promise<GraphqlResult> {
-  try {
-    const response = await doFetch(GRAPHQL, {
-      method: "POST",
-      headers: githubHeaders(context.token),
-      body: JSON.stringify({ query, variables }),
-    });
-    if (!response.ok) {
-      await response.body?.cancel();
-      return { reason: `HTTP ${response.status}` };
-    }
-    const payload: unknown = await response.json();
-    const errors = dig(payload, "errors");
-    if (Array.isArray(errors) && errors.length > 0) {
-      const message = dig(errors[0], "message");
-      return {
-        reason: typeof message === "string" && message !== ""
-          ? reasonOf(message)
-          : "GraphQL error",
-      };
-    }
-    return { data: dig(payload, "data") };
-  } catch (error) {
-    return {
-      reason: reasonOf(error instanceof Error ? error.message : String(error)),
-    };
-  }
-}
 
 /**
  * Thread node id keyed by the REST id of the thread's first comment — the join

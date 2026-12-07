@@ -32,8 +32,10 @@ import {
   GITHUB_API as API,
   githubHeaders,
   githubPullUrl,
+  graphql,
+  pullField,
+  readPull,
 } from "./github_api.ts";
-import { graphql, pullField, readPull } from "./github_threads.ts";
 import {
   type HostComment,
   ownAuthor,
@@ -286,7 +288,7 @@ export function githubPullReviews(context: GithubContext): PullReviews {
    * Submit `event` on `sha` unless `done` says the token's latest decision
    * already stands for it — the one flow both decisions share.
    */
-  const decide = async (
+  const submitUnlessStanding = async (
     event: DecisionEvent,
     sha: string,
     body: string,
@@ -313,7 +315,7 @@ export function githubPullReviews(context: GithubContext): PullReviews {
         ? undefined
         : KEEPS_STALE,
     approve: (sha, body, doFetch) =>
-      decide(
+      submitUnlessStanding(
         "APPROVE",
         sha,
         body,
@@ -325,7 +327,7 @@ export function githubPullReviews(context: GithubContext): PullReviews {
     // A request a maintainer dismissed is left dismissed on that commit: the
     // next push is a new commit, and a fresh request then stands for it.
     requestChanges: (sha, body, doFetch) =>
-      decide(
+      submitUnlessStanding(
         "REQUEST_CHANGES",
         sha,
         body,
