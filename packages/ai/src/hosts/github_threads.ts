@@ -20,7 +20,7 @@
  */
 
 import { dig } from "../json.ts";
-import { GITHUB_API as API, githubHeaders } from "./github_api.ts";
+import { githubHeaders, githubPullUrl } from "./github_api.ts";
 import { type GithubContext, selfLogin, withPushAccess } from "./github.ts";
 import {
   ensureOk,
@@ -85,8 +85,7 @@ export async function listReviewComments(
 ): Promise<ReviewComments> {
   const comments: HostComment[] = [];
   const parents = new Map<number, number>();
-  const url = `${API}/repos/${context.owner}/${context.repo}` +
-    `/pulls/${context.pull}/comments?per_page=100`;
+  const url = `${githubPullUrl(context)}/comments?per_page=100`;
   await paginateLinked(
     url,
     githubHeaders(context.token),
@@ -107,19 +106,33 @@ export async function listReviewComments(
   };
 }
 
+/** The pull request itself, as GitHub returns it; throws when unreadable. */
+export async function readPull(
+  context: GithubContext,
+  doFetch: typeof fetch,
+): Promise<unknown> {
+  const response = await doFetch(githubPullUrl(context), {
+    headers: githubHeaders(context.token),
+  });
+  await ensureOk(response, "GitHub");
+  return await response.json();
+}
+
+/** The string at `path` in a pull request {@link readPull} returned. */
+export function pullField(
+  pull: unknown,
+  ...path: [string, string]
+): string | undefined {
+  const value = dig(pull, ...path);
+  return typeof value === "string" ? value : undefined;
+}
+
 /** The pull request's head commit SHA — a new thread must anchor to a commit. */
 export async function headSha(
   context: GithubContext,
   doFetch: typeof fetch = fetch,
 ): Promise<string | undefined> {
-  const url =
-    `${API}/repos/${context.owner}/${context.repo}/pulls/${context.pull}`;
-  const response = await doFetch(url, {
-    headers: githubHeaders(context.token),
-  });
-  await ensureOk(response, "GitHub");
-  const sha = dig(await response.json(), "head", "sha");
-  return typeof sha === "string" ? sha : undefined;
+  return pullField(await readPull(context, doFetch), "head", "sha");
 }
 
 /**
@@ -136,7 +149,7 @@ export async function openThread(
   body: string,
 ): Promise<ThreadPost> {
   const response = await doFetch(
-    `${API}/repos/${context.owner}/${context.repo}/pulls/${context.pull}/comments`,
+    `${githubPullUrl(context)}/comments`,
     {
       method: "POST",
       headers: githubHeaders(context.token),
@@ -160,8 +173,7 @@ export async function replyToThread(
   body: string,
 ): Promise<ThreadPost> {
   const response = await doFetch(
-    `${API}/repos/${context.owner}/${context.repo}/pulls/${context.pull}` +
-      `/comments/${rootId}/replies`,
+    `${githubPullUrl(context)}/comments/${rootId}/replies`,
     {
       method: "POST",
       headers: githubHeaders(context.token),

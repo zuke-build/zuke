@@ -29,11 +29,11 @@
 import { dig } from "../json.ts";
 import type { GithubContext } from "./github.ts";
 import {
-  getGithubJson,
   GITHUB_API as API,
   githubHeaders,
+  githubPullUrl,
 } from "./github_api.ts";
-import { graphql, headSha } from "./github_threads.ts";
+import { graphql, pullField, readPull } from "./github_threads.ts";
 import {
   type HostComment,
   ownAuthor,
@@ -117,16 +117,6 @@ function toDecision(item: unknown): Decision | undefined {
   };
 }
 
-/** The REST URL of the pull request's repository. */
-function repoUrl(context: GithubContext): string {
-  return `${API}/repos/${context.owner}/${context.repo}`;
-}
-
-/** The REST URL of the pull request itself. */
-function pullUrl(context: GithubContext): string {
-  return `${repoUrl(context)}/pulls/${context.pull}`;
-}
-
 /**
  * The login the token authenticates as, or `undefined`. GraphQL's `viewer`
  * answers for an App installation token and the Actions token, where REST's
@@ -169,7 +159,7 @@ async function ownDecisions(
 ): Promise<Decision[]> {
   const marked: Decision[] = [];
   await paginateLinked(
-    `${pullUrl(context)}/reviews?per_page=100`,
+    `${githubPullUrl(context)}/reviews?per_page=100`,
     githubHeaders(context.token),
     "GitHub",
     doFetch,
@@ -187,30 +177,21 @@ async function ownDecisions(
 }
 
 /**
- * Whether the rules on the pull request's base branch dismiss stale approvals
- * when new commits are pushed: a ruleset's `pull_request` rule with
- * `dismiss_stale_reviews_on_push`. Classic branch protection is not readable
- * without admin rights, so it does not count. Any failure answers `false`.
+ * Whether the rules on `base` dismiss stale approvals when new commits are
+ * pushed: a ruleset's `pull_request` rule with `dismiss_stale_reviews_on_push`.
+ * Classic branch protection is not readable without admin rights, so it does
+ * not count. Any failure answers `false`.
  */
 async function dismissesStaleOnPush(
   context: GithubContext,
+  base: string,
   doFetch: typeof fetch,
 ): Promise<boolean> {
   try {
-    const base = dig(
-      await getGithubJson(
-        pullUrl(context),
-        context.token,
-        doFetch,
-      ),
-      "base",
-      "ref",
-    );
-    if (typeof base !== "string" || base === "") return false;
     let dismisses = false;
     await paginateLinked(
-      `${repoUrl(context)}/rules/branches/${encodeURIComponent(base)}` +
-        `?per_page=100`,
+      `${API}/repos/${context.owner}/${context.repo}/rules/branches/` +
+        `${encodeURIComponent(base)}?per_page=100`,
       githubHeaders(context.token),
       "GitHub",
       doFetch,
@@ -237,7 +218,7 @@ async function send(
   doFetch: typeof fetch,
 ): Promise<boolean> {
   const response = await doFetch(
-    `${pullUrl(context)}/reviews${suffix}`,
+    `${githubPullUrl(context)}/reviews${suffix}`,
     {
       method,
       headers: githubHeaders(context.token),
@@ -281,9 +262,14 @@ function dismiss(
 
 /** The GitHub {@link PullReviews} of one pull request. */
 export function githubPullReviews(context: GithubContext): PullReviews {
+  /** The base branch the last {@link head} read, beside its head commit. */
+  let base: string | undefined;
   const head = async (doFetch: typeof fetch) => {
+    base = undefined;
     try {
-      return await headSha(context, doFetch);
+      const pull = await readPull(context, doFetch);
+      base = pullField(pull, "base", "ref");
+      return pullField(pull, "head", "sha");
     } catch {
       return undefined;
     }
@@ -314,7 +300,9 @@ export function githubPullReviews(context: GithubContext): PullReviews {
   };
   return {
     head,
-    dismissesStale: (doFetch) => dismissesStaleOnPush(context, doFetch),
+    dismissesStale: async (doFetch) =>
+      base !== undefined && base !== "" &&
+      await dismissesStaleOnPush(context, base, doFetch),
     approve: (sha, body, doFetch) =>
       decide(
         "APPROVE",

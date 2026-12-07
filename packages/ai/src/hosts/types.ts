@@ -341,7 +341,9 @@ export interface PullReviews {
    * pushed to the pull request — `false` when it does not or cannot tell. An
    * approval is only safe to give where it does: the reviewer withdraws its
    * own on its next run, but a push whose run never reaches the reviewer
-   * would leave it standing for commits no review saw.
+   * would leave it standing for commits no review saw. It asks about the
+   * base branch that the last {@link head} read, so it is `false` before
+   * any head has been read.
    */
   dismissesStale(doFetch: typeof fetch): Promise<boolean>;
 }

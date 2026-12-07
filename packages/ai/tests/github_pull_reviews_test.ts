@@ -348,31 +348,55 @@ const prRule = (stale: boolean) => ({
   parameters: { dismiss_stale_reviews_on_push: stale },
 });
 
-test("dismissesStale reads the base branch's pull-request rule", async () => {
+/** `dismissesStale` on a fresh host, after the head read it depends on. */
+async function staleAfterHead(doFetch: typeof fetch): Promise<boolean> {
   const reviews = githubPullReviews(CONTEXT);
+  await reviews.head(doFetch);
+  return await reviews.dismissesStale(doFetch);
+}
+
+test("dismissesStale reads the base branch's pull-request rule", async () => {
   const on = github({
     base: "release/1",
     rules: [{ type: "deletion" }, prRule(true)],
   });
-  assertEquals(await reviews.dismissesStale(on.fetch), true);
+  assertEquals(await staleAfterHead(on.fetch), true);
   for (const rules of [[prRule(false)], [{ type: "deletion" }], []]) {
-    assertEquals(
-      await reviews.dismissesStale(github({ rules }).fetch),
-      false,
-    );
+    assertEquals(await staleAfterHead(github({ rules }).fetch), false);
   }
 });
 
-test("dismissesStale answers false when the rules or the base cannot be read", async () => {
+test("dismissesStale takes the base from the head read, reading the pull request once", async () => {
+  const on = github({ rules: [prRule(true)] });
+  const pulls: string[] = [];
+  const counting: typeof fetch = (input, init) => {
+    if (String(input) === PULL) pulls.push(String(input));
+    return on.fetch(input, init);
+  };
   const reviews = githubPullReviews(CONTEXT);
+  // Before any head read there is no base to ask about, and nothing is sent.
+  assertEquals(await reviews.dismissesStale(counting), false);
+  assertEquals(pulls.length, 0);
+  assertEquals(await reviews.head(counting), A);
+  assertEquals(await reviews.dismissesStale(counting), true);
+  assertEquals(pulls.length, 1);
+});
+
+test("dismissesStale answers false when the rules or the base cannot be read", async () => {
   // No rules endpoint: classic branch protection, or a token that may not read.
-  assertEquals(await reviews.dismissesStale(github().fetch), false);
+  assertEquals(await staleAfterHead(github().fetch), false);
   const failing: typeof fetch = () =>
     Promise.resolve(new Response("{}", { status: 500 }));
-  assertEquals(await reviews.dismissesStale(failing), false);
+  assertEquals(await staleAfterHead(failing), false);
   const noBase: typeof fetch = () =>
     Promise.resolve(new Response(JSON.stringify({ head: { sha: A } })));
-  assertEquals(await reviews.dismissesStale(noBase), false);
+  assertEquals(await staleAfterHead(noBase), false);
+  // A head read that fails forgets the base an earlier one read.
+  const on = github({ rules: [prRule(true)] });
+  const reviews = githubPullReviews(CONTEXT);
+  await reviews.head(on.fetch);
+  await reviews.head(failing);
+  assertEquals(await reviews.dismissesStale(on.fetch), false);
 });
 
 test("a viewer lookup whose request throws still withdraws through the bot fallback", async () => {

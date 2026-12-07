@@ -12,6 +12,13 @@
 /** The GitHub REST API origin. */
 export const GITHUB_API = "https://api.github.com";
 
+/** The REST URL of pull request `pull` in `owner`/`repo`. */
+export function githubPullUrl(
+  where: { owner: string; repo: string; pull: number },
+): string {
+  return `${GITHUB_API}/repos/${where.owner}/${where.repo}/pulls/${where.pull}`;
+}
+
 /** The request headers for a GitHub REST call. */
 export function githubHeaders(token: string): Record<string, string> {
   return {
