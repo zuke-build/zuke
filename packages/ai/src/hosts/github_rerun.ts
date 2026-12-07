@@ -113,6 +113,39 @@ async function recordRerun(output: string | undefined): Promise<void> {
 }
 
 /**
+ * Ask GitHub to re-run pull request `pull`'s own review, answering whether it
+ * accepted. Every failure, a thrown one included, answers `false`.
+ */
+async function requestRerun(
+  repo: string,
+  workflow: string,
+  pull: number,
+  token: string,
+  doFetch: typeof fetch,
+): Promise<boolean> {
+  try {
+    const pr = await getGithubJson(
+      `${API}/repos/${repo}/pulls/${pull}`,
+      token,
+      doFetch,
+    );
+    const sha = dig(pr, "head", "sha");
+    if (dig(pr, "head", "repo", "full_name") !== repo) return false;
+    if (typeof sha !== "string" || !COMMIT_SHA.test(sha)) return false;
+    const id = await ownRun(repo, workflow, pull, sha, token, doFetch);
+    if (id === undefined) return false;
+    const response = await doFetch(
+      `${API}/repos/${repo}/actions/runs/${id}/rerun`,
+      { method: "POST", headers: githubHeaders(token) },
+    );
+    await response.body?.cancel();
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The re-run for a comment-started run: `undefined` when the run was not
  * started for a pull request or {@link REVIEW_RERUN_ENV} is not `true`,
  * otherwise a function that re-runs the pull request's own review with
@@ -122,6 +155,9 @@ async function recordRerun(output: string | undefined): Promise<void> {
  * cannot find, a workflow ref it cannot read, or any API failure: the job then
  * reviews the pull request itself. The head repository and commit are read
  * from GitHub's record of the pull request, never from the comment.
+ * Once GitHub has accepted, a failure to write the step output **throws**:
+ * the re-run is already under way, and answering `false` would have the job
+ * review the pull request too, posting a second assessment.
  */
 export function rerunGithubReview(
   env: EnvReader,
@@ -135,27 +171,10 @@ export function rerunGithubReview(
     if (!REPO_SLUG.test(repo) || workflow === undefined || token === "") {
       return false;
     }
-    try {
-      const pr = await getGithubJson(
-        `${API}/repos/${repo}/pulls/${pull}`,
-        token,
-        doFetch,
-      );
-      const sha = dig(pr, "head", "sha");
-      if (dig(pr, "head", "repo", "full_name") !== repo) return false;
-      if (typeof sha !== "string" || !COMMIT_SHA.test(sha)) return false;
-      const id = await ownRun(repo, workflow, pull, sha, token, doFetch);
-      if (id === undefined) return false;
-      const response = await doFetch(
-        `${API}/repos/${repo}/actions/runs/${id}/rerun`,
-        { method: "POST", headers: githubHeaders(token) },
-      );
-      await response.body?.cancel();
-      if (!response.ok) return false;
-      await recordRerun(env("GITHUB_OUTPUT"));
-      return true;
-    } catch {
+    if (!(await requestRerun(repo, workflow, pull, token, doFetch))) {
       return false;
     }
+    await recordRerun(env("GITHUB_OUTPUT"));
+    return true;
   };
 }

@@ -14,7 +14,7 @@
 
 import { FileTasks } from "@zuke/core";
 import { test } from "../../../tests/_testing.ts";
-import { assertEquals } from "../../../tests/_assert.ts";
+import { assertEquals, assertRejects } from "../../../tests/_assert.ts";
 import { withTemp } from "../../../tests/_temp.ts";
 import {
   rerunGithubReview,
@@ -199,6 +199,18 @@ test("rerun: an accepted re-run adds rerun=true to the step's outputs", async ()
     const refused = fakeGithub({ runs: [run(7, REPO, [62])], rerun: 500 });
     assertEquals(await rerun(refused, { GITHUB_OUTPUT: output }), false);
     assertEquals(await FileTasks.readText(output), "earlier=1\nrerun=true\n");
+  });
+});
+
+test("rerun: an accepted re-run whose output cannot be written throws, never answers false", async () => {
+  await withTemp(async (dir) => {
+    const github = fakeGithub({ runs: [run(7, REPO, [62])] });
+    // A directory where the output file should be: the write fails.
+    await FileTasks.createDirectory(`${dir}/output`);
+    await assertRejects(() =>
+      rerun(github, { GITHUB_OUTPUT: `${dir}/output` })
+    );
+    assertEquals(github.calls.at(-1), `POST ${API}/actions/runs/7/rerun`);
   });
 });
 
