@@ -15,8 +15,8 @@
  * Only reviews that are the token's own **and** open with a
  * {@link pullReviewMarker} are read as the reviewer's. The marker alone could
  * be planted, and so could a review by another bot, so authorship is the very
- * login the token authenticates as — not the "any bot" rule comments use,
- * since a decision is what a merge rule counts. Only when that login cannot be read
+ * login the token authenticates as — not the "any bot" rule comments use, since
+ * a decision is what a merge rule counts. Only when that login cannot be read
  * does withdrawing fall back to every bot's marked approvals: dismissing an
  * approval that is not ours is the safe way to err. Lifting a request for
  * changes never falls back: that one errs the unsafe way.
