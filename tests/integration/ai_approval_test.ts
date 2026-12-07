@@ -8,7 +8,8 @@
  * any finding is open (and that the next clean run turns it into an approval),
  * withdraws an approval left on an older commit, never decides on a diff it
  * cannot pin to a commit, approves only where the base branch dismisses
- * stale approvals, reads only the App's own decisions, and refuses
+ * stale approvals, never approves a run whose gate tripped with no finding
+ * listed, reads only the App's own decisions, and refuses
  * `.approve()` without `.comment()`.
  */
 
@@ -265,6 +266,26 @@ test(".approve() without .comment() fails the review, naming the fix", async () 
   assertEquals(code, 1);
   assertStringIncludes(output, "call .comment()");
   assertEquals(github.reviews, []);
+});
+
+test("a gate that trips with no finding listed fails the run, approves nothing and withdraws the head's approval", async () => {
+  // A high score with an empty findings list: nothing open, yet the gate trips.
+  const risky = claude({ score: 9, severity: "high", findings: [] });
+  const github = fakeGithub(
+    [risky, CLEAN],
+    [{
+      id: 1,
+      state: "APPROVED",
+      commit_id: HEAD,
+      body: "<!-- zuke-ai-decision:APPROVE -->\nearlier",
+      user: { login: "zuke-build[bot]", type: "Bot" },
+    }],
+  );
+  const gated = (r: Reviewer) =>
+    r.comment().approve().failWhen((g) => g.scoreAbove(5));
+  const { code } = await review(github, gated, (r) => r.comment().approve());
+  assertEquals(code, 1);
+  assertEquals(states(github.reviews), ["DISMISSED@c"]);
 });
 
 test("a base branch that keeps stale approvals gets no approval, however clean", async () => {

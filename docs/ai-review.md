@@ -671,13 +671,13 @@ security = securityReviewer((r) =>
 );
 ```
 
-| The run                                                                         | Decision                                                            |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| every reviewer reviewed the whole diff of the head and left nothing open        | **approve** the head                                                |
-| any finding is still open, gating or not                                        | withdraw the approval; **request changes** with `.requestChanges()` |
-| a finding a person closed, a member that skipped, a truncation, a file left out | withdraw the approval; request nothing                              |
-| the head moved on since the checkout                                            | withdraw approvals of older commits; the newer run decides          |
-| no reviewer reviewed anything (no key, a refused command)                       | leave the pull request as it is                                     |
+| The run                                                                                         | Decision                                                            |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| every reviewer reviewed the whole diff of the head and left nothing open                        | **approve** the head                                                |
+| any finding is still open, gating or not                                                        | withdraw the approval; **request changes** with `.requestChanges()` |
+| a finding a person closed, a member that skipped, a truncation, a file left out, a tripped gate | withdraw the approval; request nothing                              |
+| the head moved on since the checkout                                                            | withdraw approvals of older commits; the newer run decides          |
+| no reviewer reviewed anything (no key, a refused command)                                       | leave the pull request as it is                                     |
 
 - **The run decides, not one reviewer.** In a
   [panel](#one-comment-for-a-runs-reviewers) (reviewers attached together to one

@@ -84,6 +84,19 @@ test("decide: a finding a person closed blocks the approval but requests nothing
   );
 });
 
+test("decide: a review whose gate tripped never approves, even with no finding open", () => {
+  // The gate judges score and severity, so it can fail a review that lists
+  // no finding at all.
+  assertEquals(decide([clean(), { ...clean(), tripped: true }], at(A)), {
+    kind: "none",
+  });
+  assertEquals(decide([{ ...clean(), tripped: false }], at(A)), {
+    kind: "approve",
+    head: A,
+    base: "main",
+  });
+});
+
 test("decide: a head that moved past the reviewed commit decides nothing", () => {
   assertEquals(decide([clean(A), clean(B)], at(B)), { kind: "moved", head: B });
   assertEquals(

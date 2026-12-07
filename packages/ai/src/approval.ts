@@ -65,6 +65,12 @@ export interface ReviewFacts {
    * file left out by the include and exclude globs.
    */
   complete?: boolean;
+  /**
+   * Whether the review's gate tripped. The gate judges the model's score and
+   * severity, not its findings list, so a review can fail with no finding
+   * open; a failed review never approves.
+   */
+  tripped?: boolean;
 }
 
 /** What a run decides for the pull request. */
@@ -83,8 +89,8 @@ export type PullDecision =
  * one per member for a panel, with a member that never reported counted as
  * `{}` — against `now`, the pull request's head now. Any open finding on
  * the head requests changes; an approval needs every reviewer to have
- * reviewed the whole diff of the head and left nothing open or closed by a
- * person.
+ * reviewed the whole diff of the head, left nothing open or closed by a
+ * person, and passed its gate.
  */
 export function decide(
   facts: readonly ReviewFacts[],
@@ -104,7 +110,7 @@ export function decide(
   if (findings > 0) return { kind: "changes", head: current, findings };
   const clean = facts.every((fact) =>
     fact.head === current && fact.findings === 0 && fact.closed === 0 &&
-    fact.complete === true
+    fact.complete === true && fact.tripped !== true
   );
   return clean
     ? { kind: "approve", head: current, base: now.base }

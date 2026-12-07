@@ -2705,6 +2705,7 @@ export class Reviewer implements Validation {
       ...dismissed.map((entry) => entry.finding.id ?? entry.finding.title),
     ]).size;
     facts.complete = complete;
+    facts.tripped = gate.tripped;
     if (gate.tripped) {
       throw new AiReviewError(
         `${this.name} of "${context.target}" failed: ${gate.reason}. ${assessment.summary}`,
