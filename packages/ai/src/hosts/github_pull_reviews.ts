@@ -147,18 +147,25 @@ function bySelf(decision: Decision, self: string): boolean {
   return author === self || (bot && author === `${self}[bot]`);
 }
 
+/** The marked reviews on a pull request, and who the token is. */
+interface MarkedDecisions {
+  /** Reviews that open with a {@link pullReviewMarker}, oldest first. */
+  marked: Decision[];
+  /**
+   * The login the token authenticates as, or `undefined` when it cannot be
+   * read; each caller decides what an unknown login means for it.
+   */
+  self: string | undefined;
+}
+
 /**
- * The token's own decisions on the pull request, oldest first: reviews that
- * open with a {@link pullReviewMarker} and were submitted by the login the
- * token authenticates as. When that login cannot be read, `unknown` decides:
- * `"none"` reads no review as ours, `"bots"` every bot's — the shared
- * {@link ownAuthor} rule, for withdrawing, where overreaching is safe.
+ * The marked reviews on the pull request and the token's login. The login is
+ * only looked up when there is a marked review to judge.
  */
-async function ownDecisions(
+async function markedDecisions(
   context: GithubContext,
   doFetch: typeof fetch,
-  unknown: "none" | "bots",
-): Promise<Decision[]> {
+): Promise<MarkedDecisions> {
   const marked: Decision[] = [];
   await paginateLinked(
     `${githubPullUrl(context)}/reviews?per_page=100`,
@@ -170,12 +177,8 @@ async function ownDecisions(
       if (decision !== undefined) marked.push(decision);
     },
   );
-  if (marked.length === 0) return marked;
-  const self = await viewerLogin(context, doFetch);
-  if (self !== undefined) return marked.filter((d) => bySelf(d, self));
-  return unknown === "bots"
-    ? marked.filter((d) => ownAuthor(d.comment, undefined))
-    : [];
+  if (marked.length === 0) return { marked, self: undefined };
+  return { marked, self: await viewerLogin(context, doFetch) };
 }
 
 /** Why an approval could outlive its commit here, and the setting to fix it. */
@@ -298,7 +301,12 @@ export function githubPullReviews(context: GithubContext): PullReviews {
     if (now === undefined) return "refused";
     if (now.sha !== sha) return "moved";
     try {
-      const latest = (await ownDecisions(context, doFetch, "none")).at(-1);
+      const { marked, self } = await markedDecisions(context, doFetch);
+      // An unknown login reads no review as ours: a decision another account
+      // left must never stand in for the one this run would submit.
+      const latest = self === undefined
+        ? undefined
+        : marked.filter((d) => bySelf(d, self)).at(-1);
       if (latest !== undefined && done(latest)) return "posted";
       return await submit(context, event, sha, body, doFetch)
         ? "posted"
@@ -339,7 +347,14 @@ export function githubPullReviews(context: GithubContext): PullReviews {
     async withdraw(message, doFetch, keep) {
       let withdrawn = 0;
       try {
-        for (const decision of await ownDecisions(context, doFetch, "bots")) {
+        const { marked, self } = await markedDecisions(context, doFetch);
+        // An unknown login falls back to every bot's marked reviews, the
+        // shared {@link ownAuthor} rule: dismissing an approval that is not
+        // ours is the safe way to err.
+        const ours = self === undefined
+          ? marked.filter((d) => ownAuthor(d.comment, undefined))
+          : marked.filter((d) => bySelf(d, self));
+        for (const decision of ours) {
           if (decision.state !== "APPROVED" || decision.commit === keep) {
             continue;
           }
