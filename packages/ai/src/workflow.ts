@@ -75,6 +75,45 @@ const DEFAULT_PATHS: Record<CiProvider, string> = {
 const CALLERS_STEP_ID = "callers";
 
 /**
+ * The id of the job that checks the commenter and re-runs the pull request's
+ * own review, generated when the command can re-run it. It alone holds
+ * `actions: write`.
+ */
+const PREFLIGHT_JOB_ID = "commandPreflight";
+
+/** The preflight job's output saying the commenter may start a review. */
+const ALLOWED_OUTPUT = "allowed";
+
+/**
+ * What differs from one GitHub job of the review workflow to the next, as
+ * {@link AiReviewWorkflow} builds them.
+ */
+interface GithubJobShape {
+  /** The job's id, which `needs:` and `needs.<id>.outputs` name. */
+  id: string;
+  /** The job's name in the run. */
+  name: string;
+  /** The `if:` expression, without the `${{ }}` around it. */
+  gate: string;
+  /** The steps after the prelude. */
+  steps: CiJob["steps"];
+  /** Whether the job posts on the pull request: `pull-requests: write`. */
+  comments: boolean;
+  /**
+   * The concurrency group the jobs that read and write the review's state
+   * share: where the pull request's number is in the event, and whether a
+   * newer run cancels this job. Unset keeps the job out of the group.
+   */
+  group?: { pull: string; cancelInProgress: boolean };
+  /** Whether the job may re-run a workflow run: `actions: write`. */
+  actionsWrite?: boolean;
+  /** The jobs this one runs after. */
+  needs?: string[];
+  /** The values this job hands the jobs that need it. */
+  outputs?: Record<string, string>;
+}
+
+/**
  * The Docker image the GitLab and Bitbucket jobs run in: the official Node
  * image, at the Node major the `./zuke` launchers pin, so a Node build runs on
  * the Node already there. A Deno or Python project's launcher bootstraps its
@@ -203,16 +242,21 @@ export class ReviewCommandSettings {
   }
 
   /**
-   * Pass these repository secrets to the command job's review step as env vars
-   * — the build's parameters, whose env names the workflow reads off them, or
-   * plain names. Only the command job receives them; the `pull_request` job is
-   * unchanged. Secrets both jobs should hold go on
+   * Pass these repository secrets to the command's review step as env vars —
+   * the build's parameters, whose env names the workflow reads off them, or
+   * plain names. Only the command's review job receives them; the
+   * `pull_request` job is unchanged. Secrets both jobs should hold go on
    * {@link AiReviewWorkflowSpec.secrets} instead.
    *
    * A command that adds a secret the `pull_request` job lacks reviews in its
-   * own job on every pull request. Only when every secret it names is also on
-   * the `pull_request` job does it re-run that job's review and grant
-   * `actions: write`: the re-run would otherwise drop what the secret enables.
+   * own job on every pull request, and that job holds no `actions: write`.
+   * Only when every secret it names is also on the `pull_request` job does it
+   * re-run that job's review: the re-run would otherwise drop what the secret
+   * enables. Then the commenter check and the re-run get a job of their own,
+   * `commandPreflight`, the only one granted `actions: write`, and it holds
+   * the workflow token alone, none of these secrets. GitHub grants
+   * permissions per job, so the review job that holds them, `commandReview`,
+   * runs after it without that scope.
    */
   secrets(...secrets: ReviewSecret[]): this {
     this.secrets_.push(...secrets);
@@ -311,15 +355,17 @@ export interface AiReviewWorkflowSpec {
   /**
    * Repository secrets every review step receives as env vars of the same
    * name, beyond the reviewers' own keys and the host token — on the
-   * pull-request job and, with a {@link command}, the command job alike. The
-   * case for it is a GitHub App the build mints its `.commentToken(...)`
-   * from: the Actions token may post a review and reply in its threads, but
+   * pull-request job and, with a {@link command}, the command's review job
+   * alike. The command's preflight job, which checks the commenter and is the
+   * only job granted `actions: write`, never receives them. The case for it
+   * is a GitHub App the build mints its `.commentToken(...)` from: the
+   * Actions token may post a review and reply in its threads, but
    * GitHub refuses it the mutation that **resolves** a thread, so a review
    * that closes the threads it answers needs the App's token on the job that
    * answers most of them, the pull-request job. Name secrets here only for a
    * repository whose pull-request job you would hand them to: it executes the
    * pull request's own build, so everyone who can push a branch can read what
-   * it holds. Secrets for the command job alone go on
+   * it holds. Secrets for the command's review job alone go on
    * {@link ReviewCommandSettings.secrets}.
    *
    * Each is the build's parameter — its env name is read off it, so a rename
@@ -658,25 +704,26 @@ class AiReviewWorkflow extends CiFile {
 
   /**
    * One GitHub job of this workflow: the prelude core renders, a job-level
-   * timeout and concurrency group, the `if:` that gates it, and
-   * `pull-requests: write` when the reviewers comment — the two jobs differ
-   * only in their gate, their steps, and where the pull request's number is
-   * in the event.
+   * timeout, the concurrency group the jobs that read and write the review's
+   * state share, the `if:` that gates it, and only the write scopes it uses:
+   * `pull-requests: write` when it posts, `actions: write` when it re-runs a
+   * run. The jobs differ only in their {@link GithubJobShape}.
    */
-  #githubJob(
-    id: string,
-    name: string,
-    gate: string,
-    steps: CiJob["steps"],
-    comments: boolean,
-    pull: string,
-    cancelInProgress: boolean,
-    actionsWrite = false,
-  ): CiJob {
+  #githubJob(shape: GithubJobShape): CiJob {
+    const {
+      id,
+      name,
+      gate,
+      steps,
+      comments,
+      group,
+      actionsWrite = false,
+    } = shape;
     return {
       id,
       name,
       runsOn: "ubuntu-latest",
+      ...(shape.needs !== undefined ? { needs: shape.needs } : {}),
       if: `\${{ ${gate} }}`,
       // One run per pull request, shared by every job of this workflow and
       // declared on the job, not the workflow. Keyed on the pull request
@@ -698,10 +745,14 @@ class AiReviewWorkflow extends CiFile {
       // reply or command run reads the same threads on the new head — while
       // a reply or command run queues behind whatever is running and starts
       // from the state it posted.
-      concurrency: {
-        group: `ai-review-\${{ github.workflow }}-\${{ ${pull} }}`,
-        cancelInProgress,
-      },
+      ...(group !== undefined
+        ? {
+          concurrency: {
+            group: `ai-review-\${{ github.workflow }}-\${{ ${group.pull} }}`,
+            cancelInProgress: group.cancelInProgress,
+          },
+        }
+        : {}),
       // The write scope sits on the job that posts, not on the workflow: with
       // two jobs, a workflow-level write is broader than either needs, and
       // zizmor's excessive-permissions audit says so.
@@ -714,6 +765,7 @@ class AiReviewWorkflow extends CiFile {
           },
         }
         : {}),
+      ...(shape.outputs !== undefined ? { outputs: shape.outputs } : {}),
       timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
       // Declared rather than built here, so the prelude is whatever core
       // renders for one — today a single `zuke-build/zuke` step that hardens
@@ -745,9 +797,9 @@ class AiReviewWorkflow extends CiFile {
   }
 
   /**
-   * The gate of the command job. Every clause reads metadata GitHub asserts,
-   * never the comment's text beyond its prefix: the comment is on a pull
-   * request, its author is a human account, and the body starts with the
+   * The gate of the command's first job. Every clause reads metadata GitHub
+   * asserts, never the comment's text beyond its prefix: the comment is on a
+   * pull request, its author is a human account, and the body starts with the
    * command. The bot check is what stops the review's own comments, posted
    * with an app token (which, unlike `GITHUB_TOKEN`, does trigger workflows),
    * from starting another run. Who may start one is decided by the reviewers
@@ -764,6 +816,128 @@ class AiReviewWorkflow extends CiFile {
       "github.event.comment.user.type != 'Bot'",
       starts.length === 1 ? starts[0] : `(${starts.join(" || ")})`,
     ].join(" && ");
+  }
+
+  /**
+   * The step that decides who may start a review, before anything holds a
+   * secret: the build's own preflight phase (the reviewers' `preflight`, see
+   * `callers.ts`) runs with the job's `GITHUB_TOKEN` and the caller alone, and
+   * executes no target. A refusal answers 😕 and fails this step only:
+   * `continue-on-error` keeps a stranger's command from turning the run red,
+   * and the review, the one with the keys, never starts. `rerun` turns on the
+   * re-run of the pull request's own review (`hosts/github_rerun.ts`). The
+   * logic is the build's, in code: the workflow only calls `./zuke`.
+   */
+  static #preflightStep(
+    target: string,
+    caller: Record<string, string>,
+    rerun: boolean,
+  ): NonNullable<CiJob["steps"]>[number] {
+    return {
+      id: CALLERS_STEP_ID,
+      name: "Check the commenter may start a review",
+      run: `./zuke ${target} --preflight`,
+      continueOnError: true,
+      env: {
+        GITHUB_TOKEN: githubRef("GITHUB_TOKEN"),
+        ...caller,
+        ...(rerun ? { [REVIEW_RERUN_ENV]: "true" } : {}),
+      },
+    };
+  }
+
+  /** The step that reviews on command, with the reviewers' secrets. */
+  static #commandReviewStep(
+    target: string,
+    env: Record<string, string>,
+    when?: string,
+  ): NonNullable<CiJob["steps"]>[number] {
+    return {
+      name: "AI review with Zuke",
+      ...(when !== undefined ? { if: when } : {}),
+      run: `./zuke ${target}`,
+      env,
+    };
+  }
+
+  /**
+   * The command flow when it cannot re-run the pull request's own review: one
+   * job that checks the commenter, then reviews. Nothing in it re-runs a
+   * workflow, so it holds no `actions: write`.
+   */
+  #commandJob(
+    texts: readonly string[],
+    target: string,
+    caller: Record<string, string>,
+    env: Record<string, string>,
+  ): CiJob {
+    const comments = reviewerEnv(this.#spec.reviewers).commentEnabled;
+    return this.#githubJob({
+      id: "commandReview",
+      name: "AI review on command",
+      gate: AiReviewWorkflow.#commandGate(texts),
+      steps: [
+        AiReviewWorkflow.#preflightStep(target, caller, false),
+        AiReviewWorkflow.#commandReviewStep(
+          target,
+          env,
+          `steps.${CALLERS_STEP_ID}.outcome == 'success'`,
+        ),
+      ],
+      comments,
+      group: { pull: "github.event.issue.number", cancelInProgress: false },
+    });
+  }
+
+  /**
+   * The command flow when it can re-run the pull request's own review: two
+   * jobs, because GitHub grants permissions per job, not per step. The
+   * preflight job alone holds `actions: write`, which the re-run needs, and
+   * it holds no secret but `GITHUB_TOKEN`; the review job holds the
+   * reviewers' secrets and no `actions` scope, so neither the reviewer process
+   * nor anything it loads can re-run, cancel or dispatch a workflow.
+   *
+   * For a same-repository pull request the preflight re-runs the pull
+   * request's own review, which puts the verdict on the check the pull
+   * request shows, and hands back `rerun=true` so the review job does not
+   * review it twice. A fork's pull request is never re-run, so the review job
+   * reviews it. The preflight job stays out of the concurrency group: it
+   * reads and writes none of the review's state, and the re-run's own job,
+   * which cancels what is in flight in that group, must not cancel it.
+   */
+  #rerunJobs(
+    texts: readonly string[],
+    target: string,
+    caller: Record<string, string>,
+    env: Record<string, string>,
+  ): CiJob[] {
+    const comments = reviewerEnv(this.#spec.reviewers).commentEnabled;
+    const step = `steps.${CALLERS_STEP_ID}`;
+    const needs = `needs.${PREFLIGHT_JOB_ID}.outputs`;
+    return [
+      this.#githubJob({
+        id: PREFLIGHT_JOB_ID,
+        name: "AI review on command: check and re-run",
+        gate: AiReviewWorkflow.#commandGate(texts),
+        steps: [AiReviewWorkflow.#preflightStep(target, caller, true)],
+        comments,
+        actionsWrite: true,
+        outputs: {
+          [ALLOWED_OUTPUT]: `\${{ ${step}.outcome == 'success' }}`,
+          [RERUN_OUTPUT]: `\${{ ${step}.outputs.${RERUN_OUTPUT} }}`,
+        },
+      }),
+      this.#githubJob({
+        id: "commandReview",
+        name: "AI review on command",
+        needs: [PREFLIGHT_JOB_ID],
+        gate:
+          `${needs}.${ALLOWED_OUTPUT} == 'true' && ${needs}.${RERUN_OUTPUT} != 'true'`,
+        steps: [AiReviewWorkflow.#commandReviewStep(target, env)],
+        comments,
+        group: { pull: "github.event.issue.number", cancelInProgress: false },
+      }),
+    ];
   }
 
   /**
@@ -801,15 +975,17 @@ class AiReviewWorkflow extends CiFile {
         env: reviewEnv,
       },
     ];
-    const review = this.#githubJob(
-      "review",
-      "AI review",
-      `github.event_name == 'pull_request' && ${SAME_REPO}`,
-      reviewSteps,
-      reviewers.commentEnabled,
-      "github.event.pull_request.number",
-      true,
-    );
+    const review = this.#githubJob({
+      id: "review",
+      name: "AI review",
+      gate: `github.event_name == 'pull_request' && ${SAME_REPO}`,
+      steps: reviewSteps,
+      comments: reviewers.commentEnabled,
+      group: {
+        pull: "github.event.pull_request.number",
+        cancelInProgress: true,
+      },
+    });
     const jobs = [review];
     const command = resolveCommand(
       this.#spec.command,
@@ -840,49 +1016,11 @@ class AiReviewWorkflow extends CiFile {
       // review applies. So the re-run is only generated when the push job
       // holds every secret the command adds.
       const canRerun = command.secrets.every((name) => name in env);
-      const reviewWhen = canRerun
-        ? `steps.${CALLERS_STEP_ID}.outcome == 'success' && steps.${CALLERS_STEP_ID}.outputs.${RERUN_OUTPUT} != 'true'`
-        : `steps.${CALLERS_STEP_ID}.outcome == 'success'`;
-      jobs.push(this.#githubJob(
-        "commandReview",
-        "AI review on command",
-        AiReviewWorkflow.#commandGate(command.texts),
-        [
-          // Who may start a review is decided before anything holds a
-          // secret: the build's own preflight phase (the reviewers'
-          // `preflight`, see `callers.ts`) runs with the job's GITHUB_TOKEN
-          // alone and executes no target. A refusal answers 😕 and fails
-          // this step only — `continue-on-error` keeps a stranger's command
-          // from turning the run red — and the review step, the one with the
-          // keys, never starts. For a same-repository pull request the same
-          // preflight re-runs the pull request's own review, which puts the
-          // verdict on the check the pull request shows, and sets the step's
-          // `rerun` output so this job does not review it twice (see
-          // `hosts/github_rerun.ts`). The logic is the build's, in code: the
-          // workflow only calls `./zuke`.
-          {
-            id: CALLERS_STEP_ID,
-            name: "Check the commenter may start a review",
-            run: `./zuke ${target} --preflight`,
-            continueOnError: true,
-            env: {
-              GITHUB_TOKEN: githubRef("GITHUB_TOKEN"),
-              ...caller,
-              ...(canRerun ? { [REVIEW_RERUN_ENV]: "true" } : {}),
-            },
-          },
-          {
-            name: "AI review with Zuke",
-            if: reviewWhen,
-            run: `./zuke ${target}`,
-            env: commandEnv,
-          },
-        ],
-        reviewers.commentEnabled,
-        "github.event.issue.number",
-        false,
-        canRerun,
-      ));
+      jobs.push(
+        ...(canRerun
+          ? this.#rerunJobs(command.texts, target, caller, commandEnv)
+          : [this.#commandJob(command.texts, target, caller, commandEnv)]),
+      );
     }
     return {
       name: this.#spec.name ?? DEFAULT_NAME,
