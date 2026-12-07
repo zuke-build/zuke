@@ -42,10 +42,15 @@ import {
   buildPrompt,
   buildVerifyPrompt,
 } from "./prompt.ts";
-import { callProvider, DEFAULT_MODELS, resolveKey } from "./provider.ts";
+import {
+  type CallOptions,
+  callProvider,
+  DEFAULT_MODELS,
+  resolveKey,
+} from "./provider.ts";
 import type { CliInstaller, ToolRunner } from "./claude_code.ts";
 import { FallbackSettings, resolveFallback } from "./fallback.ts";
-import { resolveRoute, StickyRoute } from "./route.ts";
+import { resolveRoute, type ReviewRoute, StickyRoute } from "./route.ts";
 import { type BudgetExhausted, cachedCall, type CachedResult } from "./call.ts";
 import { emptyAssessment, parseAssessment } from "./assessment.ts";
 import {
@@ -1202,14 +1207,7 @@ export class Reviewer implements Validation {
       prompts.system,
       prompts.user,
       {
-        effort: this.#effort,
-        fetch: this.#fetch,
-        retry: call.retry,
-        ...(call.fallback !== undefined ? { fallback: call.fallback } : {}),
-        ...(this.#runTool !== undefined ? { runTool: this.#runTool } : {}),
-        ...(this.#installCli !== undefined
-          ? { installCli: this.#installCli }
-          : {}),
+        ...this.#callOptions(call),
         schema: {
           json: verdictsJsonSchema(allowed),
           gemini: verdictsGeminiSchema(allowed),
@@ -1223,6 +1221,24 @@ export class Reviewer implements Validation {
     );
     if (result.fallback !== undefined) routes.fellBack(result.fallback);
     return parseVerdicts(result.text, allowed);
+  }
+
+  /**
+   * The options every provider call of a review shares: where it falls back,
+   * its retries, and the seams. One place, so the assessment and the verdict
+   * calls cannot drift apart in how they reach the model.
+   */
+  #callOptions(route: ReviewRoute): CallOptions {
+    return {
+      effort: this.#effort,
+      fetch: this.#fetch,
+      retry: route.retry,
+      ...(route.fallback !== undefined ? { fallback: route.fallback } : {}),
+      ...(this.#runTool !== undefined ? { runTool: this.#runTool } : {}),
+      ...(this.#installCli !== undefined
+        ? { installCli: this.#installCli }
+        : {}),
+    };
   }
 
   /**
@@ -1752,25 +1768,17 @@ export class Reviewer implements Validation {
     // reuses the prior response instead of paying for another call.
     let call: CachedResult<Assessment> | BudgetExhausted;
     try {
+      const route = routes.current;
       call = await cachedCall({
-        provider,
-        key,
-        model,
+        provider: route.provider,
+        key: route.key,
+        model: route.model,
         system,
         user,
         parse: parseAssessment,
         cache: this.#cache,
         budget: this.#budget,
-        effort: this.#effort,
-        fetch: this.#fetch,
-        retry,
-        ...(routing.fallback !== undefined
-          ? { fallback: routing.fallback }
-          : {}),
-        ...(this.#runTool !== undefined ? { runTool: this.#runTool } : {}),
-        ...(this.#installCli !== undefined
-          ? { installCli: this.#installCli }
-          : {}),
+        ...this.#callOptions(route),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
