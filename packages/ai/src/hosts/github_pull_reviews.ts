@@ -45,8 +45,11 @@ import {
   type PullReviews,
 } from "./types.ts";
 
-/** The decision a review records, as GitHub's review `event` names it. */
-type DecisionEvent = "APPROVE" | "REQUEST_CHANGES";
+/** The decisions a review records, as GitHub's review `event` names them. */
+const EVENTS = ["APPROVE", "REQUEST_CHANGES"] as const;
+
+/** The decision a review records, as {@link EVENTS} lists them. */
+type DecisionEvent = typeof EVENTS[number];
 
 /**
  * The hidden marker a decision's body opens with, naming the decision — so a
@@ -58,7 +61,7 @@ export function pullReviewMarker(event: DecisionEvent): string {
 
 /** The decision the marker opening `body` names, or `undefined`. */
 function markedEvent(body: string): DecisionEvent | undefined {
-  for (const event of ["APPROVE", "REQUEST_CHANGES"] as const) {
+  for (const event of EVENTS) {
     if (body.startsWith(`${pullReviewMarker(event)}\n`)) return event;
   }
   return undefined;
