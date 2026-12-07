@@ -414,3 +414,17 @@ test("the Commands panel is collapsed, names the mention, and appears only when 
   });
   assertEquals(without.includes("<summary>Commands</summary>"), false);
 });
+
+test("toMarkdown: a decision that did not go through is shown under the heading, escaped", () => {
+  const md = toMarkdown("sec", "deploy", ASSESSMENT, undefined, {
+    decision: "did not approve: a | b",
+  });
+  assertStringIncludes(
+    md,
+    "## 🔎 sec — `deploy`\n\n⚠️ **Review decision:** did not approve: a \\| b",
+  );
+  assertEquals(
+    toMarkdown("sec", "deploy", ASSESSMENT).includes("Review decision"),
+    false,
+  );
+});

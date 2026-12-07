@@ -712,8 +712,8 @@ security = securityReviewer((r) =>
   the reviewer approves only when the base branch's ruleset has **Dismiss stale
   pull request approvals when new commits are pushed** on, and GitHub itself
   withdraws every approval on a push. Without it, the reviewer withdraws its
-  approvals and warns. Classic branch protection is not readable with the App's
-  token, so use a ruleset.
+  approvals and says so. Classic branch protection is not readable with the
+  App's token, so use a ruleset.
 - **Only its own decisions.** Reviews are read as the reviewer's only when they
   open with its marker and were submitted by the login the token authenticates
   as, so another bot's marked review neither stands in for its decision nor
@@ -722,14 +722,19 @@ security = securityReviewer((r) =>
   latest decision, so a clean run's approval replaces an earlier request for
   changes. A run with nothing open that cannot approve dismisses its own request
   instead, so the pull request is not left showing changes requested for
-  findings that are gone, and prints why it did not approve. Nothing is
+  findings that are gone, and says why it did not approve. Nothing is
   resubmitted while the decision stands. A request for changes that a maintainer
   dismisses stays dismissed on that commit; the next push gets a fresh one if
   findings remain.
-- **Best-effort.** A host that refuses a decision gets a console warning. The
-  review never fails because of it. GitHub refuses both decisions on the
-  author's own pull request, so a pull request the App opened is never approved
-  by the App.
+- **Says why in the comment.** Whenever the decision does not go as the review
+  would have it (no approval, a withdrawn one, a request the host refused), the
+  review comment shows a **Review decision** line under the verdict with the
+  reason, as well as the job log. The decision is made before the comment is
+  posted, so the line is on the comment the run posts.
+- **Best-effort.** A host that refuses a decision gets that line and a console
+  warning. The review never fails because of it. GitHub refuses both decisions
+  on the author's own pull request, so a pull request the App opened is never
+  approved by the App.
 - **Needs `.comment()`**, and fails the review without it. Only GitHub supports
   it for now; on other hosts it warns once and does nothing.
 

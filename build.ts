@@ -1453,7 +1453,7 @@ class ZukeBuild extends Build {
       // merge and diffs it against the base it was merged onto, and nothing
       // from this checkout — the default branch — is reviewed.
       .diff((d) => d.base(EnvTasks.get("ZUKE_REVIEW_BASE") ?? "origin/master"))
-      .maxDiffTokens(20000)
+      .maxDiffTokens(60000)
       // Deeper review: judge against this file's documented conventions (read
       // from the diff base, so a PR can't rewrite the rules it's judged by),
       // see the changed files whole rather than as bare hunks, and
@@ -1719,7 +1719,7 @@ class ZukeBuild extends Build {
           "(`StateHost`, `EnvReader`, an injected `fetch`) exists.",
       )
       .diff((d) => d.base(EnvTasks.get("ZUKE_REVIEW_BASE") ?? "origin/master"))
-      .maxDiffTokens(20000)
+      .maxDiffTokens(60000)
       // Same conventions document and discussion loop as the security review —
       // refuted quality findings stay dismissed instead of looping, too. The
       // verify pass proved itself on the v2 PR: the security reviewer (which

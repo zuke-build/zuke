@@ -510,8 +510,8 @@ export class Reviewer implements Validation {
    * while that commit is still the head; approvals on older commits are
    * withdrawn as each run starts. A literal `.diff((d) => d.text(...))` never
    * decides. Needs `.comment()`. GitHub only for now; elsewhere it warns and
-   * does nothing. Best-effort: a host refusing a decision warns, never fails
-   * the review.
+   * does nothing. Best-effort: a decision that does not go through is never a
+   * failed review; the review comment says why, under its verdict.
    */
   approve(configure?: Configure<ApprovalSettings>): this {
     const settings = new ApprovalSettings();
@@ -1572,10 +1572,24 @@ export class Reviewer implements Validation {
     const facts: ReviewFacts = {};
     if (seat === undefined) {
       const scope: StaleScope = {};
+      // Decided before the report is posted, so its comment can say why a
+      // decision did not go through; a review that never got that far is
+      // decided here, once it has ended.
+      let decided = false;
+      const decideNow = () => {
+        decided = true;
+        return this.#settleDecision(scope, [facts], [this.name]);
+      };
       try {
-        return await this.#validate(context, undefined, facts, scope);
+        return await this.#validate(
+          context,
+          undefined,
+          facts,
+          scope,
+          decideNow,
+        );
       } finally {
-        await this.#settleDecision(scope, [facts], [this.name]);
+        if (!decided) await this.#settleDecision(scope, [facts], [this.name]);
       }
     }
     const { panel } = seat;
@@ -1598,6 +1612,14 @@ export class Reviewer implements Validation {
     await this.#carryState(seat, context.redact);
     if (!seat.last) return;
     closePanel(panel);
+    // Before the comment, so the comment can say why a decision did not go
+    // through; a request for changes points at the comment posted next.
+    panel.decision = await this.#settleDecision(
+      panel,
+      panel.members.map((name) => panel.facts.get(name) ?? {}),
+      panel.members,
+      panel.approval,
+    );
     let posting: { error: unknown } | undefined;
     try {
       if (panel.sections.size > 0) {
@@ -1610,13 +1632,6 @@ export class Reviewer implements Validation {
     } catch (error) {
       posting = { error };
     }
-    // After the comment, so the decision's "see its comment" finds it.
-    await this.#settleDecision(
-      panel,
-      panel.members.map((name) => panel.facts.get(name) ?? {}),
-      panel.members,
-      panel.approval,
-    );
     // The members' failures outrank anything posting raised: a gate that
     // tripped fails the target with its own reason.
     const failure = panel.failure();
@@ -1669,18 +1684,20 @@ export class Reviewer implements Validation {
   /**
    * Submit the run's decision on the pull request from every reviewer's
    * `facts` — see {@link approve}. Does nothing unless `settings` (this
-   * reviewer's own, or its panel's) asks for it; never throws.
+   * reviewer's own, or its panel's) asks for it; never throws. Answers why
+   * the decision did not go as the review would have it, for the comment, or
+   * `undefined` when it did.
    */
   async #settleDecision(
     scope: StaleScope,
     facts: readonly ReviewFacts[],
     names: readonly string[],
     settings: ApprovalSettings | undefined = this.#approval,
-  ): Promise<void> {
-    if (settings === undefined || !this.#speaks) return;
+  ): Promise<string | undefined> {
+    if (settings === undefined || !this.#speaks) return undefined;
     try {
       const reviews = await this.#pullReviews();
-      if (reviews === undefined) return;
+      if (reviews === undefined) return undefined;
       const doFetch = this.#fetch ?? fetch;
       // Cleared here too, so a panel whose only approving member is not the
       // last still clears before it decides — once per scope either way.
@@ -1693,12 +1710,13 @@ export class Reviewer implements Validation {
         doFetch,
       );
       if (problem !== undefined) console.warn(`[${this.name}] ${problem}`);
+      return problem;
     } catch (error) {
-      console.warn(
-        `[${this.name}] could not submit its review decision: ${
-          messageOf(error)
-        }`,
-      );
+      const problem = `could not submit its review decision: ${
+        messageOf(error)
+      }`;
+      console.warn(`[${this.name}] ${problem}`);
+      return problem;
     }
   }
 
@@ -1763,6 +1781,7 @@ export class Reviewer implements Validation {
     seat: PanelSeat | undefined,
     facts: ReviewFacts,
     scope: StaleScope,
+    decideNow?: () => Promise<string | undefined>,
   ): Promise<void> {
     const provider = this.#provider;
     if (provider === undefined) {
@@ -1787,7 +1806,7 @@ export class Reviewer implements Validation {
     let outcome: ReviewOutcome = "failed";
     let unreviewed = false;
     try {
-      outcome = await this.#review(context, provider, seat, facts);
+      outcome = await this.#review(context, provider, seat, facts, decideNow);
     } finally {
       unreviewed = await finish(outcome);
     }
@@ -1807,6 +1826,7 @@ export class Reviewer implements Validation {
     primary: Provider,
     seat: PanelSeat | undefined,
     facts: ReviewFacts,
+    decideNow?: () => Promise<string | undefined>,
   ): Promise<ReviewOutcome> {
     const routing = resolveRoute(
       {
@@ -2657,6 +2677,29 @@ export class Reviewer implements Validation {
       );
     await this.#reactOnReplies(replies);
     const gate = gateTrips(assessment, this.#gate);
+    facts.findings = assessment.findings.length;
+    // Every finding a maintainer accepted on this pull request, in any round:
+    // the ones recorded before (this reviewer's and its peers') and this
+    // round's. A finding accepted last round is not reported again, so this
+    // round's alone would let the next run approve around it. A finding
+    // dismissed on a rebuttal is resolved, like a fixed one, and not counted.
+    facts.accepted = new Set([
+      ...[...dismissedKnown.values()]
+        .filter((prior) => prior.status === "accepted")
+        .map((prior) => prior.id),
+      // Keyed by id alone, as the stored records are: an accepted finding is
+      // matched by its id, so this round's always carry one.
+      ...dismissed.flatMap((entry) =>
+        entry.accepted === true && entry.finding.id !== undefined
+          ? [entry.finding.id]
+          : []
+      ),
+    ]);
+    facts.complete = complete;
+    facts.tripped = gate.tripped;
+    // A reviewer alone decides now, so its comment can say why a decision
+    // did not go through; a panel decides once every member has reported.
+    const decision = await decideNow?.();
     await this.#report(
       assessment,
       context.target,
@@ -2683,6 +2726,7 @@ export class Reviewer implements Validation {
           }
           : {}),
         discussion: discussion !== undefined,
+        ...(decision !== undefined ? { decision } : {}),
         ...(discussion !== undefined && mention !== undefined
           ? {
             commands: {
@@ -2696,26 +2740,6 @@ export class Reviewer implements Validation {
       commentExtra,
       gate.tripped,
     );
-    facts.findings = assessment.findings.length;
-    // Every finding a maintainer accepted on this pull request, in any round:
-    // the ones recorded before (this reviewer's and its peers') and this
-    // round's. A finding accepted last round is not reported again, so this
-    // round's alone would let the next run approve around it. A finding
-    // dismissed on a rebuttal is resolved, like a fixed one, and not counted.
-    facts.accepted = new Set([
-      ...[...dismissedKnown.values()]
-        .filter((prior) => prior.status === "accepted")
-        .map((prior) => prior.id),
-      // Keyed by id alone, as the stored records are: an accepted finding is
-      // matched by its id, so this round's always carry one.
-      ...dismissed.flatMap((entry) =>
-        entry.accepted === true && entry.finding.id !== undefined
-          ? [entry.finding.id]
-          : []
-      ),
-    ]);
-    facts.complete = complete;
-    facts.tripped = gate.tripped;
     if (gate.tripped) {
       throw new AiReviewError(
         `${this.name} of "${context.target}" failed: ${gate.reason}. ${assessment.summary}`,

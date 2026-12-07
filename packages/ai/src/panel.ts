@@ -27,7 +27,7 @@
 import type { ApprovalSettings, ReviewFacts, StaleScope } from "./approval.ts";
 import { AiReviewError } from "./errors.ts";
 import { cell, html } from "./markdown.ts";
-import { location, severityLabel } from "./report.ts";
+import { decisionLine, location, severityLabel } from "./report.ts";
 import { rank } from "./severity.ts";
 import type { AssessmentFinding, AssessmentType, Severity } from "./types.ts";
 
@@ -104,6 +104,11 @@ export class Panel implements StaleScope {
    * request changes is on when any member asks for it.
    */
   approval?: ApprovalSettings;
+  /**
+   * Why the run's review decision did not go as the review would have it,
+   * once it has been made — shown in the panel's comment.
+   */
+  decision?: string;
   /** The members' one withdrawal of stale approvals, once it has started. */
   stale?: Promise<void>;
 
@@ -332,6 +337,7 @@ export function renderPanel(panel: Panel, target: string): string {
     "",
     overall(panel),
     "",
+    ...(panel.decision === undefined ? [] : [decisionLine(panel.decision), ""]),
     ...verdictTable(panel),
     "",
     ...findingsTable(panel),

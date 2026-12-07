@@ -90,6 +90,8 @@ function fakeGithub(
   } = options;
   let served = 0;
   let head = HEAD;
+  /** The bodies of the comments the reviewers posted or updated. */
+  const posted: string[] = [];
   const impl: typeof fetch = (
     input: string | URL | Request,
     init?: RequestInit,
@@ -145,6 +147,9 @@ function fakeGithub(
     if (url.startsWith(`${ISSUE}/comments`) && method === "GET") {
       return Promise.resolve(new Response(JSON.stringify(comments)));
     }
+    if (url.includes("/comments") && method !== "GET") {
+      posted.push(String(JSON.parse(String(init?.body)).body));
+    }
     if (url.startsWith("https://api.github.com/")) {
       return Promise.resolve(
         new Response(method === "GET" ? "[]" : JSON.stringify({ id: 0 })),
@@ -153,7 +158,7 @@ function fakeGithub(
     const next = responses[Math.min(served++, responses.length - 1)];
     return Promise.resolve(new Response(next));
   };
-  return { fetch: impl, reviews };
+  return { fetch: impl, reviews, posted };
 }
 
 const MERGE = "e".repeat(40);
@@ -177,22 +182,27 @@ function git(argv: string[]): Promise<string> {
   return Promise.resolve("");
 }
 
-/** Run a build of two reviewers, configured by `setup`, against `github`. */
+/**
+ * Run a build of two reviewers, configured by `setup` and `second`, against
+ * `github` — or of the first alone when `second` is `null`.
+ */
 async function review(
   github: ReturnType<typeof fakeGithub>,
   setup: (r: Reviewer) => Reviewer = (r) =>
     r.comment().approve((a) => a.requestChanges()),
-  second: (r: Reviewer) => Reviewer = setup,
+  second: ((r: Reviewer) => Reviewer) | null = setup,
 ): Promise<{ code: number; output: string }> {
-  class Pipeline extends Build {
-    security = securityReviewer((r) =>
+  const security = () =>
+    securityReviewer((r) =>
       setup(
         r.provider("claude").apiKey("k").reactions(false).exec(git)
           .fetch(github.fetch),
       )
     );
+  class Pair extends Build {
+    security = security();
     general = genericReviewer((r) =>
-      second(
+      (second ?? setup)(
         r.provider("claude").apiKey("k").reactions(false).exec(git)
           .fetch(github.fetch),
       )
@@ -201,6 +211,13 @@ async function review(
       .validateBefore(this.security, this.general)
       .executes(() => Promise.resolve());
   }
+  class Alone extends Build {
+    security = security();
+    deploy = target()
+      .validateBefore(this.security)
+      .executes(() => Promise.resolve());
+  }
+  const Pipeline = second === null ? Alone : Pair;
   let result = { code: -1, output: "" };
   await withEnv(
     {
@@ -432,6 +449,11 @@ test("a finding a maintainer accepted holds the approval, lifts the old request,
     output,
     "did not approve: a maintainer accepted 1 finding, so a person approves",
   );
+  // The comment says so too, not only the job log.
+  assertStringIncludes(
+    github.posted.join("\n"),
+    "⚠️ **Review decision:** did not approve: a maintainer accepted 1 finding",
+  );
 });
 
 test("a clean run that cannot approve still lifts the App's old request for changes", async () => {
@@ -477,4 +499,28 @@ test("branch rules GitHub fails to answer for get no approval, and the warning s
     output,
     "did not approve: could not read the base branch's rules",
   );
+});
+
+test("a reviewer alone puts why it did not approve in its own comment", async () => {
+  const github = fakeGithub([CLEAN], [], { stale: false });
+  const { code } = await review(
+    github,
+    (r) => r.comment().approve(),
+    null,
+  );
+  assertEquals(code, 0);
+  assertEquals(github.reviews, []);
+  assertEquals(github.posted.length, 1);
+  assertStringIncludes(
+    github.posted[0],
+    "⚠️ **Review decision:** did not approve: the base branch's rules do not " +
+      "dismiss stale approvals",
+  );
+});
+
+test("a decision that goes through adds nothing to the comment", async () => {
+  const github = fakeGithub([CLEAN, CLEAN]);
+  assertEquals((await review(github)).code, 0);
+  assertEquals(states(github.reviews), ["APPROVED@c"]);
+  assertEquals(github.posted.join("\n").includes("Review decision"), false);
 });

@@ -617,3 +617,22 @@ test("state that cannot be carried is a fresh start, not a failed run", async ()
   assertEquals(github.comments.length, 1);
   assertEquals(stateNames(github.comments[0].body), []);
 });
+
+test("renderPanel: a decision that did not go through is shown under the verdict", () => {
+  const panel = new Panel(["a"]);
+  panel.sections.set("a", {
+    name: "a",
+    badge: "🧹",
+    verdict: "passed",
+    findings: [],
+    report: "clean",
+  });
+  assertEquals(renderPanel(panel, "t").includes("Review decision"), false);
+  panel.decision = "did not approve: the review did not see the whole diff";
+  const rendered = renderPanel(panel, "t");
+  assertStringIncludes(
+    rendered,
+    "✅ **Passed** — no findings.\n\n⚠️ **Review decision:** did not approve: " +
+      "the review did not see the whole diff",
+  );
+});

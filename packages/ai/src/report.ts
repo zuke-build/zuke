@@ -134,6 +134,20 @@ export interface ReportExtras {
    * as "nothing matched".
    */
   notes?: string[];
+  /**
+   * Why the review decision `.approve()` asks for did not go as the review
+   * would have it — no approval, a withdrawn one, a request that did not
+   * land. Shown under the heading, so it is not left to the job log.
+   */
+  decision?: string;
+}
+
+/**
+ * The line a comment shows when the review decision did not go as the review
+ * would have it, `problem` saying why.
+ */
+export function decisionLine(problem: string): string {
+  return `⚠️ **Review decision:** ${cell(problem)}`;
 }
 
 /** What the Commands panel lists. */
@@ -263,7 +277,10 @@ export function toMarkdown(
   usage?: Usage,
   extras: ReportExtras = {},
 ): string {
-  return `## 🔎 ${name} — \`${target}\`\n\n` +
+  const decision = extras.decision === undefined
+    ? ""
+    : `${decisionLine(extras.decision)}\n\n`;
+  return `## 🔎 ${name} — \`${target}\`\n\n${decision}` +
     reportBody(assessment, usage, extras);
 }
 

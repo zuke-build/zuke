@@ -945,8 +945,8 @@ class Reviewer implements Validation
     while that commit is still the head; approvals on older commits are
     withdrawn as each run starts. A literal `.diff((d) => d.text(...))` never
     decides. Needs `.comment()`. GitHub only for now; elsewhere it warns and
-    does nothing. Best-effort: a host refusing a decision warns, never fails
-    the review.
+    does nothing. Best-effort: a decision that does not go through is never a
+    failed review; the review comment says why, under its verdict.
   badge(emoji: string): this
     The emoji that marks this reviewer's findings — in the combined comment
     the reviewers of one target share (see {@link comment}), and on the review
