@@ -22,6 +22,8 @@ function recorder(
   options: { head?: string; post?: PullReviewPost; stale?: boolean } = {},
 ) {
   const log: string[] = [];
+  /** Each withdrawal's message, in order. */
+  const messages: string[] = [];
   const reviews: PullReviews = {
     dismissesStale: () => Promise.resolve(options.stale ?? true),
     head: () => Promise.resolve(options.head ?? A),
@@ -33,12 +35,13 @@ function recorder(
       log.push(`changes ${sha} ${body.includes("2 open findings")}`);
       return Promise.resolve(options.post ?? "posted");
     },
-    withdraw(_message, _doFetch, keep) {
+    withdraw(message, _doFetch, keep) {
+      messages.push(message);
       log.push(`withdraw keep=${keep ?? "-"}`);
       return Promise.resolve(0);
     },
   };
-  return { reviews, log };
+  return { reviews, log, messages };
 }
 
 /** Facts of a whole, clean review of `head`. */
@@ -131,6 +134,7 @@ test("settle: an approval that did not land withdraws the rest, keeping the curr
     "did not approve: the pull request has new commits since the review",
   );
   assertEquals(moved.log, [`approve ${A}`, `withdraw keep=${B}`]);
+  assertStringIncludes(moved.messages[0], "New commits since");
   const refused = recorder({ post: "refused" });
   assertEquals(
     await settle(
@@ -142,6 +146,8 @@ test("settle: an approval that did not land withdraws the rest, keeping the curr
     ),
     "could not approve the pull request (the host refused)",
   );
+  // A refusal means this run's approval does not stand: the review backs none.
+  assertStringIncludes(refused.messages[0], "did not pass clean");
 });
 
 test("settle: findings withdraw the approval, and request changes only when asked", async () => {
@@ -208,7 +214,7 @@ test("settle: an undecided run withdraws the approval and requests nothing", asy
 });
 
 test("settle: a moved head keeps the head's own approval, and says why", async () => {
-  const { reviews, log } = recorder();
+  const { reviews, log, messages } = recorder();
   assertEquals(
     await settle(
       { kind: "moved", head: B },
@@ -220,6 +226,8 @@ test("settle: a moved head keeps the head's own approval, and says why", async (
     "made no decision: the pull request has new commits since the review",
   );
   assertEquals(log, [`withdraw keep=${B}`]);
+  // New commits, not a failed review, are why they go.
+  assertStringIncludes(messages[0], "New commits since");
 });
 
 test("settle: an idle run touches nothing", async () => {

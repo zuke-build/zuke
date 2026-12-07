@@ -170,8 +170,9 @@ export async function settle(
       return undefined;
     case "moved":
       // Only what stands for an older commit goes: the head's own approval,
-      // if any, is a newer run's.
-      await reviews.withdraw(UNBACKED, doFetch, decision.head);
+      // if any, is a newer run's. They go because of the new commits, not
+      // because a review failed.
+      await reviews.withdraw(STALE, doFetch, decision.head);
       return "made no decision: the pull request has new commits since the " +
         "review";
     case "approve": {
@@ -189,7 +190,11 @@ export async function settle(
         doFetch,
       );
       if (posted === "posted") return undefined;
-      await reviews.withdraw(UNBACKED, doFetch, await reviews.head(doFetch));
+      await reviews.withdraw(
+        posted === "moved" ? STALE : UNBACKED,
+        doFetch,
+        await reviews.head(doFetch),
+      );
       return posted === "moved"
         ? "did not approve: the pull request has new commits since the review"
         : "could not approve the pull request (the host refused)";
