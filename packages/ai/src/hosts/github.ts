@@ -17,6 +17,7 @@ import {
 } from "../callers.ts";
 import { parsePullNumber, REVIEW_PR_ENV } from "../diff.ts";
 import { dig } from "../json.ts";
+import { GITHUB_API as API, githubHeaders } from "./github_api.ts";
 import {
   githubReactions,
   githubReplyReactions,
@@ -38,9 +39,6 @@ import {
   readEnv,
   type ReviewHost,
 } from "./types.ts";
-
-/** The GitHub REST API origin. */
-const API = "https://api.github.com";
 
 /** Everything needed to comment on a pull request. */
 export interface GithubContext {
@@ -164,17 +162,6 @@ export function resolveGithubContext(
     owner: repo.slice(0, slash),
     repo: repo.slice(slash + 1),
     pull,
-  };
-}
-
-/** The request headers for a GitHub REST call. */
-export function githubHeaders(token: string): Record<string, string> {
-  return {
-    "authorization": `Bearer ${token}`,
-    "accept": "application/vnd.github+json",
-    "x-github-api-version": "2022-11-28",
-    "content-type": "application/json",
-    "user-agent": "zuke-ai",
   };
 }
 

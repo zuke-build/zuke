@@ -17,7 +17,11 @@
 import { FileTasks } from "@zuke/core";
 import { parsePullNumber, REVIEW_PR_ENV } from "../diff.ts";
 import { dig } from "../json.ts";
-import { githubHeaders } from "./github.ts";
+import {
+  getGithubJson,
+  GITHUB_API as API,
+  githubHeaders,
+} from "./github_api.ts";
 import type { EnvReader } from "./types.ts";
 
 /**
@@ -32,9 +36,6 @@ export const REVIEW_RERUN_ENV = "ZUKE_REVIEW_RERUN";
  * skips on: the re-run is the review.
  */
 export const RERUN_OUTPUT = "rerun";
-
-/** The GitHub REST API origin. */
-const API = "https://api.github.com";
 
 /** An `owner/name` repository slug, as GitHub spells one. */
 const REPO_SLUG = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -60,20 +61,6 @@ export function workflowFileOf(
   return WORKFLOW_FILE.test(file) ? file : undefined;
 }
 
-/** GET `url` as JSON, or `undefined` for any failure. */
-async function getJson(
-  url: string,
-  token: string,
-  doFetch: typeof fetch,
-): Promise<unknown> {
-  const response = await doFetch(url, { headers: githubHeaders(token) });
-  if (!response.ok) {
-    await response.body?.cancel();
-    return undefined;
-  }
-  return await response.json();
-}
-
 /**
  * The id of the `pull_request` run to re-run: the first completed run of
  * `workflow` for commit `sha` whose own head repository is `repo` and that
@@ -88,7 +75,7 @@ async function ownRun(
   token: string,
   doFetch: typeof fetch,
 ): Promise<number | undefined> {
-  const listing = await getJson(
+  const listing = await getGithubJson(
     `${API}/repos/${repo}/actions/workflows/${workflow}/runs` +
       `?event=pull_request&status=completed&head_sha=${sha}&per_page=100`,
     token,
@@ -149,7 +136,7 @@ export function rerunGithubReview(
       return false;
     }
     try {
-      const pr = await getJson(
+      const pr = await getGithubJson(
         `${API}/repos/${repo}/pulls/${pull}`,
         token,
         doFetch,

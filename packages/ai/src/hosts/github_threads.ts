@@ -20,12 +20,8 @@
  */
 
 import { dig } from "../json.ts";
-import {
-  type GithubContext,
-  githubHeaders,
-  selfLogin,
-  withPushAccess,
-} from "./github.ts";
+import { GITHUB_API as API, githubHeaders } from "./github_api.ts";
+import { type GithubContext, selfLogin, withPushAccess } from "./github.ts";
 import {
   ensureOk,
   type HostComment,
@@ -36,9 +32,6 @@ import {
   type ThreadPost,
   type ThreadResolution,
 } from "./types.ts";
-
-/** The GitHub REST API origin. */
-const API = "https://api.github.com";
 
 /** The GitHub GraphQL endpoint — used only to resolve and unresolve threads. */
 const GRAPHQL = "https://api.github.com/graphql";

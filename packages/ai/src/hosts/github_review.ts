@@ -14,11 +14,9 @@
  * @module
  */
 
-import { type GithubContext, githubHeaders } from "./github.ts";
+import type { GithubContext } from "./github.ts";
+import { GITHUB_API as API, githubHeaders } from "./github_api.ts";
 import { headSha, listReviewComments } from "./github_threads.ts";
-
-/** The GitHub REST API origin. */
-const API = "https://api.github.com";
 
 /** One inline suggestion anchored to a line range on the PR's new file. */
 export interface Suggestion {
