@@ -804,28 +804,29 @@ reviewers' secrets and no `actions` scope.
    dependencies and the Claude Code CLI, runs in `commandReview`, whose workflow
    token has no `actions` scope. A secret that is itself a credential, such as a
    GitHub App's private key, still carries whatever the App's installations
-   grant; give the review an App without Actions rights to close that too. The preflight reads the pull request's head
-   repository from GitHub's own record of the pull request, never from the
-   comment. For a same-repository pull request it looks up this workflow's
-   `pull_request` run for the pull request's current head commit, completed and
-   with this repository as its own head repository, so a fork's run that shares
-   the commit is never picked, and asks GitHub to re-run it; the run must also
-   list this pull request, so another pull request's run from the same branch is
-   never picked. That re-run is the review: it reads the threads, adjudicates
-   rebuttals, applies `accept` commands, posts one assessment, and sets the `AI
-   review` check the pull request shows, so a passing verdict turns a red check
-   green with no push and no manual re-run. A re-run executes nothing a push by
-   the branch's author had not already executed with the same secrets. Only once
-   GitHub accepted it does the preflight set the step's `rerun=true` output and
-   react 👍 on the command comment; any failure leaves the output unset. The
-   preflight job hands `commandReview` two outputs, `allowed` (step 1 passed)
-   and `rerun`. The generator turns the re-run on (`ZUKE_REVIEW_RERUN`), and
-   generates the preflight job with `actions: write`, only when every secret the
-   command adds with `.secrets(...)` is also on the `pull_request` job, because
-   the re-run runs that job: a secret given to the command alone, such as App
-   credentials that let it resolve threads, would be missing from the re-run.
-   Such a command keeps both steps in one job, with no `actions: write`, and
-   reviews there, as step 2 describes, on every pull request.
+   grant; give the review an App without Actions rights to close that too. The
+   preflight reads the pull request's head repository from GitHub's own record
+   of the pull request, never from the comment. For a same-repository pull
+   request it looks up this workflow's `pull_request` run for the pull request's
+   current head commit, completed and with this repository as its own head
+   repository, so a fork's run that shares the commit is never picked, and asks
+   GitHub to re-run it; the run must also list this pull request, so another
+   pull request's run from the same branch is never picked. That re-run is the
+   review: it reads the threads, adjudicates rebuttals, applies `accept`
+   commands, posts one assessment, and sets the `AI review` check the pull
+   request shows, so a passing verdict turns a red check green with no push and
+   no manual re-run. A re-run executes nothing a push by the branch's author had
+   not already executed with the same secrets. Only once GitHub accepted it does
+   the preflight set the step's `rerun=true` output and react 👍 on the command
+   comment; any failure leaves the output unset. The preflight job hands
+   `commandReview` two outputs, `allowed` (step 1 passed) and `rerun`. The
+   generator turns the re-run on (`ZUKE_REVIEW_RERUN`), and generates the
+   preflight job with `actions: write`, only when every secret the command adds
+   with `.secrets(...)` is also on the `pull_request` job, because the re-run
+   runs that job: a secret given to the command alone, such as App credentials
+   that let it resolve threads, would be missing from the re-run. Such a command
+   keeps both steps in one job, with no `actions: write`, and reviews there, as
+   step 2 describes, on every pull request.
 2. **AI review with Zuke** runs only when step 1 passed and re-ran nothing
    (`allowed == 'true'` and `rerun != 'true'` from the preflight job): a fork's
    pull request (whose push job never ran and must not), a pull request with no

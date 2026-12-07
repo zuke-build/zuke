@@ -135,9 +135,9 @@ boundaries, and the design-principle arguments behind the list below:
   before any key is spent. The preflight also re-runs a same-repository pull
   request's own review, which needs `actions: write`; GitHub grants permissions
   per job, so it is the only job with that scope, and it holds the workflow
-  token alone. The workflow token of the jobs holding the reviewers' keys has
-  no `actions` scope; a key that is itself a credential, such as the App's
-  private key, carries whatever the App's installations grant.
+  token alone. The workflow token of the jobs holding the reviewers' keys has no
+  `actions` scope; a key that is itself a credential, such as the App's private
+  key, carries whatever the App's installations grant.
 
 ## Verifying a release
 

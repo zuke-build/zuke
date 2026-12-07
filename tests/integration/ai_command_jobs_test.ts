@@ -165,7 +165,8 @@ test("a command that can re-run splits into a preflight with actions: write and 
     assertEquals(review.needs, ["commandPreflight"]);
     for (const job of [preflight, review]) {
       assertEquals(job.concurrency, {
-        group: "ai-review-${{ github.workflow }}-${{ github.event.issue.number }}",
+        group:
+          "ai-review-${{ github.workflow }}-${{ github.event.issue.number }}",
         "cancel-in-progress": false,
       });
     }
