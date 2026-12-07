@@ -763,7 +763,10 @@ exposure exists whether or not `.approve()` is on. What `.approve()` changes is
 that the App's approval now merges. The generated workflow reviews only pull
 requests from the repository itself, not from forks, so this is everyone with
 push access. To keep a person in the loop, set **Required approvals** to 2: the
-App's approval then counts as one of them.
+App's approval then counts as one of them. Or keep 1, so the App's approval
+alone makes a pull request mergeable, and restrict who merges: tick **Restrict
+updates** in the ruleset and make the maintainers its only bypass actors, for
+pull requests only. A person then still signs off every merge.
 
 ## Token usage
 
