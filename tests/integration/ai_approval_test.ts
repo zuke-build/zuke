@@ -63,18 +63,28 @@ interface Review {
 /**
  * A fake GitHub: the pull request's head and its reviews, which POSTs add (as
  * the bot) and PUTs dismiss, on a base branch whose ruleset dismisses stale
- * approvals, for a token that GraphQL knows as the bot, with `comments` on
- * the conversation, and with `pushOnApprove` a push that lands as the
- * approval is posted. Any other GitHub call answers an empty listing or an id;
- * provider calls are answered from `responses` in order.
+ * approvals unless `stale` is false, for a token that GraphQL knows as the bot,
+ * with `comments` on the conversation, a push as the approval is posted with
+ * `pushOnApprove`, and a pull request that names no base branch with `noBase`.
+ * Any other GitHub call answers an empty listing or an id; provider calls are
+ * answered from `responses` in order.
  */
 function fakeGithub(
   responses: string[],
   reviews: Review[] = [],
-  stale = true,
-  comments: unknown[] = [],
-  pushOnApprove = false,
+  options: {
+    stale?: boolean;
+    comments?: unknown[];
+    pushOnApprove?: boolean;
+    noBase?: boolean;
+  } = {},
 ) {
+  const {
+    stale = true,
+    comments = [],
+    pushOnApprove = false,
+    noBase = false,
+  } = options;
   let served = 0;
   let head = HEAD;
   const impl: typeof fetch = (
@@ -86,7 +96,10 @@ function fakeGithub(
     if (url === PULL) {
       return Promise.resolve(
         new Response(
-          JSON.stringify({ head: { sha: head }, base: { ref: "master" } }),
+          JSON.stringify({
+            head: { sha: head },
+            ...(noBase ? {} : { base: { ref: "master" } }),
+          }),
         ),
       );
     }
@@ -315,7 +328,7 @@ test("a gate that trips with no finding listed fails the run, approves nothing a
 });
 
 test("a base branch that keeps stale approvals gets no approval, however clean", async () => {
-  const github = fakeGithub([CLEAN, CLEAN], [], false);
+  const github = fakeGithub([CLEAN, CLEAN], [], { stale: false });
   assertEquals((await review(github)).code, 0);
   assertEquals(github.reviews, []);
 });
@@ -385,8 +398,7 @@ test("a finding dismissed on a rebuttal is resolved: the clean run approves over
   const github = fakeGithub(
     [CLEAN, CLEAN],
     [{ ...STANDING }],
-    true,
-    [closedBy("dismissed")],
+    { comments: [closedBy("dismissed")] },
   );
   const { code } = await review(
     github,
@@ -401,8 +413,7 @@ test("a finding a maintainer accepted holds the approval, lifts the old request,
   const github = fakeGithub(
     [CLEAN, CLEAN],
     [{ ...STANDING }],
-    true,
-    [closedBy("accepted")],
+    { comments: [closedBy("accepted")] },
   );
   // The maintainer's decisions are read through the discussion.
   const { code, output } = await review(
@@ -420,7 +431,9 @@ test("a finding a maintainer accepted holds the approval, lifts the old request,
 test("a clean run that cannot approve still lifts the App's old request for changes", async () => {
   // The base branch keeps stale approvals, so nothing is approved; but no
   // finding is open, so the request no longer stands either.
-  const github = fakeGithub([CLEAN, CLEAN], [{ ...STANDING }], false);
+  const github = fakeGithub([CLEAN, CLEAN], [{ ...STANDING }], {
+    stale: false,
+  });
   const { code, output } = await review(github);
   assertEquals(code, 0);
   assertEquals(states(github.reviews), ["DISMISSED@d"]);
@@ -428,12 +441,23 @@ test("a clean run that cannot approve still lifts the App's old request for chan
 });
 
 test("an approval a push overtook is withdrawn, since the push already dismissed stale ones", async () => {
-  const github = fakeGithub([CLEAN, CLEAN], [], true, [], true);
+  const github = fakeGithub([CLEAN, CLEAN], [], { pushOnApprove: true });
   const { code, output } = await review(github);
   assertEquals(code, 0);
   assertEquals(states(github.reviews), ["DISMISSED@c"]);
   assertStringIncludes(
     output,
     "withdrew the approval: the pull request has new commits",
+  );
+});
+
+test("a base branch that cannot be read gets no approval, and the warning says so", async () => {
+  const github = fakeGithub([CLEAN, CLEAN], [], { noBase: true });
+  const { code, output } = await review(github);
+  assertEquals(code, 0);
+  assertEquals(github.reviews, []);
+  assertStringIncludes(
+    output,
+    "did not approve: could not read the pull request's base branch",
   );
 });

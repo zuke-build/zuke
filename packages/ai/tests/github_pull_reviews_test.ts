@@ -402,13 +402,19 @@ test("staleApprovalRisk names the risk when the rules or the base cannot be read
   const failing: typeof fetch = () =>
     Promise.resolve(new Response("{}", { status: 500 }));
   assertEquals(await safe("main", failing), false);
-  // No base to ask about: nothing is sent, and the risk stands.
+  // No base to ask about: nothing is sent, and the risk stands, blaming the
+  // unread base rather than rules that may well be set.
   const unsent: string[] = [];
   const recording: typeof fetch = (input) => {
     unsent.push(String(input));
     return Promise.reject(new Error("unused"));
   };
-  assertEquals(await safe("", recording), false);
+  const risk = await githubPullReviews(CONTEXT).staleApprovalRisk(
+    "",
+    recording,
+  );
+  assertStringIncludes(risk ?? "", "could not read the pull request's base");
+  assertEquals(risk?.includes("Dismiss stale"), false);
   assertEquals(unsent, []);
 });
 

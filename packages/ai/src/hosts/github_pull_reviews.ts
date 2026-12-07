@@ -188,6 +188,10 @@ const KEEPS_STALE = "the base branch's rules do not dismiss stale approvals " +
   'was given for — turn on "Dismiss stale pull request approvals when new ' +
   'commits are pushed" in a ruleset on the base branch';
 
+/** Why an approval is refused when the pull request's base branch is unknown. */
+const NO_BASE = "could not read the pull request's base branch, so whether " +
+  "its rules dismiss stale approvals on push is unknown";
+
 /**
  * Whether the rules on `base` dismiss stale approvals when new commits are
  * pushed: a ruleset's `pull_request` rule with `dismiss_stale_reviews_on_push`.
@@ -346,10 +350,14 @@ export function githubPullReviews(context: GithubContext): PullReviews {
   };
   return {
     head,
-    staleApprovalRisk: async (base, doFetch) =>
-      base !== "" && await dismissesStaleOnPush(context, base, doFetch)
+    // An unknown base is no reason to blame its rules: the risk stands, but
+    // for a reason the maintainer can act on.
+    staleApprovalRisk: async (base, doFetch) => {
+      if (base === "") return NO_BASE;
+      return await dismissesStaleOnPush(context, base, doFetch)
         ? undefined
-        : KEEPS_STALE,
+        : KEEPS_STALE;
+    },
     approve: (sha, body, doFetch) =>
       submitUnlessStanding(
         "APPROVE",
