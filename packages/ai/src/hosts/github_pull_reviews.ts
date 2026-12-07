@@ -192,19 +192,26 @@ const KEEPS_STALE = "the base branch's rules do not dismiss stale approvals " +
 const NO_BASE = "could not read the pull request's base branch, so whether " +
   "its rules dismiss stale approvals on push is unknown";
 
+/** Why an approval is refused when the base branch's rules cannot be read. */
+const NO_RULES = "could not read the base branch's rules, so whether they " +
+  "dismiss stale approvals on push is unknown";
+
 /**
- * Whether the rules on `base` dismiss stale approvals when new commits are
- * pushed: a ruleset's `pull_request` rule with `dismiss_stale_reviews_on_push`.
- * Classic branch protection is not readable without admin rights, so it does
- * not count. Any failure answers `false`.
+ * Why an approval on `base` could outlive its commit, or `undefined` when
+ * the base's rules dismiss stale approvals when new commits are pushed — a
+ * ruleset's `pull_request` rule with `dismiss_stale_reviews_on_push`. Classic
+ * branch protection is not readable without admin rights, so it does not
+ * count. A base or rules that cannot be read are their own reasons, so a
+ * maintainer whose rules are already right is not told to change them.
  */
-async function dismissesStaleOnPush(
+async function staleRisk(
   context: GithubContext,
   base: string,
   doFetch: typeof fetch,
-): Promise<boolean> {
+): Promise<string | undefined> {
+  if (base === "") return NO_BASE;
+  let dismisses = false;
   try {
-    let dismisses = false;
     await paginateLinked(
       `${API}/repos/${context.owner}/${context.repo}/rules/branches/` +
         `${encodeURIComponent(base)}?per_page=100`,
@@ -216,10 +223,10 @@ async function dismissesStaleOnPush(
           dig(rule, "parameters", "dismiss_stale_reviews_on_push") === true;
       },
     );
-    return dismisses;
   } catch {
-    return false;
+    return NO_RULES;
   }
+  return dismisses ? undefined : KEEPS_STALE;
 }
 
 /**
@@ -350,14 +357,7 @@ export function githubPullReviews(context: GithubContext): PullReviews {
   };
   return {
     head,
-    // An unknown base is no reason to blame its rules: the risk stands, but
-    // for a reason the maintainer can act on.
-    staleApprovalRisk: async (base, doFetch) => {
-      if (base === "") return NO_BASE;
-      return await dismissesStaleOnPush(context, base, doFetch)
-        ? undefined
-        : KEEPS_STALE;
-    },
+    staleApprovalRisk: (base, doFetch) => staleRisk(context, base, doFetch),
     approve: (sha, body, doFetch) =>
       submitUnlessStanding(
         "APPROVE",

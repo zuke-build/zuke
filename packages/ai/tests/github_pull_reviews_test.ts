@@ -397,11 +397,23 @@ test("staleApprovalRisk reads the base branch's pull-request rule", async () => 
 });
 
 test("staleApprovalRisk names the risk when the rules or the base cannot be read", async () => {
-  // No rules endpoint: classic branch protection, or a token that may not read.
-  assertEquals(await safe("main", github().fetch), false);
+  // Rules GitHub would not give — a 404 for a token that may not read them,
+  // a 5xx, a dropped connection — are unknown, not rules that keep stale
+  // approvals: the risk stands without sending the maintainer to a setting.
   const failing: typeof fetch = () =>
     Promise.resolve(new Response("{}", { status: 500 }));
-  assertEquals(await safe("main", failing), false);
+  const dropped: typeof fetch = () => Promise.reject(new Error("reset"));
+  for (const doFetch of [github().fetch, failing, dropped]) {
+    const unread = await githubPullReviews(CONTEXT).staleApprovalRisk(
+      "main",
+      doFetch,
+    );
+    assertStringIncludes(
+      unread ?? "",
+      "could not read the base branch's rules",
+    );
+    assertEquals(unread?.includes("Dismiss stale"), false);
+  }
   // No base to ask about: nothing is sent, and the risk stands, blaming the
   // unread base rather than rules that may well be set.
   const unsent: string[] = [];

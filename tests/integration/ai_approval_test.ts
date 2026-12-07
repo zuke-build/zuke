@@ -65,9 +65,10 @@ interface Review {
  * the bot) and PUTs dismiss, on a base branch whose ruleset dismisses stale
  * approvals unless `stale` is false, for a token that GraphQL knows as the bot,
  * with `comments` on the conversation, a push as the approval is posted with
- * `pushOnApprove`, and a pull request that names no base branch with `noBase`.
- * Any other GitHub call answers an empty listing or an id; provider calls are
- * answered from `responses` in order.
+ * `pushOnApprove`, a pull request that names no base branch with `noBase`, and
+ * rules GitHub fails to answer for with `noRules`. Any other GitHub call
+ * answers an empty listing or an id; provider calls are answered from
+ * `responses` in order.
  */
 function fakeGithub(
   responses: string[],
@@ -77,6 +78,7 @@ function fakeGithub(
     comments?: unknown[];
     pushOnApprove?: boolean;
     noBase?: boolean;
+    noRules?: boolean;
   } = {},
 ) {
   const {
@@ -84,6 +86,7 @@ function fakeGithub(
     comments = [],
     pushOnApprove = false,
     noBase = false,
+    noRules = false,
   } = options;
   let served = 0;
   let head = HEAD;
@@ -102,6 +105,9 @@ function fakeGithub(
           }),
         ),
       );
+    }
+    if (url.includes("/rules/branches/master") && noRules) {
+      return Promise.resolve(new Response("{}", { status: 503 }));
     }
     if (url.includes("/rules/branches/master")) {
       return Promise.resolve(
@@ -459,5 +465,16 @@ test("a base branch that cannot be read gets no approval, and the warning says s
   assertStringIncludes(
     output,
     "did not approve: could not read the pull request's base branch",
+  );
+});
+
+test("branch rules GitHub fails to answer for get no approval, and the warning says so", async () => {
+  const github = fakeGithub([CLEAN, CLEAN], [], { noRules: true });
+  const { code, output } = await review(github);
+  assertEquals(code, 0);
+  assertEquals(github.reviews, []);
+  assertStringIncludes(
+    output,
+    "did not approve: could not read the base branch's rules",
   );
 });
