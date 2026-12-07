@@ -1063,8 +1063,9 @@ export class Reviewer implements Validation {
     const key = this.#commandKey(context);
     if (RERUNS.has(key)) return;
     // The job's own token, never the comment token the lookup can fall back
-    // to: the generated command job grants `actions: write` to it alone, so
-    // without it the run reviews the pull request itself, as on any failure.
+    // to: the generated preflight job grants `actions: write` to it alone,
+    // so without it the run reviews the pull request itself, as on any
+    // failure.
     const token = this.#env(host.defaultTokenEnv) ?? "";
     const done = rerun(token, this.#fetch ?? fetch);
     RERUNS.set(key, done);

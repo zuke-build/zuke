@@ -730,11 +730,11 @@ opened the pull request. Mirroring the fork's branch into the repository does
 not change that — it is still the fork's code that runs.
 
 A reviewer that takes commands adds the flow that does cover forks. Name the
-mention maintainers address it by, and the generator adds a second job that runs
-the review whenever a maintainer comments `<mention> review` or `<mention>
-accept …` on any pull request. On a fork's pull request it reviews **from the
-default branch's checkout, with the pull request fetched as data**; on a
-same-repository pull request it re-runs the pull request's own `AI review` run:
+mention maintainers address it by, and the generator adds the jobs that run the
+review whenever a maintainer comments `<mention> review` or `<mention> accept …`
+on any pull request. On a fork's pull request it reviews **from the default
+branch's checkout, with the pull request fetched as data**; on a same-repository
+pull request it re-runs the pull request's own `AI review` run:
 
 ```ts
 security = securityReviewer((r) =>
@@ -775,7 +775,11 @@ conversation comments as issue comments) and runs only when every clause of its
 comment's text: the comment is on a pull request; its author is not a bot
 account; and the body starts with one of the commands. It runs two steps, each a
 one-line `./zuke` call; every decision is the build's, in code, and none is in
-the workflow file:
+the workflow file. When the command can re-run the pull request's own review
+(below), the two steps are two jobs instead, because GitHub grants permissions
+per job, not per step: `commandPreflight` runs step 1 and is the only job
+granted `actions: write`, and `commandReview` runs step 2 after it, holding the
+reviewers' secrets and no `actions` scope.
 
 1. **Check the commenter may start a review** runs `./zuke review --preflight`
    with the job's `GITHUB_TOKEN` and nothing else: no provider key, no App key.
@@ -794,34 +798,43 @@ the workflow file:
 
    For an admitted commenter, the same preflight then **re-runs the pull
    request's own review** (`hosts/github_rerun.ts` in `@zuke/ai`). It still
-   holds the job's `GITHUB_TOKEN` alone, with `actions: write`, which only this
-   job is granted. It reads the pull request's head repository from GitHub's own
-   record of the pull request, never from the comment. For a same-repository
-   pull request it looks up this workflow's `pull_request` run for the pull
-   request's current head commit, completed and with this repository as its own
-   head repository, so a fork's run that shares the commit is never picked, and
-   asks GitHub to re-run it; the run must also list this pull request, so
-   another pull request's run from the same branch is never picked. That re-run
-   is the review: it reads the threads, adjudicates rebuttals, applies `accept`
+   holds the job's `GITHUB_TOKEN` alone, with `actions: write`, which only the
+   preflight job is granted. That scope can also cancel and dispatch workflows,
+   so no job holding a reviewer's key gets it: the review, with its keys, its
+   dependencies and the Claude Code CLI, runs in `commandReview`, whose workflow
+   token has no `actions` scope. A secret that is itself a credential, such as a
+   GitHub App's private key, still carries whatever the App's installations
+   grant; give the review an App without Actions rights to close that too. The
+   preflight reads the pull request's head repository from GitHub's own record
+   of the pull request, never from the comment. For a same-repository pull
+   request it looks up this workflow's `pull_request` run for the pull request's
+   current head commit, completed and with this repository as its own head
+   repository, so a fork's run that shares the commit is never picked, and asks
+   GitHub to re-run it; the run must also list this pull request, so another
+   pull request's run from the same branch is never picked. That re-run is the
+   review: it reads the threads, adjudicates rebuttals, applies `accept`
    commands, posts one assessment, and sets the `AI review` check the pull
    request shows, so a passing verdict turns a red check green with no push and
    no manual re-run. A re-run executes nothing a push by the branch's author had
    not already executed with the same secrets. Only once GitHub accepted it does
    the preflight set the step's `rerun=true` output and react 👍 on the command
-   comment; any failure leaves the output unset. The generator turns the re-run
-   on (`ZUKE_REVIEW_RERUN`), and grants the job `actions: write`, only when
-   every secret the command adds with `.secrets(...)` is also on the
-   `pull_request` job, because the re-run runs that job: a secret given to the
-   command alone, such as App credentials that let it resolve threads, would be
-   missing from the re-run. Such a command reviews in its own job, as step 2
-   describes, on every pull request.
-2. **AI review with Zuke** runs only when step 1 passed and re-ran nothing: a
-   fork's pull request (whose push job never ran and must not), a pull request
-   with no completed run for its head commit, a run still in progress or too old
-   for GitHub to re-run, or an API error. It runs with the keys, exactly as
-   before, and its result stays in this run. Its reviewers check the commenter
-   again — the same answer, looked up once per run — so the gate also holds on a
-   core with no preflight phase.
+   comment; any failure leaves the output unset. The preflight job hands
+   `commandReview` two outputs, `allowed` (step 1 passed) and `rerun`. The
+   generator turns the re-run on (`ZUKE_REVIEW_RERUN`), and generates the
+   preflight job with `actions: write`, only when every secret the command adds
+   with `.secrets(...)` is also on the `pull_request` job, because the re-run
+   runs that job: a secret given to the command alone, such as App credentials
+   that let it resolve threads, would be missing from the re-run. Such a command
+   keeps both steps in one job, with no `actions: write`, and reviews there, as
+   step 2 describes, on every pull request.
+2. **AI review with Zuke** runs only when step 1 passed and re-ran nothing
+   (`allowed == 'true'` and `rerun != 'true'` from the preflight job): a fork's
+   pull request (whose push job never ran and must not), a pull request with no
+   completed run for its head commit, a run still in progress or too old for
+   GitHub to re-run, or an API error. It runs with the keys, exactly as before,
+   and its result stays in this run. Its reviewers check the commenter again —
+   the same answer, looked up once per run — so the gate also holds on a core
+   with no preflight phase.
 
 The job passes the commenter's login, the least role and the admitted logins as
 `ZUKE_REVIEW_ACTOR`, `ZUKE_REVIEW_ROLE` and `ZUKE_REVIEW_USERS`. A workflow
@@ -943,13 +956,18 @@ private key, which only its owner holds, so it cannot be shared without a hosted
 service standing between the key and every installation. Name your own, or none.
 
 The command is GitHub-only; the other hosts render no comment job. Every job of
-the workflow shares one concurrency group keyed on the pull request number,
-since `github.ref` is the default branch for every comment-started run. Sharing
-it is what keeps the state block whole: each run reads the reviewer's state and
-writes it back, so two runs in flight at once would each post the state they
-started from, and the later post would drop what the earlier run recorded. A
-push cancels the run in flight, whose head it superseded; a comment-started run
-queues behind it and starts from the state it posted.
+the workflow that reviews shares one concurrency group keyed on the pull request
+number, since `github.ref` is the default branch for every comment-started run.
+Sharing it is what keeps the state block whole: each run reads the reviewer's
+state and writes it back, so two runs in flight at once would each post the
+state they started from, and the later post would drop what the earlier run
+recorded. A push cancels the run in flight, whose head it superseded; a
+comment-started run queues behind it and starts from the state it posted.
+`commandPreflight` is in the group too, so a command waits for a review in
+flight, then re-runs it once completed; were it outside, it could re-run a run
+that had just finished while the command's own review was posting, and the
+re-run's job would cancel that review mid-post. The re-run's job may cancel the
+preflight instead, which skips `commandReview`: the re-run reviews.
 
 ### Answering a rebuttal without a push
 

@@ -33,8 +33,8 @@ jobs:
           GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
           ZUKE_BUILD_APP_ID: "${{ secrets.ZUKE_BUILD_APP_ID }}"
           ZUKE_BUILD_APP_KEY: "${{ secrets.ZUKE_BUILD_APP_KEY }}"
-  commandReview:
-    name: AI review on command
+  commandPreflight:
+    name: "AI review on command: check and re-run"
     runs-on: ubuntu-latest
     permissions:
       actions: write
@@ -42,6 +42,9 @@ jobs:
       pull-requests: write
     if: "${{ github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.user.type != 'Bot' && (startsWith(github.event.comment.body, '@zuke-build review') || startsWith(github.event.comment.body, '@zuke-build accept')) }}"
     timeout-minutes: 15
+    outputs:
+      allowed: "${{ steps.callers.outcome == 'success' }}"
+      rerun: "${{ steps.callers.outputs.rerun }}"
     concurrency:
       group: "ai-review-${{ github.workflow }}-${{ github.event.issue.number }}"
       cancel-in-progress: false
@@ -63,8 +66,27 @@ jobs:
           ZUKE_REVIEW_ROLE: write
           ZUKE_REVIEW_RERUN: "true"
         continue-on-error: true
+  commandReview:
+    name: AI review on command
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    needs:
+      - commandPreflight
+    if: "${{ needs.commandPreflight.outputs.allowed == 'true' && needs.commandPreflight.outputs.rerun != 'true' }}"
+    timeout-minutes: 15
+    concurrency:
+      group: "ai-review-${{ github.workflow }}-${{ github.event.issue.number }}"
+      cancel-in-progress: false
+    steps:
+      - name: Harden and check out with Zuke
+        uses: zuke-build/zuke@f141aa93020940f65349f87a96bab93b44cab160 # v1.0.12
+        with:
+          egress-policy: block
+          persist-credentials: "false"
+          allowed-endpoints: "deno.land:443 dl.deno.land:443 jsr.io:443 github.com:443 api.github.com:443 codeload.github.com:443 objects.githubusercontent.com:443 release-assets.githubusercontent.com:443 api.anthropic.com:443 api.openai.com:443 downloads.claude.ai:443"
       - name: AI review with Zuke
-        if: "steps.callers.outcome == 'success' && steps.callers.outputs.rerun != 'true'"
         run: ./zuke review
         env:
           CLAUDE_CODE_OAUTH_TOKEN: "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}"

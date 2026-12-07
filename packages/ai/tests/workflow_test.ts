@@ -470,6 +470,20 @@ function commandBuild(
   return b.wf.render();
 }
 
+/**
+ * The text of each job in a rendered workflow, keyed by id: the lines from its
+ * `  <id>:` header to the next job's.
+ */
+function jobTexts(yaml: string): Map<string, string> {
+  const jobs = new Map<string, string>();
+  const body = yaml.split("\njobs:\n")[1] ?? "";
+  for (const chunk of body.split(/\n(?= {2}[A-Za-z]\w*:\n)/)) {
+    const id = /^ {2}([A-Za-z]\w*):/.exec(chunk)?.[1];
+    if (id !== undefined) jobs.set(id, chunk);
+  }
+  return jobs;
+}
+
 test("command adds the issue_comment trigger and a job gated on the command, a human account and a pull request", () => {
   const yaml = commandBuild();
   assertStringIncludes(yaml, "pull_request: {}");
@@ -737,16 +751,14 @@ test("the command is GitHub-only: another host renders no comment job", () => {
   assertEquals(yaml.includes("commandReview"), false);
 });
 
-test("the command job decides who asked in a step with no secrets, then reviews", () => {
-  // Who may start a review is decided by the build's own preflight, in a step
-  // that holds the job's token and nothing else; the step with the keys runs
+test("the command decides who asked in a job with no secrets, then reviews in another", () => {
+  // Who may start a review is decided by the build's own preflight, in a job
+  // that holds the job's token and nothing else; the job with the keys runs
   // only when it passed.
-  const commandJob = commandBuild((c) => c.text("@zuke-build review"))
-    .split("  commandReview:")[1];
-  const check = commandJob.indexOf("Check the commenter may start a review");
-  const review = commandJob.indexOf("- name: AI review with Zuke");
-  assertEquals(check > 0 && check < review, true);
-  const step = commandJob.slice(check, review);
+  const jobs = jobTexts(commandBuild((c) => c.text("@zuke-build review")));
+  const step = jobs.get("commandPreflight") ?? "";
+  const reviewStep = jobs.get("commandReview") ?? "";
+  assertStringIncludes(step, "Check the commenter may start a review");
   assertStringIncludes(step, "id: callers");
   assertStringIncludes(step, "run: ./zuke review --preflight");
   // A refusal fails this step only, so a stranger's command does not turn the
@@ -761,13 +773,21 @@ test("the command job decides who asked in a step with no secrets, then reviews"
   // The secrets stay out of the deciding step.
   assertEquals(step.includes("OPENAI_API_KEY"), false);
   assertEquals(step.includes("APP_KEY"), false);
-  const reviewStep = commandJob.slice(review);
-  // It runs only when the commenter passed and no re-run took the review over.
+  // The review runs only when the commenter passed and no re-run took the
+  // review over, which the preflight hands it as job outputs.
+  assertStringIncludes(
+    step,
+    "    outputs:\n" +
+      "      allowed: \"${{ steps.callers.outcome == 'success' }}\"\n" +
+      '      rerun: "${{ steps.callers.outputs.rerun }}"\n',
+  );
+  assertStringIncludes(reviewStep, "    needs:\n      - commandPreflight\n");
   assertStringIncludes(
     reviewStep,
-    "if: \"steps.callers.outcome == 'success' && " +
-      "steps.callers.outputs.rerun != 'true'\"",
+    "if: \"${{ needs.commandPreflight.outputs.allowed == 'true' && " +
+      "needs.commandPreflight.outputs.rerun != 'true' }}\"",
   );
+  assertEquals(reviewStep.includes("--preflight"), false);
   assertStringIncludes(
     reviewStep,
     'OPENAI_API_KEY: "${{ secrets.OPENAI_API_KEY }}"',
@@ -775,31 +795,37 @@ test("the command job decides who asked in a step with no secrets, then reviews"
   // The review step keeps the caller too, so the reviewers check again.
   assertStringIncludes(reviewStep, "ZUKE_REVIEW_ROLE: write");
   // No allow-list by default.
-  assertEquals(commandJob.includes("ZUKE_REVIEW_USERS"), false);
+  assertEquals(step.includes("ZUKE_REVIEW_USERS"), false);
+  assertEquals(reviewStep.includes("ZUKE_REVIEW_USERS"), false);
 });
 
 test("the command job's preflight re-runs the pull request's own review, with only the job token and no script", () => {
   const yaml = commandBuild((c) => c.text("@zuke-build review"));
-  const [reviewJob, commandJob] = yaml.split("  commandReview:");
-  // `actions: write` goes to the command job only.
-  assertStringIncludes(commandJob, "      actions: write\n");
-  assertEquals(reviewJob.includes("actions: write"), false);
+  const jobs = jobTexts(yaml);
+  const step = jobs.get("commandPreflight") ?? "";
+  // `actions: write` goes to the preflight job only: GitHub grants it per
+  // job, so the job that holds the reviewers' keys must not have it.
+  assertStringIncludes(step, "      actions: write\n");
+  for (const id of ["review", "commandReview"]) {
+    assertEquals((jobs.get(id) ?? "").includes("actions:"), false, id);
+  }
   assertStringIncludes(yaml, "permissions:\n  contents: read\njobs:");
   // The re-run is the build's preflight, told to try it; the workflow holds
-  // no script of its own: two steps, each a one-line ./zuke call.
-  const check = commandJob.indexOf("id: callers");
-  const review = commandJob.indexOf("- name: AI review with Zuke");
-  const step = commandJob.slice(check, review);
+  // no script of its own: each step a one-line ./zuke call.
+  const commandJob = jobs.get("commandReview") ?? "";
+  assertStringIncludes(commandJob, "run: ./zuke review\n");
   assertStringIncludes(step, "run: ./zuke review --preflight");
   assertStringIncludes(step, 'ZUKE_REVIEW_RERUN: "true"');
-  assertEquals(commandJob.includes("id: rerun"), false);
-  assertEquals(commandJob.includes("run: |"), false);
-  assertEquals(commandJob.includes("gh api"), false);
+  assertEquals(yaml.includes("id: rerun"), false);
+  assertEquals(yaml.includes("run: |"), false);
+  assertEquals(yaml.includes("gh api"), false);
   assertEquals(yaml.includes("GITHUB_OUTPUT"), false);
   // The job token alone: no provider key, no App key.
   assertEquals(step.includes("OPENAI_API_KEY"), false);
   assertEquals(step.includes("APP_KEY"), false);
-  assertEquals(step.includes("github.event.comment.body"), false);
+  // The comment's text never reaches the step, only the gate's prefix match.
+  const callers = step.slice(step.indexOf("id: callers"));
+  assertEquals(callers.includes("github.event.comment.body"), false);
 });
 
 test("a command whose secrets the push job lacks neither re-runs nor gets actions: write", () => {
@@ -825,12 +851,35 @@ test("a command whose secrets the push job also holds re-runs and gets actions: 
     (c) => c.text("@zuke-build review").secrets("APP_ID", "APP_KEY"),
     ["APP_ID", "APP_KEY"],
   );
-  const commandJob = yaml.split("  commandReview:")[1];
-  assertStringIncludes(commandJob, 'ZUKE_REVIEW_RERUN: "true"');
-  assertStringIncludes(commandJob, "      actions: write\n");
-  assertEquals(
-    yaml.split("  commandReview:")[0].includes("actions: write"),
-    false,
+  const jobs = jobTexts(yaml);
+  const preflight = jobs.get("commandPreflight") ?? "";
+  assertStringIncludes(preflight, 'ZUKE_REVIEW_RERUN: "true"');
+  assertStringIncludes(preflight, "      actions: write\n");
+  // The command's own secrets go to the review job, never the preflight.
+  assertEquals(preflight.includes("APP_"), false);
+  assertEquals(preflight.includes("OPENAI_API_KEY"), false);
+  const review = jobs.get("commandReview") ?? "";
+  assertStringIncludes(review, 'APP_KEY: "${{ secrets.APP_KEY }}"');
+  for (const id of ["review", "commandReview"]) {
+    assertEquals((jobs.get(id) ?? "").includes("actions:"), false, id);
+  }
+});
+
+test("the preflight job queues in the review's concurrency group", () => {
+  // Outside it, a command could re-run a run that had just completed while
+  // its own review was posting, and the re-run's job would cancel that review
+  // mid-post; inside it, the command waits for the review in flight.
+  const jobs = jobTexts(commandBuild((c) => c.text("@zuke-build review")));
+  const group = "    concurrency:\n" +
+    '      group: "ai-review-${{ github.workflow }}-' +
+    '${{ github.event.issue.number }}"\n' +
+    "      cancel-in-progress: false\n";
+  assertStringIncludes(jobs.get("commandPreflight") ?? "", group);
+  assertStringIncludes(jobs.get("commandReview") ?? "", group);
+  assertStringIncludes(jobs.get("commandReview") ?? "", "timeout-minutes: 15");
+  assertStringIncludes(
+    jobs.get("commandPreflight") ?? "",
+    "timeout-minutes: 15",
   );
 });
 
@@ -1056,7 +1105,8 @@ test("the download host is not listed twice when the build already allows it", (
     egress: "block",
     allowedEndpoints: ["downloads.claude.ai:443"],
   });
-  assertEquals(yaml.split("downloads.claude.ai:443").length - 1, 2); // 2 jobs
+  // Once per job: the review, the preflight and the command review.
+  assertEquals(yaml.split("downloads.claude.ai:443").length - 1, 3);
 });
 
 test("a claude-code fallback alone still lets the CLI's download through", () => {
