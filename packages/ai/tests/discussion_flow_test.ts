@@ -4703,3 +4703,51 @@ test("a comment-started run acknowledges the command with 👍 before the review
     true,
   );
 });
+
+test("a finding a person accepted blocks the approval and requests no changes", async () => {
+  // The author of the pull request can accept their own findings; with
+  // `.approve()` that must not turn into the bot approving their change.
+  const comments = [{
+    id: 2,
+    body: `@zuke-build accept ${ID}: by design`,
+    user: { login: "author", type: "User" },
+    author_association: "MEMBER",
+  }];
+  const head = "a".repeat(40);
+  const { fetch: inner, calls } = discussionFetch(comments, [
+    claude({ score: 9, severity: "high", findings: [FINDING] }),
+  ]);
+  const withHead =
+    ((input: string | URL | Request, init?: RequestInit) =>
+      String(input) === `${GITHUB_API}/repos/zuke-build/zuke/pulls/7`
+        ? Promise.resolve(new Response(JSON.stringify({ head: { sha: head } })))
+        : inner(input, init)) as typeof fetch;
+  // A depth-1 checkout of the merge ref, whose second parent is the head.
+  const git = (argv: string[]) =>
+    Promise.resolve(
+      argv[1] === "rev-parse"
+        ? "b".repeat(40)
+        : argv[1] === "cat-file"
+        ? `tree 1\nparent ${"c".repeat(40)}\nparent ${head}\n`
+        : DIFF,
+    );
+  await captured(() =>
+    inPr(async () => {
+      await securityReviewer((r) =>
+        r.provider("claude").apiKey("k")
+          .comment().discussion((d) => d.commands("@zuke-build"))
+          .approve((a) => a.requestChanges())
+          .exec(git)
+          .fetch(withHead)
+      ).validate(noRedactionContext("t"));
+    })
+  );
+  // Accepted, so not open: no request for changes. Closed by a person, so no
+  // approval either — a person approves.
+  assertEquals(
+    calls.filter((c) =>
+      c.method === "POST" && c.url.endsWith("/pulls/7/reviews")
+    ),
+    [],
+  );
+});

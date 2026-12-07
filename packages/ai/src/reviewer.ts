@@ -171,6 +171,12 @@ const CALLER_VERDICTS = new Map<string, Promise<CallerVerdict>>();
  */
 const RERUNS = new Map<string, Promise<boolean>>();
 
+/** A pull request's merge ref: GitHub's own, or the one a comment run fetches. */
+const MERGE_REF = /^refs\/(?:zuke\/)?pull\/\d+\/merge$/;
+
+/** A full commit id, SHA-1 or SHA-256. */
+const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
 /**
  * Where a reviewer's comment-posting token comes from: a secret parameter (for
  * its env var), a literal, or a function that produces the token when a post
@@ -227,6 +233,7 @@ export class Reviewer implements Validation {
   #verify = false;
   #discussion?: DiscussionSettings;
   #approval?: ApprovalSettings;
+  #warnedUnsupported = false;
 
   /** A name for diagnostics — `"<assessment> review"`. */
   name: string;
@@ -490,19 +497,23 @@ export class Reviewer implements Validation {
 
   /**
    * Submit a review decision on the pull request as the comment token: approve
-   * it when the review is clean — the whole diff reviewed and no finding left
-   * open — and withdraw that approval when a later run is not. With
-   * `.requestChanges()` in `configure`, also request changes while findings
-   * are open; the next clean review replaces the request with an approval.
+   * it when the review is clean, and withdraw that approval when a later run
+   * is not. Clean means the whole diff reviewed (nothing truncated, no changed
+   * file left out by the globs) and no finding left open or closed by a
+   * person — a finding a maintainer accepted or argued away blocks the
+   * approval, since a person decided it. With `.requestChanges()` in
+   * `configure`, also request changes while findings are open; the next clean
+   * review replaces the request with an approval.
    *
-   * The decision is the run's: in a panel (see {@link comment}) it approves
-   * only when every member is clean, and any member's open finding requests
-   * changes. It is pinned to the commit that was reviewed and submitted only
+   * The decision is the run's: in a panel (see {@link comment}) it covers
+   * every member once any of them sets this, approves only when every member
+   * is clean, and requests changes for any member's open finding. It is pinned
+   * to the head behind the pull request's merge commit and submitted only
    * while that commit is still the head; approvals on older commits are
-   * withdrawn as each run starts. A skipped review, a truncated diff, an empty
-   * diff or a literal `.diff((d) => d.text(...))` never approves. Needs
-   * `.comment()`. GitHub only for now; elsewhere it warns and does nothing.
-   * Best-effort: a host refusing a decision warns, never fails the review.
+   * withdrawn as each run starts. A literal `.diff((d) => d.text(...))` never
+   * decides. Needs `.comment()`. GitHub only for now; elsewhere it warns and
+   * does nothing. Best-effort: a host refusing a decision warns, never fails
+   * the review.
    */
   approve(configure?: Configure<ApprovalSettings>): this {
     const settings = new ApprovalSettings();
@@ -1570,7 +1581,13 @@ export class Reviewer implements Validation {
     }
     const { panel } = seat;
     panel.append ||= this.#commentMode === "append";
-    panel.approval ??= this.#approval;
+    if (this.#approval !== undefined) {
+      // One panel, one decision: it requests changes if any member asks to.
+      panel.approval = new ApprovalSettings().requestChanges(
+        (panel.approval?.requestChanges_() ?? false) ||
+          this.#approval.requestChanges_(),
+      );
+    }
     try {
       await this.#validate(context, seat, facts);
     } catch (error) {
@@ -1611,30 +1628,40 @@ export class Reviewer implements Validation {
   /**
    * The pull request's head commit behind the reviewed diff, or `undefined`
    * when it cannot be told: a literal diff, or a ref git cannot read. A pull
-   * request's checkout is its merge onto the base, whose second parent is the
-   * head that was merged; a checkout that is not a merge is its own head.
+   * request's merge ref — fetched for a comment-started run, or checked out
+   * by a `pull_request` run (`GITHUB_REF`) — is its merge onto the base, whose
+   * second parent is the head that was merged. Any other checkout cannot be
+   * pinned to the head, so it never decides. The parents are read from the
+   * commit object itself, which a shallow clone keeps although it cuts the
+   * history they point to.
    */
   async #reviewedHead(
     headRef: string | undefined,
   ): Promise<string | undefined> {
     if (this.#diff.text_() !== undefined) return undefined;
     const ref = headRef ?? "HEAD";
-    const run = this.#run();
-    for (const candidate of [`${ref}^2`, ref]) {
-      try {
-        const sha = (await run([
-          "git",
-          "rev-parse",
-          "--verify",
-          "--quiet",
-          `${candidate}^{commit}`,
-        ])).trim();
-        if (/^[0-9a-f]{40,64}$/.test(sha)) return sha;
-      } catch {
-        // Not a merge (no second parent), or no such ref: try the next.
-      }
+    if (!MERGE_REF.test(headRef ?? this.#env("GITHUB_REF") ?? "")) {
+      return undefined;
     }
-    return undefined;
+    const run = this.#run();
+    try {
+      const sha = (await run([
+        "git",
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        `${ref}^{commit}`,
+      ])).trim();
+      if (!COMMIT.test(sha)) return undefined;
+      const parents = (await run(["git", "cat-file", "commit", sha]))
+        .split("\n")
+        .flatMap((line) => line.startsWith("parent ") ? [line.slice(7)] : []);
+      return parents.length === 2 && COMMIT.test(parents[1])
+        ? parents[1]
+        : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -1645,10 +1672,13 @@ export class Reviewer implements Validation {
     const host = detectReviewHost(this.#env);
     if (host === undefined) return undefined;
     if (host.pullReviews === undefined) {
-      console.warn(
-        `[${this.name}] .approve() is not supported on ${host.label} — ` +
-          "no review decision is submitted",
-      );
+      if (!this.#warnedUnsupported) {
+        console.warn(
+          `[${this.name}] .approve() is not supported on ${host.label} — ` +
+            "no review decision is submitted",
+        );
+      }
+      this.#warnedUnsupported = true;
       return undefined;
     }
     const token = await this.#resolveCommentToken(host);
@@ -1695,7 +1725,7 @@ export class Reviewer implements Validation {
       // last still clears before it decides — once per run either way.
       await clearStale(run, reviews, doFetch);
       const problem = await settle(
-        decide(facts),
+        decide(facts, await reviews.head(doFetch)),
         settings,
         names,
         reviews,
@@ -1878,14 +1908,18 @@ export class Reviewer implements Validation {
       );
       return "passed";
     }
-    if (this.#approval !== undefined) {
+    // A panel member records its head whether or not it set `.approve()`: the
+    // panel decides for all of its members when any one of them did.
+    if (this.#approval !== undefined || seat !== undefined) {
       facts.head = await this.#reviewedHead(resolved.headRef);
     }
-    let complete = true;
+    // A changed file the include and exclude globs left out was not reviewed.
+    let complete = changedPaths(diff).length ===
+      changedPaths(resolved.diff).length;
     if (this.#maxDiffTokens !== undefined) {
       const whole = diff;
       diff = truncate(diff, this.#maxDiffTokens);
-      complete = diff === whole;
+      complete &&= diff === whole;
     }
 
     // Extra context for a deeper review: the conventions document and the
@@ -2698,6 +2732,7 @@ export class Reviewer implements Validation {
       gate.tripped,
     );
     facts.findings = assessment.findings.length;
+    facts.closed = dismissed.length;
     facts.complete = complete;
     if (gate.tripped) {
       throw new AiReviewError(

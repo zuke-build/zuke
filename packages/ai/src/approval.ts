@@ -22,7 +22,7 @@
 
 import type { PullReviews } from "./hosts/types.ts";
 
-/** Fluent settings for {@link "./reviewer.ts".Reviewer.approve}. */
+/** Fluent settings for `Reviewer.approve`. */
 export class ApprovalSettings {
   #requestChanges = false;
 
@@ -44,15 +44,26 @@ export class ApprovalSettings {
 
 /**
  * What one reviewer's run established, filled in as the review goes: the
- * commit it reviewed, how many findings it left open, and whether it saw the
- * whole diff. Absent fields mean the review never got that far.
+ * commit it reviewed, the findings it left open, the findings a person closed,
+ * and whether it saw the whole diff. Absent fields mean the review never got
+ * that far.
  */
 export interface ReviewFacts {
   /** The pull request's head commit the reviewed diff came from. */
   head?: string;
   /** The findings still open once the review settled. */
   findings?: number;
-  /** Whether the review saw the whole diff — none of it truncated. */
+  /**
+   * The findings a person closed through the discussion — accepted, or
+   * dismissed on their rebuttal. Not open, so they request no changes, but
+   * not the model's own clean verdict either: a person decided them, so a
+   * person approves.
+   */
+  closed?: number;
+  /**
+   * Whether the review saw the whole diff: nothing truncated, and no changed
+   * file left out by the include and exclude globs.
+   */
   complete?: boolean;
 }
 
@@ -60,31 +71,41 @@ export interface ReviewFacts {
 export type PullDecision =
   | { kind: "approve"; head: string }
   | { kind: "changes"; head: string; findings: number }
-  | { kind: "none" };
+  /** The head moved past the reviewed commit; a newer run decides. */
+  | { kind: "moved"; head: string }
+  /** No approval stands for the head; withdraw what there is. */
+  | { kind: "none" }
+  /** No reviewer reviewed anything: leave the pull request as it is. */
+  | { kind: "idle" };
 
 /**
  * The run's decision from every reviewer's facts — one for a reviewer alone,
  * one per member for a panel, with a member that never reported counted as
- * `{}`. Any open finding requests changes; an approval needs every reviewer
- * to have reviewed the whole diff, at one commit, and found nothing.
+ * `{}` — against `current`, the pull request's head now. Any open finding on
+ * the head requests changes; an approval needs every reviewer to have
+ * reviewed the whole diff of the head and left nothing open or closed by a
+ * person.
  */
-export function decide(facts: readonly ReviewFacts[]): PullDecision {
-  const found = facts.filter((fact) => (fact.findings ?? 0) > 0);
-  if (found.length > 0) {
-    const head = found[0].head;
-    if (head === undefined || found.some((fact) => fact.head !== head)) {
-      return { kind: "none" };
-    }
-    let findings = 0;
-    for (const fact of found) findings += fact.findings ?? 0;
-    return { kind: "changes", head, findings };
+export function decide(
+  facts: readonly ReviewFacts[],
+  current: string | undefined,
+): PullDecision {
+  if (facts.every((fact) => fact.findings === undefined)) {
+    return { kind: "idle" };
   }
-  const head = facts[0]?.head;
-  if (head === undefined) return { kind: "none" };
+  if (current === undefined) return { kind: "none" };
+  const reviewed = facts.filter((fact) => fact.head !== undefined);
+  if (reviewed.some((fact) => fact.head !== current)) {
+    return { kind: "moved", head: current };
+  }
+  let findings = 0;
+  for (const fact of reviewed) findings += fact.findings ?? 0;
+  if (findings > 0) return { kind: "changes", head: current, findings };
   const clean = facts.every((fact) =>
-    fact.head === head && fact.findings === 0 && fact.complete === true
+    fact.head === current && fact.findings === 0 && fact.closed === 0 &&
+    fact.complete === true
   );
-  return clean ? { kind: "approve", head } : { kind: "none" };
+  return clean ? { kind: "approve", head: current } : { kind: "none" };
 }
 
 /** What withdrawn approvals say, by why. */
@@ -108,13 +129,17 @@ export function clearStale(
   reviews: PullReviews,
   doFetch: typeof fetch,
 ): Promise<void> {
+  const clear = async () => {
+    const head = await reviews.head(doFetch);
+    await reviews.withdraw(STALE, doFetch, head);
+  };
+  // A direct `validate(...)` has no run id: every call is a run of its own,
+  // and a long-lived process must not remember it.
+  if (run === "") return clear();
   const key = `${run}\n${reviews.key}`;
   let cleared = CLEARED.get(key);
   if (cleared === undefined) {
-    cleared = (async () => {
-      const head = await reviews.head(doFetch);
-      await reviews.withdraw(STALE, doFetch, head);
-    })();
+    cleared = clear();
     CLEARED.set(key, cleared);
   }
   return cleared;
@@ -144,31 +169,42 @@ export async function settle(
   reviews: PullReviews,
   doFetch: typeof fetch,
 ): Promise<string | undefined> {
-  if (decision.kind === "approve") {
-    const posted = await reviews.approve(
-      decision.head,
-      approvalBody(names, decision.head),
-      doFetch,
-    );
-    if (posted === "posted") return undefined;
-    // An approval that did not land leaves none standing: whatever approval
-    // there was is for a commit this run did not approve.
-    await reviews.withdraw(UNBACKED, doFetch, await reviews.head(doFetch));
-    return posted === "moved"
-      ? "did not approve: the pull request has new commits since the review"
-      : "could not approve the pull request (the host refused)";
+  switch (decision.kind) {
+    case "idle":
+      return undefined;
+    case "moved":
+      // Only what stands for an older commit goes: the head's own approval,
+      // if any, is a newer run's.
+      await reviews.withdraw(UNBACKED, doFetch, decision.head);
+      return "made no decision: the pull request has new commits since the " +
+        "review";
+    case "approve": {
+      const posted = await reviews.approve(
+        decision.head,
+        approvalBody(names, decision.head),
+        doFetch,
+      );
+      if (posted === "posted") return undefined;
+      await reviews.withdraw(UNBACKED, doFetch, await reviews.head(doFetch));
+      return posted === "moved"
+        ? "did not approve: the pull request has new commits since the review"
+        : "could not approve the pull request (the host refused)";
+    }
+    case "none":
+      await reviews.withdraw(UNBACKED, doFetch);
+      return undefined;
+    case "changes": {
+      await reviews.withdraw(UNBACKED, doFetch);
+      if (!settings.requestChanges_()) return undefined;
+      const posted = await reviews.requestChanges(
+        decision.head,
+        changesBody(decision.findings, decision.head),
+        doFetch,
+      );
+      if (posted === "posted") return undefined;
+      return posted === "moved"
+        ? "did not request changes: the pull request has new commits since the review"
+        : "could not request changes on the pull request (the host refused)";
+    }
   }
-  await reviews.withdraw(UNBACKED, doFetch);
-  if (decision.kind === "none" || !settings.requestChanges_()) {
-    return undefined;
-  }
-  const posted = await reviews.requestChanges(
-    decision.head,
-    changesBody(decision.findings, decision.head),
-    doFetch,
-  );
-  if (posted === "posted") return undefined;
-  return posted === "moved"
-    ? "did not request changes: the pull request has new commits since the review"
-    : "could not request changes on the pull request (the host refused)";
 }

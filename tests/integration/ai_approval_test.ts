@@ -95,13 +95,23 @@ function fakeGithub(responses: string[], reviews: Review[] = []) {
   return { fetch: impl, reviews };
 }
 
-/** A git that fetches the pull request's merge ref, whose second parent is {@link HEAD}. */
+const MERGE = "e".repeat(40);
+
+/**
+ * A git that fetches the pull request's merge ref two commits deep: the merge
+ * commit's object names the base and then {@link HEAD} as its parents.
+ */
 function git(argv: string[]): Promise<string> {
   if (argv[1] === "diff") return Promise.resolve(DIFF);
   if (argv[1] === "rev-parse") {
-    return argv.at(-1) === "refs/zuke/pull/801/merge^2^{commit}"
-      ? Promise.resolve(`${HEAD}\n`)
+    return argv.at(-1) === "refs/zuke/pull/801/merge^{commit}"
+      ? Promise.resolve(`${MERGE}\n`)
       : Promise.reject(new Error("no such ref"));
+  }
+  if (argv[1] === "cat-file") {
+    return Promise.resolve(
+      `tree 1\nparent ${"0".repeat(40)}\nparent ${HEAD}\n\nMerge\n`,
+    );
   }
   return Promise.resolve("");
 }
@@ -111,6 +121,7 @@ async function review(
   github: ReturnType<typeof fakeGithub>,
   setup: (r: Reviewer) => Reviewer = (r) =>
     r.comment().approve((a) => a.requestChanges()),
+  second: (r: Reviewer) => Reviewer = setup,
 ): Promise<{ code: number; output: string }> {
   class Pipeline extends Build {
     security = securityReviewer((r) =>
@@ -120,7 +131,7 @@ async function review(
       )
     );
     general = genericReviewer((r) =>
-      setup(
+      second(
         r.provider("claude").apiKey("k").reactions(false).exec(git)
           .fetch(github.fetch),
       )
@@ -194,6 +205,21 @@ test("without requestChanges, a finding only withdraws the approval", async () =
   const found = fakeGithub([FINDING, CLEAN], github.reviews);
   assertEquals((await review(found, (r) => r.comment().approve())).code, 0);
   assertEquals(states(found.reviews), ["DISMISSED@c"]);
+});
+
+test("a panel decides for every member when only one of them set .approve()", async () => {
+  // The member without `.approve()` has the finding; the panel still asks.
+  const github = fakeGithub([CLEAN, FINDING]);
+  const { code } = await review(
+    github,
+    (r) => r.comment().approve((a) => a.requestChanges()),
+    (r) => r.comment(),
+  );
+  assertEquals(code, 0);
+  assertEquals(states(github.reviews), ["CHANGES_REQUESTED@c"]);
+  const clean = fakeGithub([CLEAN, CLEAN], github.reviews);
+  await review(clean, (r) => r.comment(), (r) => r.comment().approve());
+  assertEquals(states(clean.reviews), ["CHANGES_REQUESTED@c", "APPROVED@c"]);
 });
 
 test("a literal diff cannot be pinned to a commit, so nothing is approved", async () => {

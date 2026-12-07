@@ -1484,9 +1484,10 @@ class ZukeBuild extends Build {
       // The reviewers' decision on the pull request, as `zuke-build[bot]`:
       // approve when every reviewer of the target passes with no open
       // finding, request changes while any is open. The App's approval counts
-      // toward the default branch's required review; a request for changes
-      // blocks the merge until a clean run replaces it. See docs/ai-review.md,
-      // "Approving the pull request".
+      // toward the default branch's required review only once the ruleset lets
+      // it (no Code Owner review); a request for changes blocks the merge until
+      // a clean run replaces it. See docs/ai-review.md, "Approving the pull
+      // request", for the settings and the trade it makes.
       .approve((a) => a.requestChanges())
       // Dismissed false positives, kept auditable under "Suppressed": a build's
       // own readiness probe / tcpReachable run build-author code that connects

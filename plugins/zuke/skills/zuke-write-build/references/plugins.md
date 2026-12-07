@@ -180,14 +180,15 @@ Depth and discussion knobs (all optional, per reviewer):
   comment 👍 started / 😕 cannot run; on a trusted maintainer reply 👀 read / ❤️
   decided a finding. GitHub and GitLab only; a no-op elsewhere.
 - `.approve((a) => a.requestChanges())` — submit a review **decision** on the PR
-  with the comment token: approve the reviewed commit when every reviewer of the
-  target reviewed the whole diff and left no finding open, and (with
-  `.requestChanges()`) request changes while any finding is open. A clean run's
-  approval replaces the request. A skip, a truncated or empty diff, or a literal
-  `.text(...)` diff only withdraws the approval. Pinned to the reviewed commit
-  and submitted only while it is still the head; stale approvals are withdrawn
-  as each run starts. Needs `.comment()`. GitHub only; it counts toward required
-  approvals when the token's account (a GitHub App) has write access.
+  with the comment token. Approve the head when every reviewer of the target
+  reviewed the whole diff and left no finding open or closed by a person. With
+  `.requestChanges()`, request changes while any finding is open; a clean run's
+  approval replaces the request. A finding a maintainer accepted, a file the
+  globs left out, a truncation or a skip only withdraws the approval. Pinned to
+  the head behind the PR's merge commit (shallow clones work) and submitted only
+  while it is still the head; stale approvals are withdrawn as each run starts.
+  Needs `.comment()`. GitHub only; it counts toward required approvals when the
+  token's account (a GitHub App) has write access.
 - `.discussion((d) => d.threads())` — anchor each finding to its line as a PR
   **review thread**: the maintainer contests it by replying in that thread (no
   id to quote), and the reviewer replies with the outcome and resolves the

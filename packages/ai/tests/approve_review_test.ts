@@ -83,32 +83,53 @@ async function review(
   return { events, lines };
 }
 
-/** A checkout of the pull request's merge commit, whose second parent is {@link HEAD}. */
-function merged(argv: string[]): Promise<string> {
-  if (argv[1] === "rev-parse") {
-    return argv.at(-1) === "HEAD^2^{commit}"
-      ? Promise.resolve(HEAD)
-      : Promise.reject(new Error("unknown revision"));
-  }
-  return Promise.resolve(DIFF);
+const MERGE = "f".repeat(40);
+const BASE = "0".repeat(40);
+
+/**
+ * A depth-1 checkout of the pull request's merge commit, as `actions/checkout`
+ * makes one: `HEAD^2` does not resolve, since the history is cut, but the
+ * commit object still names both parents — the base, then {@link HEAD}.
+ * `parents` replaces what it names; `diff` replaces the diff.
+ */
+function shallow(
+  options: { parents?: string[]; diff?: string } = {},
+): (argv: string[]) => Promise<string> {
+  return (argv) => {
+    if (argv[1] === "rev-parse") {
+      return argv.at(-1) === "HEAD^{commit}"
+        ? Promise.resolve(`${MERGE}\n`)
+        : Promise.reject(new Error("unknown revision"));
+    }
+    if (argv[1] === "cat-file") {
+      return argv.at(-1) === MERGE
+        ? Promise.resolve(
+          [
+            "tree 1234",
+            ...(options.parents ?? [BASE, HEAD]).map((p) => `parent ${p}`),
+            "",
+            "Merge",
+          ].join("\n"),
+        )
+        : Promise.reject(new Error("bad object"));
+    }
+    return Promise.resolve(options.diff ?? DIFF);
+  };
 }
 
-test("a lone clean reviewer approves the head behind the merge commit", async () => {
+const merged = shallow();
+
+test("a lone clean reviewer approves the head behind the merge commit, from a shallow clone", async () => {
   const { events } = await review(9101, merged);
   assertEquals(events, ["APPROVE"]);
 });
 
-test("a checkout that is not a merge is its own head", async () => {
-  const { events } = await review(
-    9102,
-    (argv) =>
-      argv[1] === "rev-parse"
-        ? argv.at(-1) === "HEAD^{commit}"
-          ? Promise.resolve(HEAD)
-          : Promise.reject(new Error("no second parent"))
-        : Promise.resolve(DIFF),
+test("a commit that is not a two-parent merge cannot be pinned, so nothing is approved", async () => {
+  assertEquals((await review(9102, shallow({ parents: [BASE] }))).events, []);
+  assertEquals(
+    (await review(9110, shallow({ parents: [BASE, "nope"] }))).events,
+    [],
   );
-  assertEquals(events, ["APPROVE"]);
 });
 
 test("a head git cannot read, or answers oddly, is never approved", async () => {
@@ -132,23 +153,28 @@ test("a diff truncated by maxDiffTokens is never approved", async () => {
   assertEquals(events, []);
 });
 
-test("an empty diff reviewed nothing, so it approves nothing", async () => {
-  const { events } = await review(
-    9106,
-    (argv) => argv[1] === "rev-parse" ? merged(argv) : Promise.resolve(""),
-  );
+test("a changed file the globs left out was not reviewed, so nothing is approved", async () => {
+  const lock = "diff --git a/deno.lock b/deno.lock\n" +
+    "--- a/deno.lock\n+++ b/deno.lock\n@@\n+changed\n";
+  const { events } = await review(9111, shallow({ diff: DIFF + lock }));
   assertEquals(events, []);
 });
 
-test("a GitHub that refuses everything warns, and never fails the review", async () => {
+test("an empty diff reviewed nothing, so the pull request is left alone", async () => {
+  const { events } = await review(9106, shallow({ diff: "" }));
+  assertEquals(events, []);
+});
+
+test("a GitHub that refuses everything approves nothing, and never fails the review", async () => {
   const { events, lines } = await review(9107, merged, (r) => r, {
     github: 500,
   });
   assertEquals(events, []);
-  assertStringIncludes(lines.join("\n"), "could not approve");
+  // An unreadable head decides nothing, quietly: the review itself finished.
+  assertStringIncludes(lines.join("\n"), "score 0/10");
 });
 
-test("a host without approvals warns that .approve() does nothing there", async () => {
+test("a host without approvals warns once that .approve() does nothing there", async () => {
   const { lines } = await review(9108, merged, (r) => r, {
     env: {
       GITHUB_ACTIONS: undefined,
@@ -159,10 +185,10 @@ test("a host without approvals warns that .approve() does nothing there", async 
       GITLAB_TOKEN: undefined,
     },
   });
-  assertStringIncludes(
-    lines.join("\n"),
-    ".approve() is not supported on GitLab",
+  const warned = lines.filter((line) =>
+    line.includes(".approve() is not supported on GitLab")
   );
+  assertEquals(warned.length, 1);
 });
 
 test("a comment token that cannot be minted warns, and never fails the review", async () => {
