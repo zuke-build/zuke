@@ -27,6 +27,7 @@ import { ClaudeRunSettings, ClaudeTasks } from "@zuke/claude";
 import { type CommandOutput, CommandTimeoutError } from "@zuke/core/shell";
 import type { ToolSettings } from "@zuke/core/tooling";
 import { AiReviewError } from "./errors.ts";
+import type { ProviderResult } from "./provider.ts";
 import { dig } from "./json.ts";
 import { firstLine, messageOf, SNIPPET_MAX } from "./text.ts";
 import type { Effort, Usage } from "./types.ts";
@@ -246,7 +247,7 @@ async function run(
  */
 export async function callClaudeCode(
   call: ClaudeCodeCall,
-): Promise<{ text: string; usage?: Usage }> {
+): Promise<Pick<ProviderResult, "text" | "usage">> {
   const tool = await cliPath(call.installCli ?? installPinned);
   const settings = new ClaudeRunSettings()
     .toolPath(tool)
