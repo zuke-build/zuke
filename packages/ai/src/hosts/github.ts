@@ -22,6 +22,7 @@ import {
   githubReplyReactions,
   postReaction,
 } from "./github_reactions.ts";
+import { rerunGithubReview } from "./github_rerun.ts";
 import { githubReviewThreads } from "./github_threads.ts";
 import {
   type CommandSignal,
@@ -360,6 +361,7 @@ export const githubHost: ReviewHost = {
   },
   acknowledgeCommand: acknowledgeGithubCommand,
   authorizeCommand: authorizeGithubCommand,
+  rerunCommand: rerunGithubReview,
   reactions(token, env) {
     const context = resolveGithubContext(token, env);
     if (context === undefined) return undefined;

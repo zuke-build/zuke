@@ -157,6 +157,13 @@ const PROGRESS = new ReviewProgress();
 const CALLER_VERDICTS = new Map<string, Promise<CallerVerdict>>();
 
 /**
+ * Whether the pull request's own review was re-run, asked once per run and
+ * command and shared by every reviewer in the process, keyed as
+ * {@link CALLER_VERDICTS} is.
+ */
+const RERUNS = new Map<string, Promise<boolean>>();
+
+/**
  * Where a reviewer's comment-posting token comes from: a secret parameter (for
  * its env var), a literal, or a function that produces the token when a post
  * first needs it — the shape for a token minted by the build itself, such as a
@@ -1023,6 +1030,32 @@ export class Reviewer implements Validation {
    */
   async preflight(context: ValidationContext): Promise<void> {
     await this.#refuseUnauthorizedCommand(context);
+    await this.#rerunOwnReview(context);
+  }
+
+  /**
+   * For an admitted command on a same-repository pull request, re-run the
+   * pull request's own review, which puts the verdict on the check the pull
+   * request shows, and answer the comment 👍 once the host accepts it. Asked
+   * once per run and command, with the job's own token. Any failure leaves
+   * the run to review the pull request itself.
+   */
+  async #rerunOwnReview(context: ValidationContext): Promise<void> {
+    const host = detectReviewHost(this.#env);
+    const rerun = host?.rerunCommand?.(this.#env);
+    if (host === undefined || rerun === undefined) return;
+    const key = `${runOf(context)}\n${this.#env(REVIEW_COMMENT_ENV) ?? ""}`;
+    if (RERUNS.has(key)) return;
+    const token = this.#env(host.defaultTokenEnv) ?? "";
+    const done = rerun(token, this.#fetch ?? fetch);
+    RERUNS.set(key, done);
+    if (!(await done)) return;
+    if (!this.#quiet) {
+      console.log(
+        `[${this.name}] re-ran the pull request's own review; it posts the verdict`,
+      );
+    }
+    await this.#answerCommand("started", token);
   }
 
   /**

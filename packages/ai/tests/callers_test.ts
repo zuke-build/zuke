@@ -7,7 +7,9 @@
  * commenter before it spends anything.
  */
 
+import { FileTasks } from "@zuke/core";
 import { test } from "../../../tests/_testing.ts";
+import { withTemp } from "../../../tests/_temp.ts";
 import { assertEquals } from "../../../tests/_assert.ts";
 import {
   type CommandCaller,
@@ -385,5 +387,84 @@ test("preflight is a no-op on a run no comment started", async () => {
       await securityReviewer((r) => r.provider("claude").apiKey("k"))
         .preflight(noRedactionContext("review"));
     },
+  );
+});
+
+test("an admitted command's preflight re-runs the pull request's own review once, answers 👍 and sets the output", async () => {
+  const github = fakeReactions();
+  const sha = "c".repeat(40);
+  const posts: string[] = [];
+  const fetch = ((input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const reaction = github.handle(url, init);
+    if (reaction !== undefined) return reaction;
+    const api = "https://api.github.com/repos/zuke-build/zuke";
+    if (url.endsWith("/collaborators/maintainer/permission")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ permission: "admin", role_name: "admin" }),
+        ),
+      );
+    }
+    if (url === `${api}/pulls/64`) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            head: { sha, repo: { full_name: "zuke-build/zuke" } },
+          }),
+        ),
+      );
+    }
+    if (url.includes("/actions/workflows/ai-review.yml/runs?")) {
+      return Promise.resolve(
+        new Response(JSON.stringify({
+          workflow_runs: [{
+            id: 9,
+            head_sha: sha,
+            head_repository: { full_name: "zuke-build/zuke" },
+            pull_requests: [{ number: 64 }],
+          }],
+        })),
+      );
+    }
+    if (url === `${api}/actions/runs/9/rerun`) {
+      posts.push(url);
+      return Promise.resolve(new Response(null, { status: 201 }));
+    }
+    return Promise.reject(new Error(`unexpected call ${url}`));
+  }) as typeof globalThis.fetch;
+  await withTemp(async (dir) => {
+    const output = `${dir}/output`;
+    await captureLines(() =>
+      withEnv({
+        GITHUB_ACTIONS: "true",
+        GITHUB_REPOSITORY: "zuke-build/zuke",
+        GITHUB_REF: "refs/heads/master",
+        GITHUB_WORKFLOW_REF:
+          "zuke-build/zuke/.github/workflows/ai-review.yml@refs/heads/master",
+        GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: undefined,
+        GITHUB_TOKEN: "job-token",
+        ZUKE_REVIEW_PR: "64",
+        ZUKE_REVIEW_COMMENT: "6401",
+        ZUKE_REVIEW_ACTOR: "maintainer",
+        ZUKE_REVIEW_RERUN: "true",
+      }, async () => {
+        for (const _ of [1, 2]) {
+          await securityReviewer((r) =>
+            r.provider("claude").apiKey("k").comment()
+              .diff((d) => d.text("diff")).fetch(fetch)
+          ).preflight({ ...noRedactionContext("review"), runId: "rerun-1" });
+        }
+      })
+    );
+    assertEquals(posts.length, 1);
+    assertEquals(await FileTasks.readText(output), "rerun=true\n");
+  });
+  assertEquals(
+    github.on(
+      "https://api.github.com/repos/zuke-build/zuke/issues/comments/6401/reactions",
+    ),
+    ["+1"],
   );
 });
