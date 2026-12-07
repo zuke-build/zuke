@@ -14,6 +14,9 @@ import { FileTasks, glob } from "@zuke/core";
 import { test } from "./_testing.ts";
 import { assertEquals } from "./_assert.ts";
 
+/** Where GitHub reads workflows from: both of its accepted extensions. */
+const WORKFLOWS = [".github/workflows/*.yml", ".github/workflows/*.yaml"];
+
 /** The `run:` steps of `yaml` that are block scalars: scripts, not calls. */
 function scriptSteps(yaml: string): string[] {
   return yaml.split("\n")
@@ -24,9 +27,12 @@ function scriptSteps(yaml: string): string[] {
 
 test("no committed workflow runs a script", async () => {
   const found: string[] = [];
-  for (const path of await glob(".github/workflows/*.yml")) {
-    for (const step of scriptSteps(await FileTasks.readText(path))) {
-      found.push(`${path}:${step}`);
+  // GitHub runs both extensions, so the rule covers both.
+  for (const pattern of WORKFLOWS) {
+    for (const path of await glob(pattern)) {
+      for (const step of scriptSteps(await FileTasks.readText(path))) {
+        found.push(`${path}:${step}`);
+      }
     }
   }
   assertEquals(found, []);
