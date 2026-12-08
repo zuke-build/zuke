@@ -74,6 +74,7 @@ import {
   commentMarker,
   type HostComment,
   parseCommentMarker,
+  type PullReviews,
   type ReplySignal,
 } from "./hosts/types.ts";
 import type { RetryInfo, RetryOptions } from "./retry.ts";
@@ -115,8 +116,18 @@ import {
   sameAs,
 } from "./dedup.ts";
 import { parseVerdicts, type Verdict } from "./verdicts.ts";
+import {
+  ApprovalSettings,
+  clearStale,
+  decide,
+  type ReviewFacts,
+  settle,
+  type StaleScope,
+} from "./approval.ts";
+import { reviewedHead } from "./reviewed_head.ts";
+import { messageOf } from "./text.ts";
 import { verdictsGeminiSchema, verdictsJsonSchema } from "./schema.ts";
-import { anchorableLines, changedPaths } from "./diff.ts";
+import { anchorableLines, changedPaths, fileSectionCount } from "./diff.ts";
 import { allReplies, withThreadRebuttals } from "./threads.ts";
 import {
   postThreads,
@@ -218,6 +229,8 @@ export class Reviewer implements Validation {
   #fileContextTokens?: number;
   #verify = false;
   #discussion?: DiscussionSettings;
+  #approval?: ApprovalSettings;
+  #warnedUnsupported = false;
 
   /** A name for diagnostics — `"<assessment> review"`. */
   name: string;
@@ -476,6 +489,33 @@ export class Reviewer implements Validation {
    */
   reactions(enabled: boolean): this {
     this.#reactions = enabled;
+    return this;
+  }
+
+  /**
+   * Submit a review decision on the pull request as the comment token: approve
+   * it when the review is clean, and withdraw that approval when a later run
+   * is not. Clean means the whole diff reviewed (nothing truncated, no changed
+   * file left out by the globs), a gate that passed, and no finding left open
+   * or accepted by a maintainer — an accepted finding is a known issue kept on
+   * purpose, so a person approves. A finding fixed, refuted, or dismissed on
+   * a rebuttal is resolved. With `.requestChanges()` in `configure`, also
+   * request changes while findings are open; the next review with nothing
+   * open lifts the request, and replaces it with an approval when it can.
+   *
+   * The decision is the run's: in a panel (see {@link comment}) it covers
+   * every member once any of them sets this, approves only when every member
+   * is clean, and requests changes for any member's open finding. It is pinned
+   * to the head behind the pull request's merge commit and submitted only
+   * while that commit is still the head; approvals on older commits are
+   * withdrawn as each run starts. A literal `.diff((d) => d.text(...))` never
+   * decides. Needs `.comment()`. GitHub only for now; elsewhere it warns and
+   * does nothing. Best-effort: a decision that does not go through is never a
+   * failed review; the review comment says why, under its verdict.
+   */
+  approve(configure?: Configure<ApprovalSettings>): this {
+    const settings = new ApprovalSettings();
+    this.#approval = configure ? configure(settings) : settings;
     return this;
   }
 
@@ -1529,19 +1569,57 @@ export class Reviewer implements Validation {
    */
   async validate(context: ValidationContext): Promise<void> {
     const seat = this.#seatIn(context);
-    if (seat === undefined) return await this.#validate(context, undefined);
+    const facts: ReviewFacts = {};
+    if (seat === undefined) {
+      const scope: StaleScope = {};
+      // Decided before the report is posted, so its comment can say why a
+      // decision did not go through; a review that never got that far is
+      // decided here, once it has ended.
+      let decided = false;
+      const decideNow = () => {
+        decided = true;
+        return this.#settleDecision(scope, [facts], [this.name]);
+      };
+      try {
+        return await this.#validate(
+          context,
+          undefined,
+          facts,
+          scope,
+          decideNow,
+        );
+      } finally {
+        if (!decided) await this.#settleDecision(scope, [facts], [this.name]);
+      }
+    }
     const { panel } = seat;
     panel.append ||= this.#commentMode === "append";
+    if (this.#approval !== undefined) {
+      // One panel, one decision: it requests changes if any member asks to.
+      panel.approval = new ApprovalSettings().requestChanges(
+        (panel.approval?.requestChanges_() ?? false) ||
+          this.#approval.requestChanges_(),
+      );
+    }
     try {
-      await this.#validate(context, seat);
+      await this.#validate(context, seat, facts, panel);
     } catch (error) {
       // Held back for the last member to raise, so the reviewers after this
       // one still run and the comment carries every verdict.
       panel.errors.push({ name: this.name, error });
     }
+    panel.facts.set(this.name, facts);
     await this.#carryState(seat, context.redact);
     if (!seat.last) return;
     closePanel(panel);
+    // Before the comment, so the comment can say why a decision did not go
+    // through; a request for changes points at the comment posted next.
+    panel.decision = await this.#settleDecision(
+      panel,
+      panel.members.map((name) => panel.facts.get(name) ?? {}),
+      panel.members,
+      panel.approval,
+    );
     let posting: { error: unknown } | undefined;
     try {
       if (panel.sections.size > 0) {
@@ -1559,6 +1637,87 @@ export class Reviewer implements Validation {
     const failure = panel.failure();
     if (failure !== undefined) throw failure;
     if (posting !== undefined) throw posting.error;
+  }
+
+  /**
+   * The host's review decisions on this pull request with the comment token,
+   * or `undefined` — warning why — when there are none to make.
+   */
+  async #pullReviews(): Promise<PullReviews | undefined> {
+    const host = detectReviewHost(this.#env);
+    if (host === undefined) return undefined;
+    if (host.pullReviews === undefined) {
+      if (!this.#warnedUnsupported) {
+        console.warn(
+          `[${this.name}] .approve() is not supported on ${host.label} — ` +
+            "no review decision is submitted",
+        );
+      }
+      this.#warnedUnsupported = true;
+      return undefined;
+    }
+    const token = await this.#resolveCommentToken(host);
+    return host.pullReviews(token, this.#env);
+  }
+
+  /**
+   * Withdraw approvals on commits other than the pull request's head, once
+   * per `scope`, before the review — a push since means no review saw them.
+   * Best-effort: nothing here fails the review.
+   */
+  async #clearStaleDecisions(scope: StaleScope): Promise<void> {
+    if (this.#approval === undefined) return;
+    try {
+      const reviews = await this.#pullReviews();
+      if (reviews !== undefined) {
+        await clearStale(scope, reviews, this.#fetch ?? fetch);
+      }
+    } catch (error) {
+      console.warn(
+        `[${this.name}] could not withdraw stale approvals: ${
+          messageOf(error)
+        }`,
+      );
+    }
+  }
+
+  /**
+   * Submit the run's decision on the pull request from every reviewer's
+   * `facts` — see {@link approve}. Does nothing unless `settings` (this
+   * reviewer's own, or its panel's) asks for it; never throws. Answers why
+   * the decision did not go as the review would have it, for the comment, or
+   * `undefined` when it did.
+   */
+  async #settleDecision(
+    scope: StaleScope,
+    facts: readonly ReviewFacts[],
+    names: readonly string[],
+    settings: ApprovalSettings | undefined = this.#approval,
+  ): Promise<string | undefined> {
+    if (settings === undefined || !this.#speaks) return undefined;
+    try {
+      const reviews = await this.#pullReviews();
+      if (reviews === undefined) return undefined;
+      const doFetch = this.#fetch ?? fetch;
+      // Cleared here too, so a panel whose only approving member is not the
+      // last still clears before it decides — once per scope either way.
+      await clearStale(scope, reviews, doFetch);
+      const problem = await settle(
+        decide(facts, await reviews.head(doFetch)),
+        settings.requestChanges_(),
+        names,
+        reviews,
+        doFetch,
+      );
+      if (problem !== undefined) console.warn(`[${this.name}] ${problem}`);
+      return problem;
+    } catch (error) {
+      const problem = `could not submit its review decision: ${
+        messageOf(error)
+      }`;
+      console.warn(`[${this.name}] ${problem}`);
+      return problem;
+    }
   }
 
   /**
@@ -1620,10 +1779,19 @@ export class Reviewer implements Validation {
   async #validate(
     context: ValidationContext,
     seat: PanelSeat | undefined,
+    facts: ReviewFacts,
+    scope: StaleScope,
+    decideNow?: () => Promise<string | undefined>,
   ): Promise<void> {
     const provider = this.#provider;
     if (provider === undefined) {
       throw new AiReviewError("a provider is required; call .provider(...)");
+    }
+    if (this.#approval !== undefined && !this.#speaks) {
+      throw new AiReviewError(
+        `${this.name}: .approve() posts its decision as the reviewer's ` +
+          "comment does; call .comment() and do not set .quiet()",
+      );
     }
     // A comment command from someone who may not start a review ends here,
     // before a key is spent or a reaction goes on the pull request.
@@ -1632,12 +1800,13 @@ export class Reviewer implements Validation {
     // the verdict an earlier run left rather than letting it stand for this
     // commit.
     const finish = await this.#startProgress(runOf(context));
+    await this.#clearStaleDecisions(scope);
     // Anything that escapes the review — the gate tripping, an error under
     // `onError("fail")` — is a failed review.
     let outcome: ReviewOutcome = "failed";
     let unreviewed = false;
     try {
-      outcome = await this.#review(context, provider, seat);
+      outcome = await this.#review(context, provider, seat, facts, decideNow);
     } finally {
       unreviewed = await finish(outcome);
     }
@@ -1656,6 +1825,8 @@ export class Reviewer implements Validation {
     context: ValidationContext,
     primary: Provider,
     seat: PanelSeat | undefined,
+    facts: ReviewFacts,
+    decideNow?: () => Promise<string | undefined>,
   ): Promise<ReviewOutcome> {
     const routing = resolveRoute(
       {
@@ -1720,8 +1891,20 @@ export class Reviewer implements Validation {
       );
       return "passed";
     }
+    // A panel member records its head whether or not it set `.approve()`: the
+    // panel decides for all of its members when any one of them did.
+    if (this.#approval !== undefined || seat !== undefined) {
+      facts.head = this.#diff.text_() === undefined
+        ? await reviewedHead(this.#run(), this.#env, resolved.headRef)
+        : undefined;
+    }
+    // A changed file the include and exclude globs left out was not reviewed.
+    let complete = fileSectionCount(diff) ===
+      fileSectionCount(resolved.diff);
     if (this.#maxDiffTokens !== undefined) {
+      const whole = diff;
       diff = truncate(diff, this.#maxDiffTokens);
+      complete &&= diff === whole;
     }
 
     // Extra context for a deeper review: the conventions document and the
@@ -2494,6 +2677,29 @@ export class Reviewer implements Validation {
       );
     await this.#reactOnReplies(replies);
     const gate = gateTrips(assessment, this.#gate);
+    facts.findings = assessment.findings.length;
+    // Every finding a maintainer accepted on this pull request, in any round:
+    // the ones recorded before (this reviewer's and its peers') and this
+    // round's. A finding accepted last round is not reported again, so this
+    // round's alone would let the next run approve around it. A finding
+    // dismissed on a rebuttal is resolved, like a fixed one, and not counted.
+    facts.accepted = new Set([
+      ...[...dismissedKnown.values()]
+        .filter((prior) => prior.status === "accepted")
+        .map((prior) => prior.id),
+      // Keyed by id alone, as the stored records are: an accepted finding is
+      // matched by its id, so this round's always carry one.
+      ...dismissed.flatMap((entry) =>
+        entry.accepted === true && entry.finding.id !== undefined
+          ? [entry.finding.id]
+          : []
+      ),
+    ]);
+    facts.complete = complete;
+    facts.tripped = gate.tripped;
+    // A reviewer alone decides now, so its comment can say why a decision
+    // did not go through; a panel decides once every member has reported.
+    const decision = await decideNow?.();
     await this.#report(
       assessment,
       context.target,
@@ -2520,6 +2726,7 @@ export class Reviewer implements Validation {
           }
           : {}),
         discussion: discussion !== undefined,
+        ...(decision !== undefined ? { decision } : {}),
         ...(discussion !== undefined && mention !== undefined
           ? {
             commands: {

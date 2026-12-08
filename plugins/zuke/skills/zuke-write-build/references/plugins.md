@@ -179,6 +179,20 @@ Depth and discussion knobs (all optional, per reviewer):
   across the run's reviewers — and 🚀 when a fixer pushes; on a `review` command
   comment 👍 started / 😕 cannot run; on a trusted maintainer reply 👀 read / ❤️
   decided a finding. GitHub and GitLab only; a no-op elsewhere.
+- `.approve((a) => a.requestChanges())` — submit a review **decision** on the PR
+  with the comment token. Approve the head when every reviewer of the target
+  reviewed the whole diff and left no finding open or accepted by a maintainer
+  (fixed and rebutted findings are resolved). With `.requestChanges()`, request
+  changes while any finding is open; a clean run's approval replaces the
+  request. With nothing open, a finding a maintainer accepted, a file the globs
+  left out, a truncation, a tripped gate or a skip withdraws the approval, lifts
+  the request and says why in the review comment. Pinned to the head behind the
+  PR's merge commit (shallow clones work) and submitted only while it is still
+  the head; stale approvals are withdrawn as each run starts, and it approves
+  only while the base branch's ruleset dismisses stale approvals on push. Reads
+  only reviews by the token's own login. Needs `.comment()`. GitHub only; it
+  counts toward required approvals when the token's account (a GitHub App) has
+  write access.
 - `.discussion((d) => d.threads())` — anchor each finding to its line as a PR
   **review thread**: the maintainer contests it by replying in that thread (no
   id to quote), and the reviewer replies with the outcome and resolves the

@@ -28595,6 +28595,16 @@ class AiReviewError extends Error
   override name: string
     The error name.
 
+class ApprovalSettings
+  Fluent settings for `Reviewer.approve`.
+
+  requestChanges(enabled: boolean): this
+    Also request changes while the review has open findings — any finding,
+    gating or not — so the pull request shows "changes requested" until a
+    clean review replaces it with an approval.
+  requestChanges_(): boolean
+    Whether `.requestChanges()` is set.
+
 class Budget
   A running token and cost budget for AI provider calls. Build one with
   {@link budget}, set caps with the fluent setters, then fold each call's usage
@@ -28991,6 +29001,26 @@ class Reviewer implements Validation
     GitLab have the reactions; on Azure DevOps and Bitbucket this is a no-op.
     `false` turns all of it off, as does `.quiet()`, under which the reviewer
     does not speak on the pull request.
+  approve(configure?: Configure<ApprovalSettings>): this
+    Submit a review decision on the pull request as the comment token: approve
+    it when the review is clean, and withdraw that approval when a later run
+    is not. Clean means the whole diff reviewed (nothing truncated, no changed
+    file left out by the globs), a gate that passed, and no finding left open
+    or accepted by a maintainer — an accepted finding is a known issue kept on
+    purpose, so a person approves. A finding fixed, refuted, or dismissed on
+    a rebuttal is resolved. With `.requestChanges()` in `configure`, also
+    request changes while findings are open; the next review with nothing
+    open lifts the request, and replaces it with an approval when it can.
+
+    The decision is the run's: in a panel (see {@link comment}) it covers
+    every member once any of them sets this, approves only when every member
+    is clean, and requests changes for any member's open finding. It is pinned
+    to the head behind the pull request's merge commit and submitted only
+    while that commit is still the head; approvals on older commits are
+    withdrawn as each run starts. A literal `.diff((d) => d.text(...))` never
+    decides. Needs `.comment()`. GitHub only for now; elsewhere it warns and
+    does nothing. Best-effort: a decision that does not go through is never a
+    failed review; the review comment says why, under its verdict.
   badge(emoji: string): this
     The emoji that marks this reviewer's findings — in the combined comment
     the reviewers of one target share (see {@link comment}), and on the review

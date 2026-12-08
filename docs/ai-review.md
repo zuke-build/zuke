@@ -655,6 +655,130 @@ there the feature is a no-op. `.quiet()` leaves the pull request alone, as it
 does for the comment, and `.reactions(false)` turns all of it off. Every GitHub
 reaction goes through `GhTasks` from `@zuke/gh`.
 
+### Approving the pull request
+
+`.approve()` turns the review's verdict into a review **decision** on the pull
+request, submitted with the comment token. Branch protection reads a decision; a
+comment and a reaction are only for people to read.
+
+```ts
+security = securityReviewer((r) =>
+  r.provider("claude").apiKey(this.key)
+    .comment()
+    .commentToken(this.reviewToken)
+    // Approve when the review is clean; request changes while findings are open.
+    .approve((a) => a.requestChanges())
+);
+```
+
+| The run                                                                                                                 | Decision                                                            |
+| ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| every reviewer reviewed the whole diff of the head and left nothing open                                                | **approve** the head                                                |
+| any finding is still open, gating or not                                                                                | withdraw the approval; **request changes** with `.requestChanges()` |
+| nothing open, but a finding a maintainer accepted, a member that skipped, a truncation, a file left out, a tripped gate | withdraw the approval and lift the request; say why                 |
+| the head moved on since the checkout                                                                                    | withdraw approvals of older commits; the newer run decides          |
+| no reviewer reviewed anything (no key, a refused command)                                                               | leave the pull request as it is                                     |
+
+- **The run decides, not one reviewer.** In a
+  [panel](#one-comment-for-a-runs-reviewers) (reviewers attached together to one
+  target), the panel decides for every member when any of them set `.approve()`:
+  it approves only when every member is clean, and any member's open finding
+  requests changes. Reviewers on another target are not counted, so attach every
+  reviewer you want counted to one target.
+- **"Clean" is the model's own verdict on the whole change.** A finding the
+  verifier refuted, or one muted by `.suppress(...)`, does not count. A finding
+  fixed, or dismissed because a maintainer's rebuttal convinced the reviewer, is
+  resolved. A finding a maintainer **accepted** is not open, so it requests no
+  changes, but it is a known issue kept on purpose. It blocks the approval, in
+  that run and every later one on the pull request: a person decided to keep it,
+  so a person approves. Without this, a pull request's author could accept their
+  own findings and have the bot approve the change. A changed file that
+  `.include(...)`, `.exclude(...)` or the default `**/*.lock` exclusion left out
+  was never reviewed, and neither was a file whose name git quotes (non-ASCII,
+  or holding a quote, tab or backslash), so a pull request that touches one is
+  not approved either.
+- **The decision is pinned to the reviewed commit.** A pull request's checkout
+  is GitHub's merge commit, whose second parent is the head that was reviewed.
+  The parents are read from the commit object, so a shallow (depth 1) clone
+  works. The decision is submitted only while that commit is still the head, and
+  approvals on older commits are withdrawn as each run starts. The head is read
+  again once an approval is in: a push that landed meanwhile has already had its
+  stale approvals dismissed, so the reviewer withdraws its own. A review of a
+  literal `.diff((d) => d.text(...))`, or of any checkout that is not the pull
+  request's merge commit (`GITHUB_SHA`), such as a workflow that checks out the
+  head itself, cannot be pinned and never decides.
+- **Only where stale approvals are dismissed.** A push whose run never reaches
+  the reviewer would leave an approval standing for commits no review saw. So
+  the reviewer approves only when the base branch's ruleset has **Dismiss stale
+  pull request approvals when new commits are pushed** on, and GitHub itself
+  withdraws every approval on a push. Without it, the reviewer withdraws its
+  approvals and says so. Classic branch protection is not readable with the
+  App's token, so use a ruleset.
+- **Only its own decisions.** Reviews are read as the reviewer's only when they
+  open with its marker and were submitted by the login the token authenticates
+  as, so another bot's marked review neither stands in for its decision nor
+  hides it.
+- **A decision replaces the previous one.** The host counts only the account's
+  latest decision, so a clean run's approval replaces an earlier request for
+  changes. A run with nothing open that cannot approve dismisses its own request
+  instead, so the pull request is not left showing changes requested for
+  findings that are gone, and says why it did not approve. Nothing is
+  resubmitted while the decision stands. A request for changes that a maintainer
+  dismisses stays dismissed on that commit; the next push gets a fresh one if
+  findings remain.
+- **Says why in the comment.** Whenever the decision does not go as the review
+  would have it (no approval, a withdrawn one, a request the host refused), the
+  review comment shows a **Review decision** line under the verdict with the
+  reason, as well as the job log. The decision is made before the comment is
+  posted, so the line is on the comment the run posts.
+- **Best-effort.** A host that refuses a decision gets that line and a console
+  warning. The review never fails because of it. GitHub refuses both decisions
+  on the author's own pull request, so a pull request the App opened is never
+  approved by the App.
+- **Needs `.comment()`**, and fails the review without it. Only GitHub supports
+  it for now; on other hosts it warns once and does nothing.
+
+On GitHub, a decision counts toward a ruleset's or branch protection's required
+approvals when the account that submits it has write access:
+
+1. Post as a **GitHub App**
+   ([Who the reviews post as](#who-the-reviews-post-as)) whose installation
+   token holds `pull-requests: write`, and install the App on the repository.
+   Its approval counts as one approving review. With `GITHUB_TOKEN` instead,
+   also turn on **Settings → Actions → General → Allow GitHub Actions to create
+   and approve pull requests**.
+2. In the ruleset (or branch protection) for the default branch, require a pull
+   request with **Required approvals** of at least 1, and turn on **Dismiss
+   stale pull request approvals when new commits are pushed**. The reviewer does
+   not approve without it.
+3. If **Require review from Code Owners** is on, the App's approval does not
+   satisfy it, because an App cannot be a code owner. Turn that rule off, or
+   narrow `CODEOWNERS` to the paths a person must approve.
+4. If **Restrict who can dismiss pull request reviews** is on, add the App to
+   the allowed list. Otherwise it cannot withdraw its own approvals.
+5. **Require approval of the most recent reviewable push** counts the App's
+   approval only when someone other than the App pushed last. A fixer that
+   pushes as the App (`aiFixer`, `agentFixer`) leaves that push for a person to
+   approve.
+
+A request for changes from an account with write access blocks the merge while
+it stands, as long as the ruleset requires a pull request at all.
+
+**Weigh this before you turn it on.** With **Required approvals** at 1, a clean
+AI review is enough to merge. Anyone who can open a pull request that the
+reviewer runs on can try to talk the model into a clean verdict from inside the
+diff. The `pull_request` review job also runs the pull request's own build file
+with the App's credentials, so an author with push access can change the
+reviewer's configuration in their branch, or use the token directly. That
+exposure exists whether or not `.approve()` is on. What `.approve()` changes is
+that the App's approval now merges. The generated workflow reviews only pull
+requests from the repository itself, not from forks, so this is everyone with
+push access. To keep a person in the loop, set **Required approvals** to 2: the
+App's approval then counts as one of them. Or keep 1, so the App's approval
+alone makes a pull request mergeable, and restrict who merges: tick **Restrict
+updates** in the ruleset and make the maintainers its only bypass actors, for
+pull requests only. A person then still signs off every merge.
+
 ## Token usage
 
 If the provider's response reports token counts, the review prints them as a

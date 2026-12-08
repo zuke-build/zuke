@@ -68833,6 +68833,30 @@
           ]
         },
         {
+          "name": "ApprovalSettings",
+          "doc": "Fluent settings for `Reviewer.approve`.",
+          "extends": null,
+          "setters": [
+            {
+              "name": "requestChanges",
+              "doc": "Also request changes while the review has open findings — any finding,\ngating or not — so the pull request shows \"changes requested\" until a\nclean review replaces it with an approval.",
+              "params": [
+                {
+                  "name": "enabled",
+                  "type": {
+                    "kind": "boolean"
+                  },
+                  "rest": false,
+                  "optional": true
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            }
+          ]
+        },
+        {
           "name": "DiscussionSettings",
           "doc": "Fluent settings for \"./reviewer.ts\".Reviewer.discussion — who the\nreviewer listens to on the PR thread, and how much of it the model may see.",
           "extends": null,
@@ -69274,6 +69298,24 @@
                   },
                   "rest": false,
                   "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "approve",
+              "doc": "Submit a review decision on the pull request as the comment token: approve\nit when the review is clean, and withdraw that approval when a later run\nis not. Clean means the whole diff reviewed (nothing truncated, no changed\nfile left out by the globs), a gate that passed, and no finding left open\nor accepted by a maintainer — an accepted finding is a known issue kept on\npurpose, so a person approves. A finding fixed, refuted, or dismissed on\na rebuttal is resolved. With `.requestChanges()` in `configure`, also\nrequest changes while findings are open; the next review with nothing\nopen lifts the request, and replaces it with an approval when it can.\n\nThe decision is the run's: in a panel (see comment) it covers\nevery member once any of them sets this, approves only when every member\nis clean, and requests changes for any member's open finding. It is pinned\nto the head behind the pull request's merge commit and submitted only\nwhile that commit is still the head; approvals on older commits are\nwithdrawn as each run starts. A literal `.diff((d) => d.text(...))` never\ndecides. Needs `.comment()`. GitHub only for now; elsewhere it warns and\ndoes nothing. Best-effort: a decision that does not go through is never a\nfailed review; the review comment says why, under its verdict.",
+              "params": [
+                {
+                  "name": "configure",
+                  "type": {
+                    "kind": "configure",
+                    "settings": "ApprovalSettings"
+                  },
+                  "rest": false,
+                  "optional": true
                 }
               ],
               "returns": {

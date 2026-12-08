@@ -4703,3 +4703,116 @@ test("a comment-started run acknowledges the command with 👍 before the review
     true,
   );
 });
+
+/**
+ * Review pull request 7 with `.approve((a) => a.requestChanges())` from a
+ * depth-1 checkout of its merge commit, whose second parent is the head the
+ * API reports. Resolves to the review decisions posted.
+ */
+async function approveRound(
+  comments: unknown[],
+  assessment: unknown,
+): Promise<Call[]> {
+  const head = "a".repeat(40);
+  const merge = "b".repeat(40);
+  const { fetch: inner, calls } = discussionFetch(comments, [
+    claude(assessment),
+  ]);
+  // The pull request's head and base, a base whose rules dismiss stale
+  // approvals, and the token's own login.
+  const withHead: typeof fetch = (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    const url = String(input);
+    if (url === `${GITHUB_API}/repos/zuke-build/zuke/pulls/7`) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ head: { sha: head }, base: { ref: "master" } }),
+        ),
+      );
+    }
+    if (url.includes("/rules/branches/master")) {
+      return Promise.resolve(
+        new Response(JSON.stringify([{
+          type: "pull_request",
+          parameters: { dismiss_stale_reviews_on_push: true },
+        }])),
+      );
+    }
+    if (url.endsWith("/graphql") && String(init?.body).includes("viewer")) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ data: { viewer: { login: "app" } } })),
+      );
+    }
+    return inner(input, init);
+  };
+  const git = (argv: string[]) =>
+    Promise.resolve(
+      argv[1] === "rev-parse"
+        ? merge
+        : argv[1] === "cat-file"
+        ? `tree 1\nparent ${"c".repeat(40)}\nparent ${head}\n`
+        : DIFF,
+    );
+  await captured(() =>
+    withEnv({ GITHUB_SHA: merge }, () =>
+      inPr(async () => {
+        await securityReviewer((r) =>
+          r.provider("claude").apiKey("k")
+            .comment().discussion((d) => d.commands("@zuke-build"))
+            .approve((a) => a.requestChanges())
+            .exec(git)
+            .fetch(withHead)
+        ).validate(noRedactionContext("t"));
+      }))
+  );
+  return calls.filter((c) =>
+    c.method === "POST" && c.url.endsWith("/pulls/7/reviews")
+  );
+}
+
+test("a finding a person accepted blocks the approval and requests no changes", async () => {
+  // The author of the pull request can accept their own findings; with
+  // `.approve()` that must not turn into the bot approving their change.
+  const decisions = await approveRound([{
+    id: 2,
+    body: `@zuke-build accept ${ID}: by design`,
+    user: { login: "author", type: "User" },
+    author_association: "MEMBER",
+  }], { score: 9, severity: "high", findings: [FINDING] });
+  assertEquals(decisions, []);
+});
+
+test("a finding accepted in an earlier round still blocks the approval once the model drops it", async () => {
+  // Round two: the model, told the finding is accepted, no longer reports it.
+  const prior = `${MARKER}\nold report\n${
+    encodeState({
+      findings: [{
+        id: ID,
+        title: FINDING.title,
+        severity: "high",
+        status: "accepted",
+        rationale: "by design",
+        author: "author",
+      }],
+    })
+  }`;
+  const decisions = await approveRound([{
+    id: 1,
+    body: prior,
+    user: { login: "github-actions[bot]", type: "Bot" },
+    author_association: "NONE",
+  }], { score: 0, severity: "none", findings: [] });
+  assertEquals(decisions, []);
+});
+
+test("a clean round with nothing a person closed does approve", async () => {
+  const decisions = await approveRound([], {
+    score: 0,
+    severity: "none",
+    findings: [],
+  });
+  assertEquals(decisions.length, 1);
+  assertStringIncludes(decisions[0].body, '"event":"APPROVE"');
+});

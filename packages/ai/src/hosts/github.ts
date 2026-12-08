@@ -23,6 +23,7 @@ import {
   githubReplyReactions,
   postReaction,
 } from "./github_reactions.ts";
+import { githubPullReviews } from "./github_pull_reviews.ts";
 import { rerunGithubReview } from "./github_rerun.ts";
 import { githubReviewThreads } from "./github_threads.ts";
 import {
@@ -358,5 +359,10 @@ export const githubHost: ReviewHost = {
     const context = resolveGithubContext(token, env);
     if (context === undefined) return undefined;
     return githubReplyReactions(context);
+  },
+  pullReviews(token, env) {
+    const context = resolveGithubContext(token, env);
+    if (context === undefined) return undefined;
+    return githubPullReviews(context);
   },
 };

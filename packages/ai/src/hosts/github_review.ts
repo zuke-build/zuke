@@ -15,7 +15,7 @@
  */
 
 import type { GithubContext } from "./github.ts";
-import { GITHUB_API as API, githubHeaders } from "./github_api.ts";
+import { githubHeaders, githubPullUrl } from "./github_api.ts";
 import { headSha, listReviewComments } from "./github_threads.ts";
 
 /** One inline suggestion anchored to a line range on the PR's new file. */
@@ -86,8 +86,7 @@ export async function postSuggestions(
   const sha = await headSha(context, doFetch);
   if (sha === undefined) return 0;
   const seen = await existingKeys(context, doFetch);
-  const url =
-    `${API}/repos/${context.owner}/${context.repo}/pulls/${context.pull}/comments`;
+  const url = `${githubPullUrl(context)}/comments`;
   let created = 0;
   for (const s of suggestions) {
     if (seen.has(s.key)) continue;

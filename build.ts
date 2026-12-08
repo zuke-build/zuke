@@ -1453,7 +1453,7 @@ class ZukeBuild extends Build {
       // merge and diffs it against the base it was merged onto, and nothing
       // from this checkout — the default branch — is reviewed.
       .diff((d) => d.base(EnvTasks.get("ZUKE_REVIEW_BASE") ?? "origin/master"))
-      .maxDiffTokens(20000)
+      .maxDiffTokens(60000)
       // Deeper review: judge against this file's documented conventions (read
       // from the diff base, so a PR can't rewrite the rules it's judged by),
       // see the changed files whole rather than as bare hunks, and
@@ -1481,6 +1481,19 @@ class ZukeBuild extends Build {
       // a finding as accepted for the PR — the honest vehicle for "by design"
       // that the reworded-finding loop on #634 lacked (#637, #641).
       .discussion((d) => d.threads().commands("@zuke-build"))
+      // The reviewers' decision on the pull request, as `zuke-build[bot]`:
+      // approve when every reviewer of the target passes with no open
+      // finding, request changes while any is open. The App's approval counts
+      // toward the default branch's required review only once the ruleset lets
+      // it (no Code Owner review); a request for changes blocks the merge until
+      // a clean run replaces it. See docs/ai-review.md, "Approving the pull
+      // request", for the settings and the trade it makes. The trade taken
+      // here: the master ruleset needs one approval, so a clean review is
+      // enough to make a pull request mergeable, and a diff that talks the
+      // model into a clean verdict gets that far; but only the maintainer may
+      // merge (Restrict updates, with the maintainer as the one bypass), so a
+      // person still signs off every merge.
+      .approve((a) => a.requestChanges())
       // Dismissed false positives, kept auditable under "Suppressed": a build's
       // own readiness probe / tcpReachable run build-author code that connects
       // to an address the author typed — no more capability than any other line
@@ -1706,7 +1719,7 @@ class ZukeBuild extends Build {
           "(`StateHost`, `EnvReader`, an injected `fetch`) exists.",
       )
       .diff((d) => d.base(EnvTasks.get("ZUKE_REVIEW_BASE") ?? "origin/master"))
-      .maxDiffTokens(20000)
+      .maxDiffTokens(60000)
       // Same conventions document and discussion loop as the security review —
       // refuted quality findings stay dismissed instead of looping, too. The
       // verify pass proved itself on the v2 PR: the security reviewer (which
@@ -1715,6 +1728,8 @@ class ZukeBuild extends Build {
       // a reworded false positive — so it verifies now as well.
       .conventionsFile("AGENTS.md")
       .discussion((d) => d.threads().commands("@zuke-build"))
+      // The panel's decision — see the security review's `.approve(...)`.
+      .approve((a) => a.requestChanges())
       .verify()
       // Dismissed false positives from the v2 PR, kept auditable under
       // "Suppressed": `31ce99tz9w4ef` claims the comment upsert trusts any

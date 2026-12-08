@@ -3,7 +3,7 @@
 
 import { test } from "../../../tests/_testing.ts";
 import { assertEquals } from "../../../tests/_assert.ts";
-import { filterDiff } from "../src/diff.ts";
+import { fileSectionCount, filterDiff } from "../src/diff.ts";
 
 /** A minimal one-file diff section for `path`. */
 function section(path: string): string {
@@ -43,4 +43,12 @@ test("filterDiff keeps preamble but drops an unparseable file section when filte
   assertEquals(out.includes("some git advice"), true); // preamble kept
   assertEquals(out.includes("src/x.ts"), true); // parseable file kept
   assertEquals(out.includes("Binary files differ"), false); // fail-safe: dropped
+});
+
+test("fileSectionCount counts file sections by header, quoted paths included", () => {
+  const plain = "diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@\n+1\n";
+  const quoted = 'diff --git "a/\\303\\261.ts" "b/\\303\\261.ts"\n' +
+    '+++ "b/\\303\\261.ts"\n@@\n+2\n';
+  assertEquals(fileSectionCount(""), 0);
+  assertEquals(fileSectionCount(plain + quoted), 2);
 });

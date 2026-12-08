@@ -24,9 +24,10 @@
  * @module
  */
 
+import type { ApprovalSettings, ReviewFacts, StaleScope } from "./approval.ts";
 import { AiReviewError } from "./errors.ts";
 import { cell, html } from "./markdown.ts";
-import { location, severityLabel } from "./report.ts";
+import { decisionLine, location, severityLabel } from "./report.ts";
 import { rank } from "./severity.ts";
 import type { AssessmentFinding, AssessmentType, Severity } from "./types.ts";
 
@@ -85,7 +86,7 @@ export const BADGES: Readonly<Record<AssessmentType, string>> = {
  * A panel being filled during one run: what each member handed in, the errors
  * they held back, and whether any of them appends rather than updates.
  */
-export class Panel {
+export class Panel implements StaleScope {
   /** The members' names, in the order they run. */
   readonly members: readonly string[];
   /** The name the panel's comment is marked with. */
@@ -96,6 +97,20 @@ export class Panel {
   readonly errors: Array<{ name: string; error: unknown }> = [];
   /** Whether any member posts in `"append"` mode. */
   append = false;
+  /** Each member's {@link ReviewFacts}, by name, once it has finished. */
+  readonly facts = new Map<string, ReviewFacts>();
+  /**
+   * The members' merged `.approve()` settings, when any member set them:
+   * request changes is on when any member asks for it.
+   */
+  approval?: ApprovalSettings;
+  /**
+   * Why the run's review decision did not go as the review would have it,
+   * once it has been made — shown in the panel's comment.
+   */
+  decision?: string;
+  /** The members' one withdrawal of stale approvals, once it has started. */
+  stale?: Promise<void>;
 
   /** A panel of the reviewers named `members`, in the order they run. */
   constructor(members: readonly string[]) {
@@ -322,6 +337,7 @@ export function renderPanel(panel: Panel, target: string): string {
     "",
     overall(panel),
     "",
+    ...(panel.decision === undefined ? [] : [decisionLine(panel.decision), ""]),
     ...verdictTable(panel),
     "",
     ...findingsTable(panel),
