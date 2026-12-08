@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.18.0](https://github.com/zuke-build/zuke/compare/ai-v2.17.1...ai-v2.18.0) (2026-12-08)
+
+
+### Features
+
+* **ai:** let a clean AI review approve the pull request ([#1295](https://github.com/zuke-build/zuke/issues/1295)) ([2b90ac2](https://github.com/zuke-build/zuke/commit/2b90ac2781993ca833d831e1de8e689e19823192))
+
 ## [2.17.1](https://github.com/zuke-build/zuke/compare/ai-v2.17.0...ai-v2.17.1) (2026-12-07)
 
 
