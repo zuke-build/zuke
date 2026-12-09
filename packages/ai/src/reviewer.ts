@@ -509,9 +509,11 @@ export class Reviewer implements Validation {
    * to the head behind the pull request's merge commit and submitted only
    * while that commit is still the head; approvals on older commits are
    * withdrawn as each run starts. A literal `.diff((d) => d.text(...))` never
-   * decides. Needs `.comment()`. GitHub only for now; elsewhere it warns and
-   * does nothing. Best-effort: a decision that does not go through is never a
-   * failed review; the review comment says why, under its verdict.
+   * decides, and nor does a pull request opened by the account the review
+   * posts as, which the host would refuse. Needs `.comment()`. GitHub only
+   * for now; elsewhere it warns and does nothing. Best-effort: a decision
+   * that does not go through is never a failed review; the review comment
+   * says why, under its verdict.
    */
   approve(configure?: Configure<ApprovalSettings>): this {
     const settings = new ApprovalSettings();

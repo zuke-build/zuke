@@ -677,6 +677,7 @@ security = securityReviewer((r) =>
 | any finding is still open, gating or not                                                                                | withdraw the approval; **request changes** with `.requestChanges()` |
 | nothing open, but a finding a maintainer accepted, a member that skipped, a truncation, a file left out, a tripped gate | withdraw the approval and lift the request; say why                 |
 | the head moved on since the checkout                                                                                    | withdraw approvals of older commits; the newer run decides          |
+| the pull request was opened by the account the review posts as                                                          | submit nothing, which GitHub would refuse; say why                  |
 | no reviewer reviewed anything (no key, a refused command)                                                               | leave the pull request as it is                                     |
 
 - **The run decides, not one reviewer.** In a
@@ -731,10 +732,13 @@ security = securityReviewer((r) =>
   review comment shows a **Review decision** line under the verdict with the
   reason, as well as the job log. The decision is made before the comment is
   posted, so the line is on the comment the run posts.
+- **Not on its own pull requests.** GitHub refuses both decisions from the pull
+  request's author, so on a pull request opened by the account the review posts
+  as (say, one the App opened for a dependency bump) the reviewer submits none.
+  The **Review decision** line says that the account opened it, so a person
+  approves.
 - **Best-effort.** A host that refuses a decision gets that line and a console
-  warning. The review never fails because of it. GitHub refuses both decisions
-  on the author's own pull request, so a pull request the App opened is never
-  approved by the App.
+  warning. The review never fails because of it.
 - **Needs `.comment()`**, and fails the review without it. Only GitHub supports
   it for now; on other hosts it warns once and does nothing.
 

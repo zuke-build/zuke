@@ -65,10 +65,11 @@ interface Review {
  * the bot) and PUTs dismiss, on a base branch whose ruleset dismisses stale
  * approvals unless `stale` is false, for a token that GraphQL knows as the bot,
  * with `comments` on the conversation, a push as the approval is posted with
- * `pushOnApprove`, a pull request that names no base branch with `noBase`, and
- * rules GitHub fails to answer for with `noRules`. Any other GitHub call
- * answers an empty listing or an id; provider calls are answered from
- * `responses` in order.
+ * `pushOnApprove`, a pull request that names no base branch with `noBase`,
+ * rules GitHub fails to answer for with `noRules`, and a pull request the bot
+ * itself opened with `ownPull`, whose reviews GitHub refuses as it does. Any
+ * other GitHub call answers an empty listing or an id; provider calls are
+ * answered from `responses` in order.
  */
 function fakeGithub(
   responses: string[],
@@ -79,6 +80,7 @@ function fakeGithub(
     pushOnApprove?: boolean;
     noBase?: boolean;
     noRules?: boolean;
+    ownPull?: boolean;
   } = {},
 ) {
   const {
@@ -87,6 +89,7 @@ function fakeGithub(
     pushOnApprove = false,
     noBase = false,
     noRules = false,
+    ownPull = false,
   } = options;
   let served = 0;
   let head = HEAD;
@@ -104,6 +107,9 @@ function fakeGithub(
           JSON.stringify({
             head: { sha: head },
             ...(noBase ? {} : { base: { ref: "master" } }),
+            ...(ownPull
+              ? { user: { login: "zuke-build[bot]", type: "Bot" } }
+              : {}),
           }),
         ),
       );
@@ -131,6 +137,8 @@ function fakeGithub(
       if (method === "PUT" && dismissal !== null) {
         const review = reviews.find((r) => r.id === Number(dismissal[1]));
         if (review !== undefined) review.state = "DISMISSED";
+      } else if (method === "POST" && ownPull) {
+        return Promise.resolve(new Response("{}", { status: 422 }));
       } else if (method === "POST") {
         const sent = JSON.parse(String(init?.body));
         if (pushOnApprove && sent.event === "APPROVE") head = OLD;
@@ -516,6 +524,29 @@ test("a reviewer alone puts why it did not approve in its own comment", async ()
     "⚠️ **Review decision:** did not approve: the base branch's rules do not " +
       "dismiss stale approvals",
   );
+});
+
+test("a pull request the App opened is not sent a decision, and the comment says why", async () => {
+  for (const [first, said] of [
+    [CLEAN, "did not approve"],
+    [FINDING, "did not request changes"],
+  ]) {
+    const github = fakeGithub([first, CLEAN], [], { ownPull: true });
+    const { code } = await review(
+      github,
+      (r) => r.comment().approve((a) => a.requestChanges()),
+      null,
+    );
+    assertEquals(code, 0);
+    assertEquals(github.reviews, []);
+    assertEquals(github.posted.length, 1);
+    assertStringIncludes(
+      github.posted[0],
+      `⚠️ **Review decision:** ${said}: the pull request was opened by the ` +
+        "account the review posts as",
+    );
+    assertEquals(github.posted[0].includes("the host refused"), false);
+  }
 });
 
 test("a decision that goes through adds nothing to the comment", async () => {

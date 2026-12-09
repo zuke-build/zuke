@@ -159,6 +159,10 @@ const RESOLVED =
 /** Why a decision was not made, or not kept, when the head moved on. */
 const MOVED = "the pull request has new commits since the review";
 
+/** Why no decision is submitted on a pull request the token itself opened. */
+const AUTHOR = "the pull request was opened by the account the review " +
+  "posts as, and the host does not let a pull request's author review it";
+
 /**
  * Where {@link clearStale} remembers that it ran: a panel, whose members share
  * one clearing, or a lone reviewer's single validation. The memo lives and
@@ -231,6 +235,8 @@ export async function settle(
         approvalBody(names, decision.head),
         doFetch,
       );
+      // The token opened the pull request, so it never held a decision on it.
+      if (posted === "author") return `did not approve: ${AUTHOR}`;
       if (posted === "posted") {
         // A push that landed between the host's head check and the approval
         // has already had its stale approvals dismissed, so GitHub would
@@ -274,6 +280,7 @@ export async function settle(
         doFetch,
       );
       if (posted === "posted") return undefined;
+      if (posted === "author") return `did not request changes: ${AUTHOR}`;
       return posted === "moved"
         ? `did not request changes: ${MOVED}`
         : "could not request changes on the pull request (the host refused)";

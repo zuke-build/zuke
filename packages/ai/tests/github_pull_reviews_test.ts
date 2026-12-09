@@ -53,6 +53,7 @@ function github(
     refuse?: boolean;
     base?: string;
     rules?: unknown[];
+    opener?: { login: string; type: string };
   } = {},
 ) {
   const writes: string[] = [];
@@ -83,6 +84,7 @@ function github(
         new Response(JSON.stringify({
           head: { sha: options.head ?? A },
           base: { ref: options.base ?? "main" },
+          user: options.opener,
         })),
       );
     }
@@ -116,6 +118,46 @@ test("approve submits an APPROVE review pinned to the reviewed commit, marked", 
   assertEquals(sent.event, "APPROVE");
   assertEquals(sent.commit_id, A);
   assertEquals(sent.body, `${pullReviewMarker("APPROVE")}\nclean`);
+});
+
+test("a pull request the token opened gets no decision: GitHub would refuse it", async () => {
+  const reviews = githubPullReviews(CONTEXT);
+  for (
+    const [opener, self] of [
+      [{ login: "zuke-build[bot]", type: "Bot" }, "zuke-build"],
+      [{ login: "zuke-build[bot]", type: "Bot" }, "zuke-build[bot]"],
+      [{ login: "me", type: "User" }, "me"],
+    ] as const
+  ) {
+    const gh = github({ opener, self });
+    assertEquals(await reviews.approve(A, "clean", gh.fetch), "author");
+    assertEquals(await reviews.requestChanges(A, "fix", gh.fetch), "author");
+    assertEquals(gh.writes, []);
+  }
+});
+
+test("another account's pull request, or a login the token cannot read, is still decided", async () => {
+  const reviews = githubPullReviews(CONTEXT);
+  for (
+    const [opener, self] of [
+      [{ login: "maintainer", type: "User" }, "zuke-build"],
+      [{ login: "other[bot]", type: "Bot" }, "zuke-build"],
+      [{ login: "zuke-build[bot]", type: "Bot" }, null],
+    ] as const
+  ) {
+    const gh = github({ opener, self });
+    assertEquals(await reviews.approve(A, "clean", gh.fetch), "posted");
+    assertEquals(gh.writes.length, 1);
+  }
+});
+
+test("a person named like the App, plus the suffix, is not the App", async () => {
+  const gh = github({
+    opener: { login: "zuke-build[bot]", type: "User" },
+    self: "zuke-build",
+  });
+  const reviews = githubPullReviews(CONTEXT);
+  assertEquals(await reviews.approve(A, "clean", gh.fetch), "posted");
 });
 
 test("approve refuses a commit that is no longer the head", async () => {
