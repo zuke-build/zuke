@@ -340,7 +340,7 @@ async function dismissOwn(
 
 /** The GitHub {@link PullReviews} of one pull request. */
 export function githubPullReviews(context: GithubContext): PullReviews {
-  const state = async (
+  const head = async (
     doFetch: typeof fetch,
   ): Promise<PullState | undefined> => {
     try {
@@ -358,8 +358,6 @@ export function githubPullReviews(context: GithubContext): PullReviews {
       return undefined;
     }
   };
-  // A {@link PullState} is a {@link PullHead}, so the head is the state as read.
-  const head = state;
   /**
    * Submit `event` on `sha` unless `done` says the token's latest decision
    * already stands for it — the one flow both decisions share.
@@ -371,7 +369,7 @@ export function githubPullReviews(context: GithubContext): PullReviews {
     doFetch: typeof fetch,
     done: (latest: Decision) => boolean,
   ): Promise<PullReviewPost> => {
-    const now = await state(doFetch);
+    const now = await head(doFetch);
     if (now === undefined) return "refused";
     if (now.sha !== sha) return "moved";
     try {
