@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.18.1](https://github.com/zuke-build/zuke/compare/ai-v2.18.0...ai-v2.18.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **ai:** skip review decisions on the token's own pull request ([#1300](https://github.com/zuke-build/zuke/issues/1300)) ([d8e071c](https://github.com/zuke-build/zuke/commit/d8e071c7f3c7a578542441a3ad1e5804adb4d050))
+
 ## [2.18.0](https://github.com/zuke-build/zuke/compare/ai-v2.17.1...ai-v2.18.0) (2026-12-08)
 
 
