@@ -300,8 +300,8 @@ export interface ReviewHost {
  * the pull request's head is no longer the commit that was reviewed, so
  * nothing was submitted; `"author"` when the pull request was opened by the
  * very account the token authenticates as and the host does not let a pull
- * request's author review it, so nothing was submitted; `"refused"` when the host declined
- * (no permission, a host error).
+ * request's author review it, so nothing was submitted; `"refused"` when the
+ * host declined (no permission, a host error).
  */
 export type PullReviewPost = "posted" | "moved" | "author" | "refused";
 
