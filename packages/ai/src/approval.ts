@@ -161,7 +161,7 @@ const MOVED = "the pull request has new commits since the review";
 
 /** Why no decision is submitted on a pull request the token itself opened. */
 const AUTHOR = "the pull request was opened by the account the review " +
-  "posts as, and GitHub does not let a pull request's author review it";
+  "posts as, and the host does not let a pull request's author review it";
 
 /**
  * Where {@link clearStale} remembers that it ran: a panel, whose members share

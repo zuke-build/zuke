@@ -291,7 +291,7 @@ test("settle: a pull request the token opened is not approved, and nothing else 
       noFetch,
     ),
     "did not approve: the pull request was opened by the account the review " +
-      "posts as, and GitHub does not let a pull request's author review it",
+      "posts as, and the host does not let a pull request's author review it",
   );
   assertEquals(log, ["risk main", `approve ${A}`]);
 });
@@ -333,7 +333,7 @@ test("settle: a request for changes that did not land says why", async () => {
       ],
       [
         "author",
-        "did not request changes: the pull request was opened by the account the review posts as, and GitHub does not let a pull request's author review it",
+        "did not request changes: the pull request was opened by the account the review posts as, and the host does not let a pull request's author review it",
       ],
     ] as const
   ) {
