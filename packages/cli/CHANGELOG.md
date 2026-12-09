@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.15.1](https://github.com/zuke-build/zuke/compare/cli-v2.15.0...cli-v2.15.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **ai:** skip review decisions on the token's own pull request ([#1300](https://github.com/zuke-build/zuke/issues/1300)) ([d8e071c](https://github.com/zuke-build/zuke/commit/d8e071c7f3c7a578542441a3ad1e5804adb4d050))
+
 ## [2.15.0](https://github.com/zuke-build/zuke/compare/cli-v2.14.3...cli-v2.15.0) (2026-12-08)
 
 
