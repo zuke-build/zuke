@@ -298,10 +298,12 @@ export interface ReviewHost {
  * How a {@link PullReviews} submission ended: `"posted"` when the host now
  * shows the token's decision — including when it already did; `"moved"` when
  * the pull request's head is no longer the commit that was reviewed, so
- * nothing was submitted; `"refused"` when the host declined (no permission,
- * the token's own pull request, a host error).
+ * nothing was submitted; `"author"` when the pull request was opened by the
+ * very account the token authenticates as, which no host lets review its own
+ * pull request, so nothing was submitted; `"refused"` when the host declined
+ * (no permission, a host error).
  */
-export type PullReviewPost = "posted" | "moved" | "refused";
+export type PullReviewPost = "posted" | "moved" | "author" | "refused";
 
 /**
  * The pull request's head commit and the branch it merges into, read

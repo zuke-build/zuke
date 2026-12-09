@@ -140,12 +140,24 @@ async function viewerLogin(
 }
 
 /**
- * Whether `decision` was submitted by `self`. A bot's review names it with
- * the `[bot]` suffix, which the viewer's login may lack.
+ * Whether the account `author` — a bot when `bot` — is `self`. A bot's login
+ * carries the `[bot]` suffix, which the viewer's login may lack.
  */
-function bySelf(decision: Decision, self: string): boolean {
-  const { author, bot } = decision.comment;
+function isSelf(author: string, bot: boolean, self: string): boolean {
   return author === self || (bot && author === `${self}[bot]`);
+}
+
+/** Whether `decision` was submitted by `self`. */
+function bySelf(decision: Decision, self: string): boolean {
+  return isSelf(decision.comment.author, decision.comment.bot, self);
+}
+
+/** The account that opened a pull request. */
+interface Opener {
+  /** Its login, with the `[bot]` suffix when it is a bot. */
+  login: string;
+  /** Whether GitHub types the account as a bot. */
+  bot: boolean;
 }
 
 /** The marked reviews on a pull request, and who the token is. */
@@ -159,14 +171,11 @@ interface MarkedDecisions {
   self: string | undefined;
 }
 
-/**
- * The marked reviews on the pull request and the token's login. The login is
- * only looked up when there is a marked review to judge.
- */
-async function markedDecisions(
+/** The reviews on the pull request that open with a {@link pullReviewMarker}. */
+async function markedReviews(
   context: GithubContext,
   doFetch: typeof fetch,
-): Promise<MarkedDecisions> {
+): Promise<Decision[]> {
   const marked: Decision[] = [];
   await paginateLinked(
     `${githubPullUrl(context)}/reviews?per_page=100`,
@@ -178,6 +187,18 @@ async function markedDecisions(
       if (decision !== undefined) marked.push(decision);
     },
   );
+  return marked;
+}
+
+/**
+ * The marked reviews on the pull request and the token's login. The login is
+ * only looked up when there is a marked review to judge.
+ */
+async function markedDecisions(
+  context: GithubContext,
+  doFetch: typeof fetch,
+): Promise<MarkedDecisions> {
+  const marked = await markedReviews(context, doFetch);
   if (marked.length === 0) return { marked, self: undefined };
   return { marked, self: await viewerLogin(context, doFetch) };
 }
@@ -313,18 +334,30 @@ async function dismissOwn(
 
 /** The GitHub {@link PullReviews} of one pull request. */
 export function githubPullReviews(context: GithubContext): PullReviews {
-  const head = async (
+  /** The head and base, plus who opened the pull request, when known. */
+  const state = async (
     doFetch: typeof fetch,
-  ): Promise<PullHead | undefined> => {
+  ): Promise<(PullHead & { opener?: Opener }) | undefined> => {
     try {
       const pull = await readPull(context, doFetch);
       const sha = pullField(pull, "head", "sha");
-      return sha === undefined
-        ? undefined
-        : { sha, base: pullField(pull, "base", "ref") ?? "" };
+      if (sha === undefined) return undefined;
+      const base = pullField(pull, "base", "ref") ?? "";
+      const login = pullField(pull, "user", "login");
+      return login === undefined ? { sha, base } : {
+        sha,
+        base,
+        opener: { login, bot: dig(pull, "user", "type") === "Bot" },
+      };
     } catch {
       return undefined;
     }
+  };
+  const head = async (
+    doFetch: typeof fetch,
+  ): Promise<PullHead | undefined> => {
+    const now = await state(doFetch);
+    return now === undefined ? undefined : { sha: now.sha, base: now.base };
   };
   /**
    * Submit `event` on `sha` unless `done` says the token's latest decision
@@ -337,11 +370,21 @@ export function githubPullReviews(context: GithubContext): PullReviews {
     doFetch: typeof fetch,
     done: (latest: Decision) => boolean,
   ): Promise<PullReviewPost> => {
-    const now = await head(doFetch);
+    const now = await state(doFetch);
     if (now === undefined) return "refused";
     if (now.sha !== sha) return "moved";
     try {
-      const { marked, self } = await markedDecisions(context, doFetch);
+      const self = await viewerLogin(context, doFetch);
+      // GitHub refuses any review by the pull request's own author, so one
+      // the token opened is not sent a decision it would only refuse.
+      const { opener } = now;
+      if (
+        self !== undefined && opener !== undefined &&
+        isSelf(opener.login, opener.bot, self)
+      ) {
+        return "author";
+      }
+      const marked = await markedReviews(context, doFetch);
       // An unknown login reads no review as ours: a decision another account
       // left must never stand in for the one this run would submit.
       const latest = self === undefined

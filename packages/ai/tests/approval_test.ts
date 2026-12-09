@@ -280,6 +280,22 @@ test("settle: an approval that did not land withdraws the rest, keeping the curr
   assertStringIncludes(refused.messages[1], "request for changes is lifted");
 });
 
+test("settle: a pull request the token opened is not approved, and nothing else is touched", async () => {
+  const { reviews, log } = recorder({ post: "author" });
+  assertEquals(
+    await settle(
+      { kind: "approve", head: A, base: "main" },
+      true,
+      ["security review"],
+      reviews,
+      noFetch,
+    ),
+    "did not approve: the pull request was opened by the account the review " +
+      "posts as, and GitHub does not let a pull request's author review it",
+  );
+  assertEquals(log, ["risk main", `approve ${A}`]);
+});
+
 test("settle: findings withdraw the approval, and request changes only when asked", async () => {
   const plain = recorder();
   await settle(
@@ -314,6 +330,10 @@ test("settle: a request for changes that did not land says why", async () => {
       [
         "refused",
         "could not request changes on the pull request (the host refused)",
+      ],
+      [
+        "author",
+        "did not request changes: the pull request was opened by the account the review posts as, and GitHub does not let a pull request's author review it",
       ],
     ] as const
   ) {
