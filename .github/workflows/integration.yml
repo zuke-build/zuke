@@ -25,7 +25,7 @@ jobs:
           - windows-latest
     steps:
       - name: Harden and check out with Zuke
-        uses: zuke-build/zuke@f141aa93020940f65349f87a96bab93b44cab160 # v1.0.12
+        uses: zuke-build/zuke@56412809d64582a6eaf4722ba54a35785a9808f6 # v1.0.13
         with:
           egress-policy: audit
           persist-credentials: "false"
