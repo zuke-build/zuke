@@ -160,6 +160,12 @@ interface Opener {
   bot: boolean;
 }
 
+/** A pull request's head and base, plus who opened it when GitHub says. */
+interface PullState extends PullHead {
+  /** The account that opened the pull request. */
+  readonly opener?: Opener;
+}
+
 /** The marked reviews on a pull request, and who the token is. */
 interface MarkedDecisions {
   /** Reviews that open with a {@link pullReviewMarker}, oldest first. */
@@ -334,10 +340,9 @@ async function dismissOwn(
 
 /** The GitHub {@link PullReviews} of one pull request. */
 export function githubPullReviews(context: GithubContext): PullReviews {
-  /** The head and base, plus who opened the pull request, when known. */
   const state = async (
     doFetch: typeof fetch,
-  ): Promise<(PullHead & { opener?: Opener }) | undefined> => {
+  ): Promise<PullState | undefined> => {
     try {
       const pull = await readPull(context, doFetch);
       const sha = pullField(pull, "head", "sha");
@@ -353,12 +358,8 @@ export function githubPullReviews(context: GithubContext): PullReviews {
       return undefined;
     }
   };
-  const head = async (
-    doFetch: typeof fetch,
-  ): Promise<PullHead | undefined> => {
-    const now = await state(doFetch);
-    return now === undefined ? undefined : { sha: now.sha, base: now.base };
-  };
+  // A {@link PullState} is a {@link PullHead}, so the head is the state as read.
+  const head = state;
   /**
    * Submit `event` on `sha` unless `done` says the token's latest decision
    * already stands for it — the one flow both decisions share.

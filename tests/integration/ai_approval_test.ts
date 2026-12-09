@@ -67,9 +67,9 @@ interface Review {
  * with `comments` on the conversation, a push as the approval is posted with
  * `pushOnApprove`, a pull request that names no base branch with `noBase`,
  * rules GitHub fails to answer for with `noRules`, and a pull request the bot
- * itself opened with `ownPull`, whose reviews GitHub refuses as it does. Any other GitHub call
- * answers an empty listing or an id; provider calls are answered from
- * `responses` in order.
+ * itself opened with `ownPull`, whose reviews GitHub refuses as it does. Any
+ * other GitHub call answers an empty listing or an id; provider calls are
+ * answered from `responses` in order.
  */
 function fakeGithub(
   responses: string[],
