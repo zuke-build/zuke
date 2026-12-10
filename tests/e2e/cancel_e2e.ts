@@ -146,3 +146,50 @@ test({
     }, { prefix: "zuke-e2e-" });
   },
 });
+
+test("a separate process's cancel stops a body that writes nothing", async () => {
+  // The owner learns of a cancel from its own record. A body parked for
+  // minutes writes no state, so before the owner watched its record it only
+  // stopped once the body ended on its own: never, for this one. Now the
+  // owner re-reads the record every five seconds and aborts the body's signal.
+  await withTemp(async (dir) => {
+    const { child, out } = await spawnUntil(["hold"], dir, "HOLDING");
+    const store = new FileSystemStateStore(dir, defaultStateHost);
+    const runs = await store.listRuns({ status: "running" });
+    assertEquals(runs.length, 1);
+    const id = runs[0].id;
+
+    // Process 2 cancels: it settles the record and runs the deploy's
+    // compensation. It does not touch process 1.
+    const cancelled = await runFixture(FIXTURE, ["cancel", id], {
+      ZUKE_STATE_DIR: dir,
+    });
+    assertEquals(cancelled.code, 0);
+    assertStringIncludes(cancelled.out, "ROLLED_BACK:sit-7");
+
+    // Process 1 stops by itself, well inside two poll intervals.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const exited = await Promise.race([
+      child.status.then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), 15_000);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!exited) {
+      child.kill("SIGKILL");
+      await child.status;
+    }
+    assertEquals(exited, true, "the cancelled run kept its body running");
+    assertStringIncludes(out(), "cancelled by another process");
+
+    // It gave its lease back, and the record stays the canceller's.
+    const free = await store.acquireLock(
+      `zuke-run-${id}`,
+      { actor: "sweep", runId: id, since: new Date().toISOString() },
+      1_000,
+    );
+    assertEquals(free.ok, true, "the stopped run kept its lease");
+    assertEquals((await store.getRun(id))?.record.status, "cancelled");
+  }, { prefix: "zuke-e2e-" });
+});

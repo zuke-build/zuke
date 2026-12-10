@@ -369,7 +369,8 @@ class CD extends Build {
   `ctx.outcomeOf(...)` works; `ctx.plan()` is the whole run's plan, so a
   compensation is in it only when it is also a graph target.
 - Cancel with `zuke cancel <id>`, `Ctrl-C`/`SIGTERM`, or the MCP `cancel_run`
-  tool (all run the same walk). A live run aborts on its next state write.
+  tool (all run the same walk). A live run another process executes re-reads its
+  record every five seconds, so it aborts within that.
 - A compensation that throws is recorded but does **not** stop the walk (cleanup
   is maximal). Cancelling a finished run is a friendly no-op.
 - A failed target can route here too: `.onFailure(() => "cancel-run")` makes its

@@ -83,8 +83,9 @@ stage = target()
   leaves the lock to lapse at its TTL.
 - **A cancel never frees it beside a running body.** `zuke cancel` of a run that
   a process is still working on settles the record, but leaves the lock with
-  that process: it learns of the cancel on its next write and releases the lock
-  once its body has stopped. If that process is dead, the TTL frees it.
+  that process: it learns of the cancel within five seconds, from the watch it
+  keeps on its own record, and releases the lock once its body has stopped. If
+  that process is dead, the TTL frees it.
 - **The TTL, for a parked run.** While a process works on the run it heartbeats
   the lock as any lock is. When the run parks, the lock is renewed for a full
   TTL and then nothing touches it, so `withTtl` is how long a parked run keeps

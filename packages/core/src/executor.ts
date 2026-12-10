@@ -39,6 +39,11 @@ import {
 import { openRunState } from "./execute_state.ts";
 import { paramOverrideEvent, recordedParams } from "./state/record.ts";
 import type { HeldLease } from "./state/run_lease.ts";
+import {
+  checkStatusPollMs,
+  RUN_STATUS_POLL_MS,
+  watchRunStatus,
+} from "./state/status_watch.ts";
 import { settleCancelledRun } from "./execute_cancel.ts";
 import { resolveFailureDispositions } from "./on_failure.ts";
 import { cancelledElsewhere } from "./cancel.ts";
@@ -234,6 +239,14 @@ export interface ExecuteOptions {
    * `resumeRun`.
    */
   resume?: ResumeState;
+  /**
+   * How often a run with durable state re-reads its own record, in
+   * milliseconds, to notice that another process cancelled or settled it.
+   * Defaults to five seconds. A body that writes nothing for minutes still
+   * stops within this interval of a `zuke cancel` elsewhere: the run's signal
+   * aborts, which ends its `$` commands. Must be a positive whole number.
+   */
+  statusPollMs?: number;
 }
 
 /** The continuation state {@link resumeRun} hands to {@link execute} on a resume. */
@@ -289,6 +302,8 @@ export async function execute(
   // the grouping it closes.
   const messages = style.github ? escapingReporter(reporter) : reporter;
   const skip = new Set(options.skip ?? []);
+  const statusPollMs = options.statusPollMs ?? RUN_STATUS_POLL_MS;
+  checkStatusPollMs(statusPollMs);
 
   const readEnv = options.readEnv ?? defaultReadEnv;
   const { params, errors: paramErrors } = await resolveRunParameters(
@@ -604,6 +619,13 @@ export async function execute(
     );
   };
 
+  // Watch the record while targets run, so a cancel from another process
+  // reaches a body that writes nothing. Stopped once they have all stopped:
+  // past that point the settlement below is this process's own write.
+  const statusWatch = writer === undefined ? undefined : watchRunStatus(
+    (stopped) => writer.checkSettledElsewhere(stopped),
+    statusPollMs,
+  );
   let run: RunOutcome;
   try {
     // Run the plan inside the ambient-signal scope so a plain `$` in a target
@@ -619,6 +641,7 @@ export async function execute(
       () => withAmbientRedactor(redactor, runPlan),
     );
   } finally {
+    statusWatch?.stop();
     if (options.signal !== undefined) {
       options.signal.removeEventListener("abort", onCancel);
     }

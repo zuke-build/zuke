@@ -613,12 +613,11 @@ function collectForEachInto(
  * {@link isUnproven}).
  *
  * An out-of-process `zuke cancel` compensates a `running` item from a
- * record snapshot, so if that item's body is still live in the owning process
- * (which aborts only on its next state write / lock heartbeat), the compensation
- * can overlap the body's tail. Bodies that checkpoint via `ctx.state.set(...)`
- * or hold a `.lock()` propagate the cancel promptly and close the window; the
- * full fix is prompt abort-propagation in the executor (background run-status
- * poll) — a cancellation-hardening follow-up, out of this milestone's scope.
+ * record snapshot, so if that item's body is still live in the owning process,
+ * the compensation can overlap the body's tail. The owner re-reads its record
+ * on a timer (`./state/status_watch.ts`) and aborts the run's signal within
+ * one interval, which stops the body's `$` commands; a `ctx.state.set(...)`
+ * checkpoint notices sooner. A body that ignores its signal still runs on.
  */
 function isItemCompensable(
   status: TargetRunStatus | undefined,
@@ -645,12 +644,10 @@ function isItemCompensable(
  * not), so it carries the same overlap window {@link isItemCompensable}
  * documents one level down: an out-of-process `zuke cancel` compensates from a
  * record, and if that target's body is in fact still live in the owning process
- * — which aborts only on its next state write or lock heartbeat — the cleanup
- * can run alongside the body's tail. Bodies that checkpoint via
- * `ctx.state.set(...)` or hold a `.lock()` close the window; the full fix is
- * prompt abort-propagation in the executor, the same cancellation-hardening
- * follow-up. The executor's own in-process walk has no such window: it runs
- * after every body has settled.
+ * the cleanup can run alongside the body's tail. The owner's status watch
+ * aborts the body's `$` commands within one interval; a body that ignores its
+ * signal runs on. The executor's own in-process walk has no such window: it
+ * runs after every body has settled.
  */
 function isUnproven(status: TargetRunStatus | undefined): boolean {
   return status === undefined || status === "pending" ||
