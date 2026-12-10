@@ -67,7 +67,7 @@ class FakeChild implements ChildProcess {
 function recordingGroup(
   sent: Array<[number, Signal]>,
   fails = false,
-  alive = false,
+  alive: { value: boolean } = { value: false },
 ): TreeStop {
   return {
     kind: "group",
@@ -75,9 +75,12 @@ function recordingGroup(
       sent.push([pgid, signal]);
       if (fails) throw new Error("ESRCH");
     },
-    alive: () => alive,
+    alive: () => alive.value,
   };
 }
+
+/** Long enough for a watch on an exited child's group to look again. */
+const WATCH_TICK = () => new Promise((resolve) => setTimeout(resolve, 400));
 
 /** The stoppers {@link treeStop} picks from, recognisable by identity. */
 const STOPPERS = {
@@ -177,30 +180,61 @@ test("TreeChild: a group that has gone does not stop the child's own kill", asyn
   await child.exit();
 });
 
-test("TreeChild: once the child has exited, its group is signalled and kill still throws", async () => {
+test("TreeChild: once the child has exited, a group still running is signalled and kill still throws", async () => {
+  const child = new FakeChild(7);
+  const sent: Array<[number, Signal]> = [];
+  const alive = { value: true };
+  const tree = new TreeChild(child, recordingGroup(sent, false, alive));
+  await child.exit();
+  assertThrows(() => tree.kill(), TypeError, "already terminated");
+  assertEquals(sent, [[7, "SIGTERM"]]);
+  assertEquals(child.signals, []);
+  alive.value = false;
+  await WATCH_TICK();
+});
+
+test("TreeChild: once the child has exited, an empty group is not signalled", async () => {
   const child = new FakeChild(7);
   const sent: Array<[number, Signal]> = [];
   const tree = new TreeChild(child, recordingGroup(sent));
   await child.exit();
   assertThrows(() => tree.kill(), TypeError, "already terminated");
-  assertEquals(sent, [[7, "SIGTERM"]]);
-  assertEquals(child.signals, []);
+  assertEquals(sent, []);
+});
+
+test("TreeChild: a group that empties unobserved after the child exits is not signalled later", async () => {
+  // The finding's case: nothing probes the group as it empties, and a late
+  // stop must still not reach a group that has taken its id.
+  const child = new FakeChild(7);
+  const sent: Array<[number, Signal]> = [];
+  const alive = { value: true };
+  const tree = new TreeChild(child, recordingGroup(sent, false, alive));
+  await child.exit();
+  alive.value = false;
+  await WATCH_TICK();
+  // Another group now leads with the id.
+  alive.value = true;
+  assertThrows(() => tree.kill("SIGKILL"), TypeError, "already terminated");
+  assertEquals(sent, []);
 });
 
 test("TreeChild: only a group lingers, and only while its group has a process", async () => {
   const child = new FakeChild(7);
+  const alive = { value: true };
   assertEquals(
-    new TreeChild(child, recordingGroup([], false, true)).lingers(),
+    new TreeChild(child, recordingGroup([], false, alive)).lingers(),
     true,
   );
   assertEquals(
-    new TreeChild(child, recordingGroup([], false, false)).lingers(),
+    new TreeChild(child, recordingGroup([], false)).lingers(),
     false,
   );
   assertEquals(
-    new TreeChild(new FakeChild(-1), recordingGroup([], false, true)).lingers(),
+    new TreeChild(new FakeChild(-1), recordingGroup([], false, alive))
+      .lingers(),
     false,
   );
+  alive.value = false;
   assertEquals(new TreeChild(child, { kind: "alone" }).lingers(), false);
   assertEquals(
     new TreeChild(child, { kind: "tree", end: () => Promise.resolve(true) })
@@ -380,10 +414,14 @@ test("TreeChild: a group seen empty is never signalled again, as its id may lead
 test("TreeChild: a group whose signal failed is not signalled again", async () => {
   const child = new FakeChild(7);
   const sent: Array<[number, Signal]> = [];
-  const tree = new TreeChild(child, recordingGroup(sent, true, true));
+  const tree = new TreeChild(
+    child,
+    recordingGroup(sent, true, { value: true }),
+  );
   await child.exit();
   assertThrows(() => tree.kill(), TypeError);
   assertThrows(() => tree.kill("SIGKILL"), TypeError);
   assertEquals(sent, [[7, "SIGTERM"]]);
   assertEquals(tree.lingers(), false);
+  await WATCH_TICK();
 });

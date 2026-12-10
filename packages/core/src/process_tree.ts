@@ -23,6 +23,7 @@
  * @module
  */
 
+import { clearInterval, setInterval } from "node:timers";
 import type { ChildProcess, ProcessStdio } from "./process.ts";
 import type { CommandStatus, Signal } from "./signal.ts";
 
@@ -103,6 +104,13 @@ export function treeStop(facts: TreeFacts, stoppers: TreeStoppers): TreeStop {
     : { kind: "group", signal: stoppers.signal, alive: stoppers.alive };
 }
 
+/**
+ * How often a group that outlived its leader is checked for being empty, in
+ * ms. Once it is, its id may lead another group, so it is never signalled
+ * again; this bounds how long that can go unseen.
+ */
+const GROUP_WATCH_MS = 250;
+
 /** The children leading a group of their own, until they exit. */
 const LEADERS = new Set<TreeChild>();
 
@@ -128,7 +136,8 @@ export function killTrees(): void {
  * `kill` keeps the contract of the child's own: it throws once the child has
  * exited. A group is signalled even then, first: the child may have gone and
  * left a process of its group holding the pipe its caller reads. Once the
- * group has been seen empty it is left alone, since its id may lead another.
+ * group is empty it is left alone, since its id may lead another: it is
+ * watched from the child's exit until it empties.
  */
 export class TreeChild implements ChildProcess {
   readonly #child: ChildProcess;
@@ -156,6 +165,7 @@ export class TreeChild implements ChildProcess {
     const exited = () => {
       this.#exited = true;
       LEADERS.delete(this);
+      this.#watchGroup();
     };
     child.status.then(exited, exited);
   }
@@ -193,7 +203,10 @@ export class TreeChild implements ChildProcess {
     const stop = this.#stop;
     const pid = this.#child.pid;
     let signalled = false;
-    if (stop.kind === "group" && pid > 0 && !this.#groupGone) {
+    // Once the child has gone, its group is checked first: an empty one is
+    // never signalled, as its id may lead another group by now.
+    const reachable = !this.#exited || this.lingers();
+    if (stop.kind === "group" && pid > 0 && !this.#groupGone && reachable) {
       try {
         stop.signal(pid, signal);
         signalled = true;
@@ -228,6 +241,19 @@ export class TreeChild implements ChildProcess {
     if (stop.alive(pid)) return true;
     this.#groupGone = true;
     return false;
+  }
+
+  /**
+   * Once the child has exited, watch its group until it is empty, so that it
+   * is known gone before its id can lead another. The watch never keeps this
+   * process alive.
+   */
+  #watchGroup(): void {
+    if (!this.lingers()) return;
+    const watch = setInterval(() => {
+      if (!this.lingers()) clearInterval(watch);
+    }, GROUP_WATCH_MS);
+    watch.unref();
   }
 
   /**
