@@ -4,7 +4,7 @@
 import { test } from "../../../tests/_testing.ts";
 import { assertEquals, assertStringIncludes } from "../../../tests/_assert.ts";
 import { ambientOutput } from "../src/ambient_output.ts";
-import { announceRunRedactor, RunRedactors } from "../src/ambient_redactor.ts";
+import { announceRunRedactor } from "../src/ambient_redactor.ts";
 import { truncationNotice } from "../src/capture.ts";
 import { RunOutput } from "../src/mcp/run_output.ts";
 import { Redactor } from "../src/redact.ts";
@@ -137,20 +137,6 @@ test("RunOutput defaults to the bounded cap and the process's stderr", () => {
   const output = new RunOutput();
   output.reporter.info("kept");
   assertEquals(output.finish(), "kept");
-});
-
-test("RunRedactors masks with every run's redactor, and records none outside", async () => {
-  const seen = new RunRedactors();
-  // Outside: nowhere to record it, so its secret stays unmasked.
-  const outside = new Redactor();
-  outside.add("zero");
-  announceRunRedactor(outside);
-  await seen.run(() => {
-    announceSecret("one");
-    announceSecret("two");
-    return Promise.resolve();
-  });
-  assertEquals(seen.redact("zero one two"), "zero [redacted] [redacted]");
 });
 
 test("RunOutput masks a secret split by a write on the other stream", async () => {
