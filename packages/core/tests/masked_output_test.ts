@@ -109,6 +109,30 @@ test("MaskedOutput applies an embedded run's redactor too", async () => {
   assertEquals(to.stdout.text(), "[redacted] [redacted]\n");
 });
 
+test("MaskedOutput leaves a runner's add-mask directive as printed, and masks the rest", async () => {
+  const to = streams();
+  await new MaskedOutput(to, undefined, true).run(() => {
+    announceSecret("runner-secret-3");
+    // The directive must carry the value, or the runner masks the placeholder.
+    console.log("::add-mask::runner-secret-3\nthen runner-secret-3");
+    return Promise.resolve();
+  });
+  assertEquals(
+    to.stdout.text(),
+    "::add-mask::runner-secret-3\nthen [redacted]\n",
+  );
+});
+
+test("MaskedOutput masks an add-mask directive when the output is no runner's", async () => {
+  const to = streams();
+  await new MaskedOutput(to, undefined, false).run(() => {
+    announceSecret("client-secret-4");
+    console.log("::add-mask::client-secret-4");
+    return Promise.resolve();
+  });
+  assertEquals(to.stdout.text(), "::add-mask::[redacted]\n");
+});
+
 test("MaskedOutput passes output on to the enclosing sink by default", async () => {
   const outer = streams();
   await withAmbientOutput(outer, () =>

@@ -749,10 +749,12 @@ zuke mcp --registry --allow-run
 - **Environment.** A spawned build inherits the server's environment (that is
   how it resolves its secrets and any un-supplied parameters), minus the MCP
   server's own authorization secrets — `ZUKE_OPERATOR_TOKEN` and
-  `ZUKE_MCP_TOKEN` are stripped so a registered build can never read them. It
-  does still see the rest of the server's environment, so run a registry-backed
-  server with **only the environment the registered pipelines should have** —
-  treat it like any host that runs those builds.
+  `ZUKE_MCP_TOKEN` are stripped so a registered build can never read them.
+  `GITHUB_ACTIONS` is stripped too: the build's output goes to the client, not a
+  runner's log, so it must not print `::add-mask::` directives, which carry the
+  value they mask. It does still see the rest of the server's environment, so
+  run a registry-backed server with **only the environment the registered
+  pipelines should have** — treat it like any host that runs those builds.
 - **Concurrency.** Unlike the single-build server, the registry server handles
   requests **concurrently** — a read tool (`list_builds`, `describe_build`) is
   never blocked behind a running `run:` call, and independent runs proceed in

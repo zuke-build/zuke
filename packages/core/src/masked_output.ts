@@ -52,6 +52,7 @@ import {
 } from "./ambient_output.ts";
 import { RunRedactors } from "./ambient_redactor.ts";
 import { DEFAULT_MAX_CAPTURED_BYTES } from "./capture.ts";
+import { detectCiHost } from "./host.ts";
 import {
   type Stream,
   STREAMS,
@@ -61,6 +62,9 @@ import {
 
 const encoder = new TextEncoder();
 
+/** The GitHub Actions workflow command that registers a value to mask. */
+const ADD_MASK_DIRECTIVE = "::add-mask::";
+
 /** Masks what a run's target bodies print before it reaches `to`. */
 export class MaskedOutput {
   readonly #to: OutputSink;
@@ -68,22 +72,26 @@ export class MaskedOutput {
   readonly #redactors = new RunRedactors();
   /** Each stream, decoded on its own and released a whole line at a time. */
   readonly #lines: Record<Stream, WholeLines>;
+  /** Whether the output is a GitHub Actions runner's log (see {@link #mask}). */
+  readonly #runner: boolean;
 
   /**
    * @param to Where masked output goes: by default where it would have gone
    *   unmasked, the enclosing output sink or else the process's own streams.
    * @param maxLineChars How much of an unfinished line is held: past twice
    *   this, all but its newest `maxLineChars` characters are released, masked.
+   * @param runner Whether the output is a GitHub Actions runner's log, which
+   *   is so when the run is on Actions: there each `::add-mask::` line is
+   *   passed on as printed, for the runner to learn the value it masks.
    */
   constructor(
     to: OutputSink = ambientOutput(),
     maxLineChars: number = DEFAULT_MAX_CAPTURED_BYTES,
+    runner: boolean = detectCiHost() === "github",
   ) {
     this.#to = to;
-    this.#lines = wholeLinesPerStream(
-      maxLineChars,
-      (text) => this.redact(text),
-    );
+    this.#runner = runner;
+    this.#lines = wholeLinesPerStream(maxLineChars, (text) => this.#mask(text));
   }
 
   /**
@@ -127,9 +135,26 @@ export class MaskedOutput {
     return this.#redactors.redact(text);
   }
 
+  /**
+   * Mask `text`, a run of whole lines, for the output. On a runner's log an
+   * `::add-mask::` line is left as printed: masked, it would register the
+   * placeholder rather than the value, and the runner would stop masking the
+   * value in what does not pass through here. The runner hides the directive's
+   * own value. Anywhere else, such as a registry run's MCP client, it is
+   * masked like every other line.
+   */
+  #mask(text: string): string {
+    if (!this.#runner) return this.redact(text);
+    return text.split("\n")
+      .map((line) =>
+        line.startsWith(ADD_MASK_DIRECTIVE) ? line : this.redact(line)
+      )
+      .join("\n");
+  }
+
   /** Mask `text` and write it to `stream`. */
   #release(stream: Stream, text: string): void {
     if (text === "") return;
-    writeAll(this.#to[stream], encoder.encode(this.redact(text)));
+    writeAll(this.#to[stream], encoder.encode(this.#mask(text)));
   }
 }

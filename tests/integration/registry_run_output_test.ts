@@ -98,9 +98,9 @@ test("--mask-output reports an error that escapes the run masked", async () => {
   assertEquals(printed.includes(SECRET), false);
 });
 
-test("under GitHub Actions --mask-output masks the add-mask directive too", async () => {
-  // The output goes to a reader that must not see the secret — an MCP client,
-  // for a registry run — so the directive naming it is masked like the rest.
+test("under GitHub Actions --mask-output leaves the add-mask directive for the runner", async () => {
+  // The output is the runner's log: masked, the directive would register the
+  // placeholder, and the runner would stop masking the value itself.
   let masked = "";
   await withEnv(
     { GITHUB_ACTIONS: "true", GITHUB_STEP_SUMMARY: undefined },
@@ -115,8 +115,11 @@ test("under GitHub Actions --mask-output masks the add-mask directive too", asyn
       masked = stdout.text() + stderr.text() + result.out + result.err;
     },
   );
-  assertStringIncludes(masked, "::add-mask::[redacted]");
-  assertEquals(masked.includes(SECRET), false);
+  assertStringIncludes(masked, `::add-mask::${SECRET}`);
+  assertStringIncludes(masked, "key [redacted]");
+  assertStringIncludes(masked, "console says [redacted]");
+  // The only clear copy is the directive, which the runner hides.
+  assertEquals(masked.split(SECRET).length - 1, 1);
 });
 
 /** The text and error flag of a `tools/call` reply. */
@@ -156,7 +159,14 @@ test("a registry run tool returns the spawned build's output masked", async () =
     });
     // The spawned build inherits the server's environment, which is how it
     // resolves its own secret.
-    await withEnv({ STATUS_KEY: SECRET, DEPLOY_TOKEN }, async () => {
+    // On a runner too: the spawned build's output is the client's, so it gets
+    // no GITHUB_ACTIONS and prints no add-mask directive naming the secret.
+    await withEnv({
+      STATUS_KEY: SECRET,
+      DEPLOY_TOKEN,
+      GITHUB_ACTIONS: "true",
+      GITHUB_STEP_SUMMARY: undefined,
+    }, async () => {
       const { text, isError } = callResult(
         await server.handleMessage({
           jsonrpc: "2.0",
@@ -173,6 +183,7 @@ test("a registry run tool returns the spawned build's output masked", async () =
       assertStringIncludes(text, "succeeded");
       assertEquals(text.includes(SECRET), false);
       assertEquals(text.includes(DEPLOY_TOKEN), false);
+      assertEquals(text.includes("::add-mask::"), false);
     });
   }, { prefix: "zuke-registry-out-" });
 });

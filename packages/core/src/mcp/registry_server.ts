@@ -148,6 +148,10 @@ export const defaultRegistryRunner: RegistryRunner = async (
   }
   delete env.ZUKE_OPERATOR_TOKEN;
   delete env.ZUKE_MCP_TOKEN;
+  // The build's output goes to the MCP client, not a GitHub Actions log, even
+  // on a runner: it must not print `::add-mask::` directives, which carry the
+  // value they mask and which `--mask-output` passes on as printed on a runner.
+  delete env.GITHUB_ACTIONS;
   // The child's stdout and stderr are returned verbatim as the tool's result,
   // so its opening banner would be six lines of ASCII, the server host's
   // working directory and a run id the caller cannot look up, prepended to
