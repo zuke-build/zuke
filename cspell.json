@@ -403,7 +403,9 @@
     "zudoku",
     "zuke",
     "zukebox",
-    "zukeeper"
+    "zukeeper",
+    "taskkill",
+    "pgid"
   ],
   "ignoreRegExpList": [
     "/`[0-9a-z]{10,14}`/",

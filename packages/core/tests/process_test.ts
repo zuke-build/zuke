@@ -58,19 +58,20 @@ function parentOfOne(then: string): string {
 async function firstLine(
   stream: ReadableStream<Uint8Array>,
 ): Promise<{ line: string; rest: () => Promise<string> }> {
-  const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
   let seen = "";
   while (!seen.includes("\n")) {
     const { value, done } = await reader.read();
     if (done) break;
-    seen += value;
+    seen += decoder.decode(value, { stream: true });
   }
   const rest = async () => {
     let more = "";
     for (;;) {
       const { value, done } = await reader.read();
-      if (done) return more;
-      more += value;
+      if (done) return more + decoder.decode();
+      more += decoder.decode(value, { stream: true });
     }
   };
   return { line: seen.split("\n")[0].trim(), rest };
