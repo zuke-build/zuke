@@ -18,15 +18,10 @@ import { Build, discoverTargets } from "../src/build.ts";
 import { target } from "../src/target.ts";
 import { execute, type Reporter } from "../src/executor.ts";
 import { cancelRun } from "../src/cancel.ts";
-import { $ } from "../src/shell.ts";
-import { RuntimeTasks } from "../mod.ts";
 import { lockKey } from "../src/state/lock.ts";
 import { withTempStore } from "../../../tests/_store.ts";
 import { until } from "../../../tests/_until.ts";
-import { EVAL } from "../../../tests/_eval.ts";
-
-/** A child that sleeps far longer than any test should take. */
-const SLEEP = "setTimeout(() => {}, 120000)";
+import { canaryBody } from "../../../tests/_canary.ts";
 
 /** A reporter that keeps the info lines it is given. */
 function recording(): { reporter: Reporter; info: string[] } {
@@ -43,16 +38,7 @@ function makeRelease(log: string[]) {
   class Release extends Build {
     canary = target()
       .lock((s) => s.lockKey("production").withTtl("1m").holdForRun())
-      .executes(async () => {
-        log.push("canary started");
-        try {
-          await $`${RuntimeTasks.execPath()} ${EVAL} ${SLEEP}`.quiet();
-        } catch (error) {
-          log.push("bake aborted");
-          throw error;
-        }
-        log.push("promoted");
-      });
+      .executes(canaryBody(log));
   }
   const build = new Release();
   discoverTargets(build);

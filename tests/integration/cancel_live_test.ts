@@ -19,32 +19,18 @@ import {
   defaultStateHost,
   execute,
   FileSystemStateStore,
-  RuntimeTasks,
   target,
 } from "../../packages/core/mod.ts";
-import { $ } from "../../packages/core/src/shell.ts";
-import { EVAL } from "../_eval.ts";
+import { canaryBody } from "../_canary.ts";
 import { until } from "../_until.ts";
 import { runCli, withStateDir } from "./_harness.ts";
-
-/** A child that sleeps far longer than the test may take. */
-const SLEEP = "setTimeout(() => {}, 120000)";
 
 /** What the canary did, in order; shared by every instance of the build. */
 const log: string[] = [];
 
 /** A canary that bakes in one long command, then promotes. */
 class Release extends Build {
-  canary = target().executes(async () => {
-    log.push("canary started");
-    try {
-      await $`${RuntimeTasks.execPath()} ${EVAL} ${SLEEP}`.quiet();
-    } catch (error) {
-      log.push("bake aborted");
-      throw error;
-    }
-    log.push("promoted");
-  });
+  canary = target().executes(canaryBody(log));
 }
 
 test("zuke cancel stops a live body that writes no state", async () => {
