@@ -55,31 +55,49 @@ export function redactLine(line: string): string {
 
 /**
  * Where {@link announceRunRedactor} records the redactor of each run started
- * inside {@link withRunRedactors}.
+ * inside {@link RunRedactors.run}.
  */
 const observers = new AsyncLocalStorage<Redactor[]>();
 
 /**
- * Run `fn` and collect the redactor of every run {@link "./executor.ts".execute}
- * starts inside it, into `into`, returning `fn`'s result.
+ * The redactors of every run {@link "./executor.ts".execute} starts inside
+ * {@link RunRedactors.run}, and the one way to mask text with them.
  *
  * A caller that captures a run's raw output — the bytes a target body's `$`
  * commands and console write, which never pass through the reporter — masks it
- * with these afterwards, so the same secrets the reporter masks, including a
- * value registered at run time, are masked there too. The run's own redactor is
+ * with these, so the same secrets the reporter masks, including a value
+ * registered at run time, are masked there too. The run's own redactor is
  * created inside `execute` and seeded there, so this is the only way to reach
- * it without widening `execute`'s public options.
+ * it without widening `execute`'s public options. Both the MCP run capture
+ * (`./mcp/run_output.ts`) and `--mask-output` (`./masked_output.ts`) mask
+ * through it, so the two cannot come to mask differently.
  */
-export function withRunRedactors<T>(
-  into: Redactor[],
-  fn: () => Promise<T>,
-): Promise<T> {
-  return observers.run(into, fn);
+export class RunRedactors {
+  /** The redactor of each run started so far, in the order they started. */
+  readonly #redactors: Redactor[] = [];
+
+  /**
+   * Run `fn`, recording the redactor of every run it starts, and return its
+   * result.
+   */
+  run<T>(fn: () => Promise<T>): Promise<T> {
+    return observers.run(this.#redactors, fn);
+  }
+
+  /**
+   * Mask `text` with every recorded run's redactor. A run masks with its own;
+   * a target body that embeds `execute` adds its run's, applied after.
+   */
+  redact(text: string): string {
+    let out = text;
+    for (const redactor of this.#redactors) out = redactor.redact(out);
+    return out;
+  }
 }
 
 /**
  * Record `redactor` as the redactor of a run starting now, for the enclosing
- * {@link withRunRedactors}, if any. Called once per run by the executor.
+ * {@link RunRedactors.run}, if any. Called once per run by the executor.
  */
 export function announceRunRedactor(redactor: Redactor): void {
   observers.getStore()?.push(redactor);

@@ -4,17 +4,15 @@
 import { test } from "../../../tests/_testing.ts";
 import { assertEquals, assertStringIncludes } from "../../../tests/_assert.ts";
 import { ambientOutput, withAmbientOutput } from "../src/ambient_output.ts";
-import { announceRunRedactor } from "../src/ambient_redactor.ts";
 import { Build } from "../src/build.ts";
 import { execute } from "../src/executor.ts";
 import { MaskedOutput } from "../src/masked_output.ts";
 import { parameter } from "../src/params.ts";
-import { Redactor } from "../src/redact.ts";
 import { RuntimeTasks } from "../src/runtime_tasks.ts";
 import { $ } from "../src/shell.ts";
 import { target } from "../src/target.ts";
 import { EVAL } from "../../../tests/_eval.ts";
-import { recorder } from "../../../tests/_fakes.ts";
+import { announceSecret, recorder } from "../../../tests/_fakes.ts";
 
 const encoder = new TextEncoder();
 
@@ -23,14 +21,6 @@ function streams() {
   const stdout = recorder();
   const stderr = recorder();
   return { stdout, stderr };
-}
-
-/** A redactor that masks `secret`, announced as a run's would be. */
-function announce(secret: string): Redactor {
-  const redactor = new Redactor();
-  redactor.add(secret);
-  announceRunRedactor(redactor);
-  return redactor;
 }
 
 const SECRET = "masked-output-secret-0042";
@@ -64,7 +54,7 @@ test("MaskedOutput masks a run's command and console output with its own redacto
 test("MaskedOutput masks a secret split across two writes, the other stream between", async () => {
   const to = streams();
   await new MaskedOutput(to).run(() => {
-    announce("hunter2-secret");
+    announceSecret("hunter2-secret");
     ambientOutput().stdout.writeSync(encoder.encode("token=hunter2-sec"));
     ambientOutput().stderr.writeSync(encoder.encode("a warning\n"));
     ambientOutput().stdout.writeSync(encoder.encode("ret\nnext\n"));
@@ -77,7 +67,7 @@ test("MaskedOutput masks a secret split across two writes, the other stream betw
 test("MaskedOutput releases each stream's unfinished line when the run ends", async () => {
   const to = streams();
   await new MaskedOutput(to).run(() => {
-    announce("swordfish-pass");
+    announceSecret("swordfish-pass");
     ambientOutput().stdout.writeSync(encoder.encode("out swordfish-pass"));
     ambientOutput().stderr.writeSync(encoder.encode("err"));
     assertEquals(to.stdout.text(), "");
@@ -106,7 +96,7 @@ test("MaskedOutput keeps masking a process that outlives the run", async () => {
   const to = streams();
   let late = (): void => {};
   await new MaskedOutput(to).run(() => {
-    announce("left-behind-secret");
+    announceSecret("left-behind-secret");
     // A service the run started keeps the sink it was started with.
     const sink = ambientOutput();
     late = () => {
@@ -121,9 +111,9 @@ test("MaskedOutput keeps masking a process that outlives the run", async () => {
 test("MaskedOutput applies an embedded run's redactor too", async () => {
   const to = streams();
   await new MaskedOutput(to).run(() => {
-    announce("outer-secret-1");
+    announceSecret("outer-secret-1");
     // A body that embeds `execute` announces its run's redactor as well.
-    announce("inner-secret-2");
+    announceSecret("inner-secret-2");
     console.log("outer-secret-1 inner-secret-2");
     return Promise.resolve();
   });
@@ -134,7 +124,7 @@ test("MaskedOutput passes output on to the enclosing sink by default", async () 
   const outer = streams();
   await withAmbientOutput(outer, () =>
     new MaskedOutput().run(() => {
-      announce("nested-secret-value");
+      announceSecret("nested-secret-value");
       console.log("nested-secret-value");
       return Promise.resolve();
     }));
@@ -144,7 +134,7 @@ test("MaskedOutput passes output on to the enclosing sink by default", async () 
 test("MaskedOutput releases an unending line masked, never splitting a secret", async () => {
   const to = streams();
   await new MaskedOutput(to, 10).run(() => {
-    announce("secret-value-123");
+    announceSecret("secret-value-123");
     // Past twice the cap with no newline, the raw cut would fall inside the
     // secret and release its tail on its own.
     ambientOutput().stdout.writeSync(
@@ -158,7 +148,7 @@ test("MaskedOutput releases an unending line masked, never splitting a secret", 
 test("MaskedOutput.redact masks text with every run's redactor", async () => {
   const masked = new MaskedOutput(streams());
   await masked.run(() => {
-    announce("thrown-secret-9");
+    announceSecret("thrown-secret-9");
     return Promise.resolve();
   });
   assertEquals(masked.redact("boom thrown-secret-9"), "boom [redacted]");

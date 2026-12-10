@@ -14,18 +14,14 @@
 
 import { test } from "../_testing.ts";
 import { assertEquals, assertStringIncludes } from "../_assert.ts";
-import {
-  Build,
-  FileTasks,
-  parameter,
-  RuntimeTasks,
-  target,
-} from "../../packages/core/mod.ts";
+import { FileTasks, RuntimeTasks } from "../../packages/core/mod.ts";
 import { $ } from "../../packages/core/src/shell.ts";
 import { serveMcp } from "../../packages/core/src/mcp/command.ts";
 import type { AwaitedWriter } from "../../packages/core/src/stdio.ts";
-import { EVAL, RUN_SCRIPT } from "../_eval.ts";
+import { RUN_SCRIPT } from "../_eval.ts";
 import { withTemp } from "../_temp.ts";
+import { isRecord } from "../_workflow.ts";
+import { statusBuild, statusBuildSource } from "./_status_build.ts";
 
 /** The secret the fixtures resolve, which no result may carry. */
 const SECRET = "s3cr3t-status-key-0042";
@@ -50,11 +46,6 @@ const REQUESTS = [
   },
 ].map((message) => JSON.stringify(message) + "\n").join("");
 
-/** Whether `value` is a plain object. */
-function isRec(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /**
  * Parse every line of `stdout` as a JSON-RPC response, failing on any line
  * that is not one, and return the text of the response with id 2.
@@ -69,12 +60,12 @@ function runResultText(stdout: string): string {
     } catch {
       throw new Error(`a stdout line is not JSON-RPC: ${line}`);
     }
-    if (!isRec(message) || message.jsonrpc !== "2.0") {
+    if (!isRecord(message) || message.jsonrpc !== "2.0") {
       throw new Error(`a stdout line is not JSON-RPC: ${line}`);
     }
-    if (message.id !== 2 || !isRec(message.result)) continue;
+    if (message.id !== 2 || !isRecord(message.result)) continue;
     const content = message.result.content;
-    if (Array.isArray(content) && isRec(content[0])) {
+    if (Array.isArray(content) && isRecord(content[0])) {
       const block = content[0].text;
       if (typeof block === "string") text = block;
     }
@@ -92,18 +83,7 @@ function assertBodyOutput(text: string): void {
   assertEquals(text.includes(SECRET), false);
 }
 
-class StatusBuild extends Build {
-  token = parameter("Status API key").secret().from({
-    resolve: () => Promise.resolve(SECRET),
-  });
-  status = target().description("Report the service status").readOnly()
-    .executes(async () => {
-      await $`${RuntimeTasks.execPath()} ${EVAL} ${STATUS} ${
-        this.token.value ?? ""
-      }`;
-      console.log(`console says ${this.token.value}`);
-    });
-}
+const StatusBuild = statusBuild(SECRET, STATUS);
 
 test("a run over stdio returns the body's command and console output, redacted", async () => {
   const written: string[] = [];
@@ -130,34 +110,10 @@ test("a run over stdio returns the body's command and console output, redacted",
   assertBodyOutput(runResultText(written.join("")));
 });
 
-/** The fixture build, run as a real `mcp` process; imports core by URL. */
-const FIXTURE = `
-import { Build, parameter, run, RuntimeTasks, target } from ${
-  JSON.stringify(new URL("../../packages/core/mod.ts", import.meta.url).href)
-};
-import { $ } from ${
-  JSON.stringify(
-    new URL("../../packages/core/src/shell.ts", import.meta.url).href,
-  )
-};
-
-class StatusBuild extends Build {
-  token = parameter("Status API key").secret().env("STATUS_KEY");
-  status = target().readOnly().executes(async () => {
-    await $\`\${RuntimeTasks.execPath()} ${EVAL} \${${
-      JSON.stringify(STATUS)
-    }} \${this.token.value ?? ""}\`;
-    console.log(\`console says \${this.token.value}\`);
-  });
-}
-
-await run(StatusBuild);
-`;
-
 test("a real mcp process keeps its stdout pure JSON-RPC while a run prints", async () => {
   await withTemp(async (dir) => {
     const file = `${dir}/build.ts`;
-    await FileTasks.writeText(file, FIXTURE);
+    await FileTasks.writeText(file, statusBuildSource(STATUS));
     const out =
       await $`${RuntimeTasks.execPath()} ${RUN_SCRIPT} ${file} mcp --allow-run`
         .cwd(dir)

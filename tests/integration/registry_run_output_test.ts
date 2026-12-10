@@ -14,24 +14,17 @@
 
 import { test } from "../_testing.ts";
 import { assertEquals, assertStringIncludes } from "../_assert.ts";
-import {
-  Build,
-  EnvTasks,
-  FileTasks,
-  parameter,
-  RuntimeTasks,
-  target,
-} from "../../packages/core/mod.ts";
-import { $ } from "../../packages/core/src/shell.ts";
+import { EnvTasks, FileTasks, RuntimeTasks } from "../../packages/core/mod.ts";
 import { withAmbientOutput } from "../../packages/core/src/ambient_output.ts";
 import { registerCommand } from "../../packages/core/src/registry/register.ts";
 import { FileSystemBuildRegistry } from "../../packages/core/src/registry/fs_registry.ts";
 import { RegistryMcpServer } from "../../packages/core/src/mcp/registry_server.ts";
-import { EVAL } from "../_eval.ts";
 import { recorder } from "../_fakes.ts";
 import { silence } from "../_console.ts";
 import { withTemp } from "../_temp.ts";
 import { withEnv } from "../_env.ts";
+import { isRecord } from "../_workflow.ts";
+import { statusBuild, statusBuildSource } from "./_status_build.ts";
 import { runCli } from "./_harness.ts";
 
 /** The secret the fixtures resolve, which no masked output may carry. */
@@ -41,17 +34,7 @@ const SECRET = "s3cr3t-registry-key-0042";
 const STATUS =
   "console.log('key', process.argv.at(-1)); console.error('warn', process.argv.at(-1))";
 
-class StatusBuild extends Build {
-  token = parameter("Status API key").secret().from({
-    resolve: () => Promise.resolve(SECRET),
-  });
-  status = target().readOnly().executes(async () => {
-    await $`${RuntimeTasks.execPath()} ${EVAL} ${STATUS} ${
-      this.token.value ?? ""
-    }`;
-    console.log(`console says ${this.token.value}`);
-  });
-}
+const StatusBuild = statusBuild(SECRET, STATUS);
 
 /** Run `status` through `main()`, returning what its bodies printed. */
 async function bodyOutput(args: string[]): Promise<string> {
@@ -117,45 +100,21 @@ test("under GitHub Actions --mask-output masks the add-mask directive too", asyn
   assertEquals(masked.includes(SECRET), false);
 });
 
-/** The fixture build, run as a real process; imports core by URL. */
-const FIXTURE = `
-import { Build, parameter, run, RuntimeTasks, target } from ${
-  JSON.stringify(new URL("../../packages/core/mod.ts", import.meta.url).href)
-};
-import { $ } from ${
-  JSON.stringify(
-    new URL("../../packages/core/src/shell.ts", import.meta.url).href,
-  )
-};
-
-class StatusBuild extends Build {
-  token = parameter("Status API key").secret().env("STATUS_KEY");
-  status = target().readOnly().executes(async () => {
-    await $\`\${RuntimeTasks.execPath()} ${EVAL} \${${
-      JSON.stringify(STATUS)
-    }} \${this.token.value ?? ""}\`;
-    console.log(\`console says \${this.token.value}\`);
-  });
-}
-
-await run(StatusBuild);
-`;
-
 /** The text and error flag of a `tools/call` reply. */
 function callResult(reply: unknown): { text: string; isError: boolean } {
-  const isRec = (v: unknown): v is Record<string, unknown> =>
-    typeof v === "object" && v !== null && !Array.isArray(v);
-  const result = isRec(reply) ? reply.result : undefined;
-  const content = isRec(result) ? result.content : undefined;
+  const result = isRecord(reply) ? reply.result : undefined;
+  const content = isRecord(result) ? result.content : undefined;
   const first = Array.isArray(content) ? content[0] : undefined;
-  const text = isRec(first) && typeof first.text === "string" ? first.text : "";
-  return { text, isError: isRec(result) && result.isError === true };
+  const text = isRecord(first) && typeof first.text === "string"
+    ? first.text
+    : "";
+  return { text, isError: isRecord(result) && result.isError === true };
 }
 
 test("a registry run tool returns the spawned build's output masked", async () => {
   await withTemp(async (dir) => {
     const module = `${dir}/build.ts`;
-    await FileTasks.writeText(module, FIXTURE);
+    await FileTasks.writeText(module, statusBuildSource(STATUS));
     const registry = new FileSystemBuildRegistry(`${dir}/registry`);
     await silence(async () => {
       const code = await registerCommand(new StatusBuild(), {

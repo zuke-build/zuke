@@ -10,8 +10,9 @@
  * its `console.log` and friends (see {@link "./ambient_output.ts".withAmbientOutput})
  * — which an ordinary run passes to the terminal as it is. {@link MaskedOutput}
  * installs a sink for the run that masks that output with the run's own
- * {@link Redactor} — the one every `secret` parameter and every value
- * registered at run time is in — before it reaches the process's streams.
+ * {@link "./redact.ts".Redactor} — the one every `secret` parameter and every
+ * value registered at run time is in — before it reaches the process's
+ * streams, through {@link "./ambient_redactor.ts".RunRedactors}.
  *
  * It exists for the process that holds the secrets to do the masking. `zuke mcp
  * --registry` spawns a registered build and returns what it printed, but holds
@@ -47,9 +48,8 @@ import {
   withAmbientOutput,
   writeAll,
 } from "./ambient_output.ts";
-import { withRunRedactors } from "./ambient_redactor.ts";
+import { RunRedactors } from "./ambient_redactor.ts";
 import { DEFAULT_MAX_CAPTURED_BYTES } from "./capture.ts";
-import type { Redactor } from "./redact.ts";
 import { WholeLines } from "./whole_lines.ts";
 
 const encoder = new TextEncoder();
@@ -61,7 +61,7 @@ type Stream = "stdout" | "stderr";
 export class MaskedOutput {
   readonly #to: OutputSink;
   /** The run's redactors, announced by `execute` as each run starts. */
-  readonly #redactors: Redactor[] = [];
+  readonly #redactors = new RunRedactors();
   /** Each stream, decoded on its own and released a whole line at a time. */
   readonly #lines: Record<Stream, WholeLines>;
 
@@ -90,10 +90,7 @@ export class MaskedOutput {
    */
   async run<T>(fn: () => Promise<T>): Promise<T> {
     try {
-      return await withRunRedactors(
-        this.#redactors,
-        () => withAmbientOutput(this.#sink, fn),
-      );
+      return await this.#redactors.run(() => withAmbientOutput(this.#sink, fn));
     } finally {
       for (const stream of ["stdout", "stderr"] as const) {
         this.#release(stream, this.#lines[stream].end());
@@ -124,9 +121,7 @@ export class MaskedOutput {
    * that escaped it.
    */
   redact(text: string): string {
-    let out = text;
-    for (const redactor of this.#redactors) out = redactor.redact(out);
-    return out;
+    return this.#redactors.redact(text);
   }
 
   /** Mask `text` and write it to `stream`. */

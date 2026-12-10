@@ -17,10 +17,11 @@
  * What it keeps is bounded: the newest bytes up to a cap, as a command's own
  * capture is (see {@link "../capture.ts".TailBuffer}). And it is masked: the
  * body's bytes never passed through the reporter's redaction, so the text is
- * redacted on the way out with the run's own {@link Redactor}, the one every
- * `secret` parameter and every value registered at run time is in. Only those
- * values are masked: anything else a target prints reaches the caller as it
- * was printed.
+ * redacted on the way out with the run's own
+ * {@link "../redact.ts".Redactor}, the one every `secret` parameter and every
+ * value registered at run time is in, through
+ * {@link "../ambient_redactor.ts".RunRedactors}. Only those values are masked:
+ * anything else a target prints reaches the caller as it was printed.
  *
  * Each stream is decoded on its own and kept a whole line at a time, so a
  * write on one stream never lands inside a line of the other: a secret, or a
@@ -46,13 +47,12 @@ import {
   withAmbientOutput,
   writeAll,
 } from "../ambient_output.ts";
-import { withRunRedactors } from "../ambient_redactor.ts";
+import { RunRedactors } from "../ambient_redactor.ts";
 import {
   DEFAULT_MAX_CAPTURED_BYTES,
   TailBuffer,
   truncatedText,
 } from "../capture.ts";
-import type { Redactor } from "../redact.ts";
 import type { Reporter } from "../reporter.ts";
 import { processOutput } from "../stdio.ts";
 import { WholeLines } from "../whole_lines.ts";
@@ -70,7 +70,7 @@ export class RunOutput {
   readonly #maxBytes: number;
   readonly #log: ByteWriter;
   /** The run's redactors, announced by `execute` as each run starts. */
-  readonly #redactors: Redactor[] = [];
+  readonly #redactors = new RunRedactors();
   /** What the run printed so far; `undefined` once {@link finish} sealed it. */
   #tail: TailBuffer | undefined;
   /** Each stream, decoded on its own and released a whole line at a time. */
@@ -122,10 +122,7 @@ export class RunOutput {
    * subtree, recording the redactor of every run it starts.
    */
   run<T>(fn: () => Promise<T>): Promise<T> {
-    return withRunRedactors(
-      this.#redactors,
-      () => withAmbientOutput(this.output, fn),
-    );
+    return this.#redactors.run(() => withAmbientOutput(this.output, fn));
   }
 
   /**
@@ -177,13 +174,8 @@ export class RunOutput {
     }
   }
 
-  /**
-   * Mask `text` with every run's redactor. A run tool starts one run, so there
-   * is one; a target body that embeds `execute` adds its own, applied after.
-   */
+  /** Mask `text` with the redactor of every run started inside {@link run}. */
   #redact(text: string): string {
-    let out = text;
-    for (const redactor of this.#redactors) out = redactor.redact(out);
-    return out;
+    return this.#redactors.redact(text);
   }
 }
