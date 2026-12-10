@@ -322,13 +322,13 @@ export class RunStateWriter {
    *   and stopping the run would report an ending nothing recorded.
    * @returns whether the run was found settled elsewhere and stopped.
    */
-  async checkSettledElsewhere(stopped?: AbortSignal): Promise<boolean> {
+  async checkSettledElsewhere(stopped: AbortSignal): Promise<boolean> {
     if (this.#disowned || this.#record.status !== "running") return false;
     const status = await this.#readStoredStatus();
     // The run may have settled here while the read was in flight: this
     // process's own terminal write is not somebody else's.
     if (
-      stopped?.aborted === true || this.#disowned ||
+      stopped.aborted || this.#disowned ||
       this.#record.status !== "running"
     ) return false;
     if (status === undefined || !isSettledElsewhere(status)) return false;

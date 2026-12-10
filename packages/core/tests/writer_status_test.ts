@@ -16,6 +16,9 @@ import { MemStateStore, runRecord } from "../../../tests/_fakes.ts";
 
 const NOW = "2026-12-10T10:00:00.000Z";
 
+/** The signal of a watch that is still running: never aborted. */
+const live = new AbortController().signal;
+
 /** A minimal run record with one target, `canary`. */
 function sampleRecord(status: RunStatus): RunRecord {
   return runRecord({
@@ -84,7 +87,7 @@ for (const settled of ["cancelling", "cancelled", "failed"] as const) {
     const store = new MemStateStore();
     const { writer, stops } = await writerFor(store);
     store.freshStatus = settled;
-    assertEquals(await writer.checkSettledElsewhere(), true);
+    assertEquals(await writer.checkSettledElsewhere(live), true);
     assertEquals(stops(), 1);
   });
 }
@@ -92,9 +95,9 @@ for (const settled of ["cancelling", "cancelled", "failed"] as const) {
 test("a run still running, or parked, in the store is left alone", async () => {
   const store = new MemStateStore();
   const { writer, stops } = await writerFor(store);
-  assertEquals(await writer.checkSettledElsewhere(), false);
+  assertEquals(await writer.checkSettledElsewhere(live), false);
   store.freshStatus = "suspended";
-  assertEquals(await writer.checkSettledElsewhere(), false);
+  assertEquals(await writer.checkSettledElsewhere(live), false);
   assertEquals(stops(), 0);
 });
 
@@ -103,7 +106,7 @@ test("a run this process has already settled reads nothing", async () => {
   const { writer, stops } = await writerFor(store);
   await writer.markRunFinished(true);
   // Its own `succeeded` in the store is not somebody else's settlement.
-  assertEquals(await writer.checkSettledElsewhere(), false);
+  assertEquals(await writer.checkSettledElsewhere(live), false);
   assertEquals(stops(), 0);
 });
 
@@ -112,7 +115,7 @@ test("a run this process no longer owns reads nothing", async () => {
   const { writer, stops } = await writerFor(store);
   writer.disown();
   store.freshStatus = "cancelling";
-  assertEquals(await writer.checkSettledElsewhere(), false);
+  assertEquals(await writer.checkSettledElsewhere(live), false);
   assertEquals(stops(), 0);
 });
 
@@ -122,7 +125,7 @@ test("a run settled here while the read was in flight is not stopped", async () 
   // The read is held open while this process writes its own terminal status,
   // so the `failed` the read then returns is this process's, not another's.
   store.hold = true;
-  const check = writer.checkSettledElsewhere();
+  const check = writer.checkSettledElsewhere(live);
   await writer.markRunFinished(false);
   store.open();
   assertEquals(await check, false);
@@ -133,11 +136,11 @@ test("a vanished record and an unreadable store both say nothing", async () => {
   const store = new MemStateStore();
   const { writer, stops } = await writerFor(store);
   store.vanish = true;
-  assertEquals(await writer.checkSettledElsewhere(), false);
+  assertEquals(await writer.checkSettledElsewhere(live), false);
 
   const unreadable = new UnreadableStore();
   const other = await writerFor(unreadable);
-  assertEquals(await other.writer.checkSettledElsewhere(), false);
+  assertEquals(await other.writer.checkSettledElsewhere(live), false);
   assertEquals(unreadable.reads, 1);
   assertEquals(stops() + other.stops(), 0);
 });
@@ -155,5 +158,5 @@ test("a read that completes after the watch stopped is not acted on", async () =
   assertEquals(await check, false);
   assertEquals(stops(), 0);
   // Without a stopped watch, the same record stops the run.
-  assertEquals(await writer.checkSettledElsewhere(), true);
+  assertEquals(await writer.checkSettledElsewhere(live), true);
 });
