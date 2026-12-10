@@ -19,41 +19,49 @@
 /** Decodes one stream and releases its text a whole line at a time. */
 export class WholeLines {
   readonly #maxChars: number;
+  readonly #mask: (text: string) => string;
   readonly #decoder = new TextDecoder();
   /** The text after the last newline, held until its line ends. */
   #pending = "";
 
   /**
-   * @param maxChars The length an unfinished line is kept to once it grows
+   * @param maxChars The length an unfinished line is held to once it grows
    *   past twice this: its newest `maxChars` characters (see {@link push}).
+   * @param mask Masks the secrets in a line, applied before an overlong line
+   *   is cut so that no secret is split by the cut.
    */
-  constructor(maxChars: number) {
+  constructor(maxChars: number, mask: (text: string) => string) {
     this.#maxChars = maxChars;
+    this.#mask = mask;
   }
 
   /**
-   * Add `bytes` and return every line they complete, each ending in its
-   * newline, or `""` when they complete none.
+   * Add `bytes` and return the text they release: every line they complete,
+   * each ending in its newline, or `""` when they complete none.
    *
-   * A line that never ends is kept to its newest `maxChars` characters once it
-   * grows past twice that, so it costs bounded memory and linear time. Its
-   * front is dropped rather than released: released, a secret straddling the
-   * cut would reach the output in two halves neither of which matches it.
+   * A line that never ends is held to bounded memory and linear time: once it
+   * grows past twice `maxChars` it is masked, all but its newest `maxChars`
+   * characters are released, and the rest is held. Masked first, so a secret
+   * the cut would split has already been replaced whole; one still arriving
+   * lies inside the part held, unless it is longer than `maxChars`.
    */
   push(bytes: Uint8Array): string {
     const text = this.#decoder.decode(bytes, { stream: true });
     const newline = text.lastIndexOf("\n");
-    let complete = "";
+    let released = "";
     if (newline === -1) {
       this.#pending += text;
     } else {
-      complete = this.#pending + text.slice(0, newline + 1);
+      released = this.#pending + text.slice(0, newline + 1);
       this.#pending = text.slice(newline + 1);
     }
     if (this.#pending.length > 2 * this.#maxChars) {
-      this.#pending = this.#pending.slice(-this.#maxChars);
+      const masked = this.#mask(this.#pending);
+      const cut = Math.max(0, masked.length - this.#maxChars);
+      released += masked.slice(0, cut);
+      this.#pending = masked.slice(cut);
     }
-    return complete;
+    return released;
   }
 
   /**

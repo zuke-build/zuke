@@ -141,11 +141,25 @@ test("MaskedOutput passes output on to the enclosing sink by default", async () 
   assertEquals(outer.stdout.text(), "[redacted]\n");
 });
 
-test("MaskedOutput keeps an unending line to its newest characters", async () => {
+test("MaskedOutput releases an unending line masked, never splitting a secret", async () => {
   const to = streams();
-  await new MaskedOutput(to, 4).run(() => {
-    ambientOutput().stdout.writeSync(encoder.encode("abcdefghij"));
+  await new MaskedOutput(to, 10).run(() => {
+    announce("secret-value-123");
+    // Past twice the cap with no newline, the raw cut would fall inside the
+    // secret and release its tail on its own.
+    ambientOutput().stdout.writeSync(
+      encoder.encode("padding secret-value-123"),
+    );
     return Promise.resolve();
   });
-  assertEquals(to.stdout.text(), "ghij");
+  assertEquals(to.stdout.text(), "padding [redacted]");
+});
+
+test("MaskedOutput.redact masks text with every run's redactor", async () => {
+  const masked = new MaskedOutput(streams());
+  await masked.run(() => {
+    announce("thrown-secret-9");
+    return Promise.resolve();
+  });
+  assertEquals(masked.redact("boom thrown-secret-9"), "boom [redacted]");
 });

@@ -23,10 +23,19 @@
  * {@link "./whole_lines.ts".WholeLines}), so a secret split across two writes is
  * masked whole; a line still unfinished when the run ends is released then. A
  * process the run started that outlives it keeps writing through the sink, and
- * stays masked. Only the values registered when a line is released are masked
- * in it: unlike the MCP capture, which masks once the run is over, a value
- * registered after it was printed is not, and anything else a body prints is
- * passed on as it was printed. Internal (not a published entrypoint).
+ * stays masked. Two processes writing to the same stream at once can still
+ * interleave within a line, and a secret one of them splits across two writes
+ * is then not matched.
+ *
+ * It covers what reaches the sink: a body's `$` commands and tool wrappers,
+ * its console, and services it starts with `Command.spawn`. A process a body
+ * starts itself through `ProcessTasks` with an inherited stream, or a direct
+ * write to `process.stdout`, does not pass through it.
+ *
+ * Only the values registered when a line is released are masked in it: unlike
+ * the MCP capture, which masks once the run is over, a value registered after
+ * it was printed is not, and anything else a body prints is passed on as it was
+ * printed. Internal (not a published entrypoint).
  *
  * @module
  */
@@ -59,17 +68,18 @@ export class MaskedOutput {
   /**
    * @param to Where masked output goes: by default where it would have gone
    *   unmasked, the enclosing output sink or else the process's own streams.
-   * @param maxLineChars The longest unfinished line held whole; past twice
-   *   this, only its newest `maxLineChars` characters are kept.
+   * @param maxLineChars How much of an unfinished line is held: past twice
+   *   this, all but its newest `maxLineChars` characters are released, masked.
    */
   constructor(
     to: OutputSink = ambientOutput(),
     maxLineChars: number = DEFAULT_MAX_CAPTURED_BYTES,
   ) {
     this.#to = to;
+    const mask = (text: string) => this.redact(text);
     this.#lines = {
-      stdout: new WholeLines(maxLineChars),
-      stderr: new WholeLines(maxLineChars),
+      stdout: new WholeLines(maxLineChars, mask),
+      stderr: new WholeLines(maxLineChars, mask),
     };
   }
 
@@ -107,13 +117,21 @@ export class MaskedOutput {
     };
   }
 
-  /** Mask `text` with every run's redactor and write it to `stream`. */
+  /**
+   * Mask `text` with the redactor of every run started inside {@link run}: a
+   * run masks with its own, and a body that embeds `execute` adds its run's,
+   * applied after. For text the run's output did not carry, such as an error
+   * that escaped it.
+   */
+  redact(text: string): string {
+    let out = text;
+    for (const redactor of this.#redactors) out = redactor.redact(out);
+    return out;
+  }
+
+  /** Mask `text` and write it to `stream`. */
   #release(stream: Stream, text: string): void {
     if (text === "") return;
-    let out = text;
-    // A run masks with its own redactor; a body that embeds `execute` adds its
-    // run's, applied after.
-    for (const redactor of this.#redactors) out = redactor.redact(out);
-    writeAll(this.#to[stream], encoder.encode(out));
+    writeAll(this.#to[stream], encoder.encode(this.redact(text)));
   }
 }

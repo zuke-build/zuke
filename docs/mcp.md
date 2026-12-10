@@ -663,10 +663,17 @@ zuke mcp --registry --allow-run
   audited as `denied`: upgrade its `@zuke/core` and run `zuke register` again.
   Unlike a single-build run, which masks the bodies' output once the run is
   over, a line is masked as it is printed, so a value registered as secret only
-  after it was printed is not masked in it. This is code execution, so it is off unless `--allow-run`, and it
-  honours the same [authorization](#authorization) tiers — the allow-list and
-  `--protect` globs match the **qualified** `<buildId>:<target>` name (e.g.
-  `--allow-run=Api:*`, `--protect=Api:deploy`). Every mutating or denied call is
+  after it was printed is not masked in it. As in a single-build run, what does
+  not pass through the run's output is not masked: a process a body starts
+  itself through `ProcessTasks` with an inherited stream, or a direct write to
+  `process.stdout`. An error that escapes the run, such as a throwing
+  `onFinish`, is reported masked. The registry server checks the flag in the
+  surface the build registered, so a build downgraded after it was registered is
+  not caught: register it again whenever its Zuke changes. This is code
+  execution, so it is off unless `--allow-run`, and it honours the same
+  [authorization](#authorization) tiers — the allow-list and `--protect` globs
+  match the **qualified** `<buildId>:<target>` name (e.g. `--allow-run=Api:*`,
+  `--protect=Api:deploy`). Every mutating or denied call is
   [audited](#audit-log).
 - **Where it spawns from is checked too.** The registry names the launch
   location, so a registry a second party can write to would otherwise be enough

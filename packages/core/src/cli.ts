@@ -1713,32 +1713,41 @@ async function runCommand(
     ? installCancelSignals(controller)
     : undefined;
   try {
-    const runBuild = () => execute(build, root, {
-      skip: parsed.skip,
-      params: parsed.values,
-      parallel: parsed.parallel,
-      cache: parsed.cache,
-      banner: parsed.banner,
-      ...plainOverrides(parsed),
-      remoteCache: parsed.remoteCache === false ? false : undefined,
-      affected: parsed.affected ? { base: parsed.affectedBase } : undefined,
-      dryRun: parsed.dryRun,
-      preflightOnly: parsed.preflight,
-      state: parsed.state,
-      actor: parsed.actor,
-      actorKind,
-      plugins: options.plugins,
-      renderer: options.renderer,
-      ...(options.reporter === undefined ? {} : { reporter: options.reporter }),
-      signal: cleanupSignals ? controller.signal : options.signal,
-    });
+    const runBuild = () =>
+      execute(build, root, {
+        skip: parsed.skip,
+        params: parsed.values,
+        parallel: parsed.parallel,
+        cache: parsed.cache,
+        banner: parsed.banner,
+        ...plainOverrides(parsed),
+        remoteCache: parsed.remoteCache === false ? false : undefined,
+        affected: parsed.affected ? { base: parsed.affectedBase } : undefined,
+        dryRun: parsed.dryRun,
+        preflightOnly: parsed.preflight,
+        state: parsed.state,
+        actor: parsed.actor,
+        actorKind,
+        plugins: options.plugins,
+        renderer: options.renderer,
+        ...(options.reporter === undefined
+          ? {}
+          : { reporter: options.reporter }),
+        signal: cleanupSignals ? controller.signal : options.signal,
+      });
     // The reporter already masks Zuke's own lines; `--mask-output` masks the
     // bodies' output too, for a caller that hands it on — `zuke mcp
     // --registry`, which holds none of this build's secrets.
-    const result = parsed.maskOutput
-      ? await new MaskedOutput().run(runBuild)
-      : await runBuild();
-    return result.ok ? 0 : 1;
+    if (!parsed.maskOutput) return (await runBuild()).ok ? 0 : 1;
+    const masked = new MaskedOutput();
+    try {
+      return (await masked.run(runBuild)).ok ? 0 : 1;
+    } catch (error) {
+      // What escapes the run, such as a throwing `onFinish`, would reach the
+      // runtime's uncaught-error printer, which masks nothing.
+      cliReporter.error(masked.redact(messageOf(error)));
+      return 1;
+    }
   } finally {
     cleanupSignals?.();
   }

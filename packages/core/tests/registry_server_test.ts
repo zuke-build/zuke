@@ -360,7 +360,11 @@ test("a run passes --mask-output, before --dry-run, after the parameters", async
   const { runner, calls } = recordingRunner();
   const server = new RegistryMcpServer(registry, { allowRun: true, runner });
   await call(server, "run:Api:deploy", { dryRun: true });
-  assertEquals(calls[0].argv.slice(-3), ["deploy", "--mask-output", "--dry-run"]);
+  assertEquals(calls[0].argv.slice(-3), [
+    "deploy",
+    "--mask-output",
+    "--dry-run",
+  ]);
 });
 
 test("a build whose Zuke predates --mask-output is refused before anything spawns", async () => {

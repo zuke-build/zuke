@@ -21,12 +21,14 @@
   anything else a body prints reaches the caller as printed. A registry run is
   masked by the spawned build itself (`--mask-output`, line by line as printed);
   a build registered by a Zuke too old for that flag is refused
-  (`masking_unsupported`) until it is upgraded and registered again. Tier access with `--allow-run=<globs>` (an
-  allow-list over **invocation** — invoking a target runs its dependencies, and
-  the read tools narrow to the allow-listed targets' closure), `--protect
-  <globs>` + `ZUKE_OPERATOR_TOKEN` (enforced over a run's **whole plan**, so a
-  protected target reached as a dependency still needs the token), and
-  `--confirm-destructive`; mark inspect-only targets `.readOnly()`.
+  (`masking_unsupported`) until it is upgraded and registered again. Neither
+  kind masks a process a body starts through `ProcessTasks` with an inherited
+  stream, or a direct `process.stdout` write. Tier access with
+  `--allow-run=<globs>` (an allow-list over **invocation** — invoking a target
+  runs its dependencies, and the read tools narrow to the allow-listed targets'
+  closure), `--protect <globs>` + `ZUKE_OPERATOR_TOKEN` (enforced over a run's
+  **whole plan**, so a protected target reached as a dependency still needs the
+  token), and `--confirm-destructive`; mark inspect-only targets `.readOnly()`.
   Mutating/denied calls are audited — read the trail on the host with `zuke runs
   show mcp-audit`; it is deliberately not readable over MCP. A
   **registry-backed** server (`zuke register` then `zuke mcp --registry`)

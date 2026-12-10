@@ -53,8 +53,8 @@ import type {
 import type { BuildLocation } from "../registry/descriptor.ts";
 import {
   hostLaunchFileSystem,
-  launchDenial,
   type LaunchDenial,
+  launchDenial,
 } from "../registry/launch_policy.ts";
 import type { BuildRegistry } from "../registry/registry.ts";
 import { AUDIT_SAFE_KEYS, auditText, AuditTrail } from "./audit.ts";

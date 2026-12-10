@@ -94,8 +94,12 @@ to the terminal without passing through Zuke's reporter. Two mitigations apply:
   and their `console.log` — through the run's redactor before it leaves the
   process, a whole line at a time per stream. It masks the values the run knows
   when the line is printed: a value registered later, or a secret re-encoded
-  (base64, URL-escaped), is not masked. `zuke mcp --registry` passes it to every
-  build it spawns (see [MCP](./mcp.md#registry-mode-dynamic-discovery)).
+  (base64, URL-escaped), is not masked, and neither is a process a body starts
+  through `ProcessTasks` with an inherited stream, or a direct write to
+  `process.stdout`. Under GitHub Actions the `::add-mask::` directive is part of
+  that output, so it is masked too and the runner does not mask the value in
+  what bypasses Zuke. `zuke mcp --registry` passes the flag to every build it
+  spawns (see [MCP](./mcp.md#registry-mode-dynamic-discovery)).
 - As a rule, don't pass secrets as command-line arguments (they show up in
   process listings) or echo them; pass them through the environment or stdin.
 

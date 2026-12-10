@@ -87,9 +87,10 @@ export class RunOutput {
     this.#maxBytes = maxBytes;
     this.#log = log;
     this.#tail = new TailBuffer(maxBytes);
+    const mask = (text: string) => this.#redact(text);
     this.#lines = {
-      stdout: new WholeLines(maxBytes),
-      stderr: new WholeLines(maxBytes),
+      stdout: new WholeLines(maxBytes, mask),
+      stderr: new WholeLines(maxBytes, mask),
     };
   }
 

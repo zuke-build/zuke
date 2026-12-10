@@ -31,6 +31,7 @@ import { EVAL } from "../_eval.ts";
 import { recorder } from "../_fakes.ts";
 import { silence } from "../_console.ts";
 import { withTemp } from "../_temp.ts";
+import { withEnv } from "../_env.ts";
 import { runCli } from "./_harness.ts";
 
 /** The secret the fixtures resolve, which no masked output may carry. */
@@ -77,6 +78,45 @@ test("without --mask-output a CLI run's body output is passed on as printed", as
   assertStringIncludes(await bodyOutput([]), `key ${SECRET}`);
 });
 
+test("--mask-output reports an error that escapes the run masked", async () => {
+  class FinishBuild extends StatusBuild {
+    override onFinish(): void {
+      throw new Error(`finish failed with ${this.token.value}`);
+    }
+  }
+  const stdout = recorder();
+  const stderr = recorder();
+  const result = await withAmbientOutput(
+    { stdout, stderr },
+    () => runCli(FinishBuild, ["status", "--mask-output"]),
+  );
+  assertEquals(result.code, 1);
+  const printed = stdout.text() + stderr.text() + result.out + result.err;
+  assertStringIncludes(printed, "finish failed with [redacted]");
+  assertEquals(printed.includes(SECRET), false);
+});
+
+test("under GitHub Actions --mask-output masks the add-mask directive too", async () => {
+  // The output goes to a reader that must not see the secret — an MCP client,
+  // for a registry run — so the directive naming it is masked like the rest.
+  let masked = "";
+  await withEnv(
+    { GITHUB_ACTIONS: "true", GITHUB_STEP_SUMMARY: undefined },
+    async () => {
+      const stdout = recorder();
+      const stderr = recorder();
+      const result = await withAmbientOutput(
+        { stdout, stderr },
+        () => runCli(StatusBuild, ["status", "--mask-output"]),
+      );
+      assertEquals(result.code, 0, result.err);
+      masked = stdout.text() + stderr.text() + result.out + result.err;
+    },
+  );
+  assertStringIncludes(masked, "::add-mask::[redacted]");
+  assertEquals(masked.includes(SECRET), false);
+});
+
 /** The fixture build, run as a real process; imports core by URL. */
 const FIXTURE = `
 import { Build, parameter, run, RuntimeTasks, target } from ${
@@ -92,8 +132,8 @@ class StatusBuild extends Build {
   token = parameter("Status API key").secret().env("STATUS_KEY");
   status = target().readOnly().executes(async () => {
     await $\`\${RuntimeTasks.execPath()} ${EVAL} \${${
-  JSON.stringify(STATUS)
-}} \${this.token.value ?? ""}\`;
+      JSON.stringify(STATUS)
+    }} \${this.token.value ?? ""}\`;
     console.log(\`console says \${this.token.value}\`);
   });
 }
@@ -134,8 +174,7 @@ test("a registry run tool returns the spawned build's output masked", async () =
     const server = new RegistryMcpServer(registry, {
       allowRun: true,
       // The fixture lives in a temp directory, outside this checkout.
-      readEnv: (name) =>
-        name === "ZUKE_REGISTRY_LAUNCH_DIRS" ? dir : undefined,
+      readEnv: (name) => name === "ZUKE_REGISTRY_LAUNCH_DIRS" ? dir : undefined,
     });
     // The spawned build inherits the server's environment, which is how it
     // resolves its own secret.
