@@ -50,7 +50,6 @@ import {
   writeAll,
 } from "../ambient_output.ts";
 import { RunRedactors } from "../ambient_redactor.ts";
-import type { Environment } from "../credential_env.ts";
 import {
   DEFAULT_MAX_CAPTURED_BYTES,
   TailBuffer,
@@ -58,12 +57,14 @@ import {
 } from "../capture.ts";
 import type { Reporter } from "../reporter.ts";
 import { processOutput } from "../stdio.ts";
+import type { Configure } from "../tooling.ts";
 import {
   type Stream,
   STREAMS,
   type WholeLines,
   wholeLinesPerStream,
 } from "../whole_lines.ts";
+import { RunOutputSettings } from "./run_output_settings.ts";
 
 const encoder = new TextEncoder();
 
@@ -79,19 +80,16 @@ export class RunOutput {
   readonly #lines: Record<Stream, WholeLines>;
 
   /**
-   * @param maxBytes The most bytes kept; older output is dropped first.
-   * @param log Where output goes once sealed: the server's log, stderr.
-   * @param env The environment whose credentials are masked too (see
-   *   `../credential_env.ts`); the process's own by default.
+   * @param configure Sets how much is kept, where output goes once sealed and
+   *   the environment whose credentials are masked; see
+   *   {@link RunOutputSettings}.
    */
-  constructor(
-    maxBytes: number = DEFAULT_MAX_CAPTURED_BYTES,
-    log: ByteWriter = processOutput().stderr,
-    env?: Environment,
-  ) {
-    this.#redactors = new RunRedactors(env);
+  constructor(configure: Configure<RunOutputSettings> = (s) => s) {
+    const settings = configure(new RunOutputSettings());
+    const maxBytes = settings.maxBytes_ ?? DEFAULT_MAX_CAPTURED_BYTES;
+    this.#redactors = new RunRedactors(settings.env_);
     this.#maxBytes = maxBytes;
-    this.#log = log;
+    this.#log = settings.log_ ?? processOutput().stderr;
     this.#tail = new TailBuffer(maxBytes);
     this.#lines = wholeLinesPerStream(maxBytes, (text) => this.#redact(text));
   }
@@ -99,9 +97,11 @@ export class RunOutput {
   /**
    * A capture sealed from the start: everything written to it goes to the log,
    * redacted. For a tool that runs target code but returns no output of it.
+   *
+   * @param configure Sets up the capture, as the constructor's does.
    */
-  static toLog(log?: ByteWriter, env?: Environment): RunOutput {
-    const output = new RunOutput(DEFAULT_MAX_CAPTURED_BYTES, log, env);
+  static toLog(configure?: Configure<RunOutputSettings>): RunOutput {
+    const output = new RunOutput(configure);
     output.finish();
     return output;
   }
