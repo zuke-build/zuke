@@ -102,7 +102,7 @@ async function seedRun(
   store: StateStore,
   id: string,
   rootTarget: string,
-  status: "suspended" | "failed",
+  status: "suspended" | "failed" | "running",
   createdAt: string,
 ): Promise<string> {
   const record = runRecord({
@@ -460,6 +460,60 @@ test("a store fault mid-cancel is a structured run_failed, not a crash", async (
     assertEquals(body.error, "run_failed");
     assertEquals(body.runId, "run-x");
     assertStringIncludes(body.message, "state backend offline");
+  });
+});
+
+test("cancel_run on a run another process is executing says that process runs the cleanup", async () => {
+  await withStore(async (store) => {
+    const { build } = makePipeline();
+    await seedRun(
+      store,
+      "run-live",
+      "promote",
+      "running",
+      "2026-01-01T00:00:00.000Z",
+    );
+    // The process executing the run holds its lease.
+    const lease = await acquireLease(
+      store,
+      RUN_LEASE_PREFIX,
+      "run-live",
+      "owner",
+      () => new Date().toISOString(),
+    );
+    if (lease === null) throw new Error("fixture could not take the lease");
+    try {
+      const server = new McpServer(build, {
+        allowRun: true,
+        stateStore: store,
+      });
+      const body = JSON.parse(
+        (await call(server, "cancel_run", { runId: "run-live" })).text,
+      );
+      assertEquals(body.status, "cancelled");
+      assertStringIncludes(body.note, "Another process is executing this run");
+    } finally {
+      await lease.release();
+    }
+  });
+});
+
+test("cancel_run on a run nobody is executing carries no such note", async () => {
+  await withStore(async (store) => {
+    const { build } = makePipeline();
+    await seedRun(
+      store,
+      "run-parked",
+      "promote",
+      "suspended",
+      "2026-01-01T00:00:00.000Z",
+    );
+    const server = new McpServer(build, { allowRun: true, stateStore: store });
+    const body = JSON.parse(
+      (await call(server, "cancel_run", { runId: "run-parked" })).text,
+    );
+    assertEquals(body.status, "cancelled");
+    assertEquals("note" in body, false);
   });
 });
 

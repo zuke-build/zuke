@@ -170,8 +170,11 @@ With `--allow-run` a store also exposes four **mutating** run-state tools:
 `signal_run` (deliver an external signal and resume a suspended run,
 exactly-once), `resume_check` (re-check suspended runs — predicate waits and
 timeouts), `cancel_run` (cancel a run and run its
-[compensations](./orchestration.md#cancellation--compensation--oncancel)), and
-`force_target` (settle one target without running it — see
+[compensations](./orchestration.md#cancellation--compensation--oncancel); when
+another process is executing the run, its result carries a `note` saying that
+process stops the run's commands and runs their cleanup, so an empty
+`compensated` does not mean nothing will be undone), and `force_target` (settle
+one target without running it — see
 [forcing a target](./state.md#forcing-a-target--overrides)). They are the MCP
 counterparts of `zuke resume`, `zuke cancel` and `zuke force`. Each runs the
 target's code (a resume continues it; a cancel runs its compensations), so it is

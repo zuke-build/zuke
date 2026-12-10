@@ -488,7 +488,9 @@ export class Command implements PromiseLike<CommandOutput> {
         stdout: "piped",
         stderr: "piped",
         // Cancellation (an explicit `.signal()`, else the executor's ambient run
-        // signal) terminates the child too, independently of the timeout below.
+        // signal) terminates the child too, independently of the timeout below,
+        // and so does the timeout: both reach everything the command started.
+        tree: true,
         signal: this.#signal ?? ambientSignal(),
       });
 
@@ -678,6 +680,8 @@ export class Command implements PromiseLike<CommandOutput> {
       stdin: inheritedStdin(sink),
       stdout: stdio,
       stderr: stdio,
+      // Stopping the service stops what it started.
+      tree: true,
       signal: this.#signal ?? ambientSignal(),
     });
     if (sink !== undefined) {

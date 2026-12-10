@@ -14,6 +14,7 @@ import { execute } from "../src/executor.ts";
 import {
   cancelRun,
   compensationEvents,
+  OWNER_STOPPING,
   runCompensations,
 } from "../src/cancel.ts";
 import { resumeRun } from "../src/resume.ts";
@@ -27,6 +28,7 @@ import {
   type StateStore,
 } from "../src/state/store.ts";
 import { lockKey } from "../src/state/lock.ts";
+import { acquireLease, RUN_LEASE_PREFIX } from "../src/state/run_lease.ts";
 import type { RunRecord } from "../src/state/types.ts";
 import type { Reporter } from "../src/executor.ts";
 import { externalSignal } from "../src/wait.ts";
@@ -400,6 +402,49 @@ test("cancelRun recovers a run stranded mid-cancellation, without re-compensatin
     assertEquals(result.status, "cancelled");
     assertEquals(undone, []); // compensations are NOT re-run on recovery
     assertEquals((await store.getRun(id))?.record.status, "cancelled");
+  });
+});
+
+test("cancelRun recovering a stranded run says when its owner is still stopping it", async () => {
+  await withTempStore(async (store) => {
+    const makeBuild = () => {
+      class B extends Build {
+        gate = target().waitsFor((s) => s.on(externalSignal("x")));
+      }
+      const build = new B();
+      discoverTargets(build);
+      return build;
+    };
+    const a = makeBuild();
+    await execute(a, a.gate, { silent: true, stateStore: store });
+    const id = (await store.listRuns({}))[0].id;
+    const loaded = await store.getRun(id);
+    if (loaded === null) throw new Error("run vanished");
+    await store.putRun(
+      { ...loaded.record, status: "cancelling" },
+      loaded.version,
+    );
+    // The process executing the run still holds its lease.
+    const lease = await acquireLease(
+      store,
+      RUN_LEASE_PREFIX,
+      id,
+      "owner",
+      () => new Date().toISOString(),
+    );
+    if (lease === null) throw new Error("fixture could not take the lease");
+    const said: string[] = [];
+    try {
+      const result = await cancelRun(makeBuild(), {
+        runId: id,
+        stateStore: store,
+        reporter: { info: (line) => said.push(line), error: () => {} },
+      });
+      assertEquals(result.ownerStopping, true);
+      assertEquals(said.includes(OWNER_STOPPING), true);
+    } finally {
+      await lease.release();
+    }
   });
 });
 

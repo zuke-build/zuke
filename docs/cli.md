@@ -749,7 +749,9 @@ that really happened. `--actor <name>` attributes the cancellation in the audit
 trail. Cancelling a run another process is executing stops it (a live run
 re-reads its record on a timer, the
 [status poll](./run-context.md#cancellation), and aborts within one interval of
-it, or sooner on its next state write); cancelling an already-finished run is a
+it, or sooner on its next state write). `zuke cancel` says when it has left that
+to the owning process: the cleanup in the run's bodies runs there, and the run's
+locks come back once they have stopped. Cancelling an already-finished run is a
 friendly no-op. `Ctrl-C` (or `SIGTERM`) cancels the run in the current process
 the same way — a second `Ctrl-C` forces an immediate exit.
 

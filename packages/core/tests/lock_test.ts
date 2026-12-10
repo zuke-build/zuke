@@ -3,7 +3,7 @@
 
 import { test } from "../../../tests/_testing.ts";
 import { RunLockHolder } from "../src/run_locks.ts";
-import { testPlan } from "../../../tests/_fakes.ts";
+import { runRecord, testPlan } from "../../../tests/_fakes.ts";
 import {
   assertEquals,
   assertRejects,
@@ -14,7 +14,12 @@ import { target } from "../src/target.ts";
 import { LockConflictError, type LockHolder } from "../src/state/lock.ts";
 import type { LockResult, StateStore } from "../src/state/store.ts";
 import type { RunEnv } from "../src/run_support.ts";
-import type { RunQuery, RunRecord, RunSummary } from "../src/state/types.ts";
+import type {
+  RunQuery,
+  RunRecord,
+  RunStatus,
+  RunSummary,
+} from "../src/state/types.ts";
 
 /**
  * A store whose lock is held by someone else for the first `heldFor` attempts,
@@ -57,8 +62,19 @@ class FakeStore implements StateStore {
   handOverTo(holder: LockHolder): void {
     this.holder = holder;
   }
+  /**
+   * The holder's run, as `getRun` answers for it: absent, with a status, or
+   * a store that cannot be read.
+   */
+  holderRun: RunStatus | "unreadable" | undefined;
   getRun(): Promise<{ record: RunRecord; version: string } | null> {
-    return Promise.resolve(null);
+    const run = this.holderRun;
+    if (run === "unreadable") return Promise.reject(new Error("store down"));
+    if (run === undefined) return Promise.resolve(null);
+    return Promise.resolve({
+      record: runRecord({ id: "run-1", status: run }),
+      version: "1",
+    });
   }
   putRun(): Promise<{ ok: true; version: string }> {
     return Promise.resolve({ ok: true, version: "1" });
@@ -222,4 +238,52 @@ test("a run cancelled before the wait starts never sleeps at all", async () => {
   // An hour-long poll interval: anything but an immediate return would hang.
   assertEquals(performance.now() - started < 1000, true);
   assertEquals(store.attempts, 1);
+});
+
+/** A target whose lock gives the advice written for a live holder. */
+function cancelAdvice() {
+  return target()
+    .lock((s) =>
+      s.key("release-api").withTtl("10m")
+        .onConflict((h) => `cancel run ${h.runId} with cancel_run`)
+    )
+    .executes(() => {});
+}
+
+test("a holder whose run is already settled is reported as stopping, not as one to cancel", async () => {
+  for (const status of ["cancelling", "cancelled", "failed"] as const) {
+    const store = new FakeStore(5);
+    store.holderRun = status;
+    const error = await assertRejects(
+      () => acquireTargetLock(cancelAdvice(), envWith(store)),
+      LockConflictError,
+    );
+    assertStringIncludes(error.message, `a run that is already ${status}`);
+    assertStringIncludes(error.message, "Retry shortly");
+    assertEquals(error.message.includes("cancel_run"), false);
+    assertEquals(
+      error instanceof LockConflictError ? error.holder.runId : undefined,
+      "run-1",
+    );
+  }
+});
+
+test("a holder whose run is live, finished, gone or unreadable gets the target's own advice", async () => {
+  for (
+    const run of [
+      "running",
+      "suspended",
+      "succeeded",
+      undefined,
+      "unreadable",
+    ] as const
+  ) {
+    const store = new FakeStore(5);
+    store.holderRun = run;
+    const error = await assertRejects(
+      () => acquireTargetLock(cancelAdvice(), envWith(store)),
+      LockConflictError,
+    );
+    assertEquals(error.message, "cancel run run-1 with cancel_run");
+  }
 });

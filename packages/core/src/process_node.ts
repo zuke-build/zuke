@@ -208,6 +208,18 @@ export function childEnvironment(
 }
 
 /**
+ * How {@link spawnOnNode} starts a child: as {@link ProcessOptions} says,
+ * less the abort signal and the tree, which the caller handles itself.
+ */
+export type NodeSpawnOptions = Omit<ProcessOptions, "signal" | "tree"> & {
+  /**
+   * Start the child in a session, and so a process group, of its own, which
+   * the caller then signals as one: POSIX only.
+   */
+  readonly detached?: boolean;
+};
+
+/**
  * Start `command` with `options` on `node:child_process`. The command and
  * each argument reach the child as they are: no shell reads them, and for a
  * Windows batch file, which only `cmd.exe` can run, the line it reads is
@@ -218,7 +230,7 @@ export function childEnvironment(
  */
 export function spawnOnNode(
   command: string,
-  options: ProcessOptions,
+  options: NodeSpawnOptions,
 ): ChildProcess {
   const windows = process.platform === "win32";
   const added = options.env ?? {};
@@ -250,7 +262,9 @@ export function spawnOnNode(
       nodeStdio(options.stdout),
       nodeStdio(options.stderr),
     ],
-    signal: options.signal,
+    // Its own session, and so its own process group, when asked: on POSIX
+    // that is what `detached` does.
+    detached: options.detached === true,
     windowsHide: true,
   });
   return new NodeChildProcess(child, options);

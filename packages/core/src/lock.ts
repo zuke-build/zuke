@@ -16,7 +16,7 @@ import { clearInterval, setInterval } from "node:timers";
 import { LockSettings, type TargetBuilder } from "./target.ts";
 import { LockConflictError, type LockHolder } from "./state/lock.ts";
 import type { LockResult, StateStore } from "./state/store.ts";
-import type { RunLock } from "./state/types.ts";
+import type { RunLock, RunStatus } from "./state/types.ts";
 import { parseDuration } from "./duration.ts";
 import type { RunEnv } from "./run_support.ts";
 import { messageOf } from "./internal.ts";
@@ -62,6 +62,44 @@ function defaultConflictGuidance(
     : "";
   return `Lock "${key}" is held by ${describeHolder(holder)}. ${waited}` +
     `Wait for that run to finish, or stop it, then retry.`;
+}
+
+/**
+ * The guidance when the lock's holder is a run that has already been settled
+ * (cancelled, say) and whose process has not yet stopped: cancelling it again
+ * does nothing, and the lock comes back on its own.
+ */
+function stoppingHolderGuidance(
+  key: string,
+  holder: LockHolder,
+  status: RunStatus,
+): string {
+  return `Lock "${key}" is held by ${describeHolder(holder)}, a run that is ` +
+    `already ${status}. Its process gives the lock back once the run's ` +
+    `commands have stopped, within its status poll; if that process is gone, ` +
+    `the lock lapses at its TTL. Retry shortly: there is nothing left to ` +
+    `cancel.`;
+}
+
+/**
+ * The status of the run `runId` when a cancel, or a sweep past its deadline,
+ * may have settled it while its process is still stopping: cancelling,
+ * cancelled or failed. `undefined` when the run is live, gone, succeeded or
+ * cannot be read: a store that cannot answer says nothing about the run.
+ */
+async function settledStatus(
+  store: StateStore,
+  runId: string,
+): Promise<RunStatus | undefined> {
+  try {
+    const status = (await store.getRun(runId))?.record.status;
+    return status === "cancelling" || status === "cancelled" ||
+        status === "failed"
+      ? status
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The guidance when the lock's holder is the very run asking for it. */
@@ -206,11 +244,21 @@ export async function acquireTargetLock(
     : parseDuration(settings.pollEvery_);
   const attempt = () =>
     acquireWithin(store, key, env, ttlMs, waitMs, pollMs, notify);
-  const conflict = (holder: LockHolder): LockConflictError => {
+  const conflict = async (holder: LockHolder): Promise<LockConflictError> => {
     // The holder is this very run: a sibling target running alongside holds the
     // key. Waiting for "that run" would be waiting for itself.
     if (holder.runId === env.runId) {
       return new LockConflictError(holder, ownRunGuidance(key, name));
+    }
+    // The holder's run has been settled and its process is stopping: the
+    // target's own advice, written for a live holder ("cancel that run"),
+    // would send the caller round in a loop.
+    const settled = await settledStatus(store, holder.runId);
+    if (settled !== undefined) {
+      return new LockConflictError(
+        holder,
+        stoppingHolderGuidance(key, holder, settled),
+      );
     }
     const guidance = settings.onConflict_
       ? settings.onConflict_(holder)
@@ -221,7 +269,7 @@ export async function acquireTargetLock(
   if (settings.holdForRun_) {
     await env.runLocks.claim(key, async () => {
       const result = await attempt();
-      if (!result.ok) throw conflict(result.holder);
+      if (!result.ok) throw await conflict(result.holder);
       const lock = { key, token: result.token, ttlMs, target: name };
       await recordForRun(store, env, lock);
       return lock;
@@ -233,7 +281,7 @@ export async function acquireTargetLock(
   // A run-held sibling claimed the key while this target was asking for it:
   // the run holds it now, which covers this target as it covers any other.
   if (!result.ok && env.runLocks.holds(key)) return null;
-  if (!result.ok) throw conflict(result.holder);
+  if (!result.ok) throw await conflict(result.holder);
   const token = result.token;
   // Renew at half the TTL so a long body keeps its short-TTL lock; cleared on
   // release. The interval is unref'd so it never keeps the process alive.

@@ -260,13 +260,14 @@ you intend to read (an `.always()` gate reads what ran before it).
 
 **Cancellation.** When the run is cancelled, `ctx.signal` fires and any plain
 `` $`…` `` in the body is terminated with `SIGTERM` automatically (the run's
-signal is the shell's ambient signal). Pass `ctx.signal` to `.signal(...)` to
-cancel a command explicitly; it composes with `.killAfter(ms)`. Cancel a run
-with `zuke cancel <id>`, `Ctrl-C`/`SIGTERM`, the MCP `cancel_run` tool, or
-programmatically with `execute(build, root, { signal })` / `cancelRun(build, {
-runId })`. A body that ignores its signal and never shells out runs to
-completion. Register **compensations** with `.onCancel(...)` (see below) to undo
-a target's effect when the run is cancelled.
+signal is the shell's ambient signal), together with everything it started,
+unless its stdin is the terminal. Pass `ctx.signal` to `.signal(...)` to cancel
+a command explicitly; it composes with `.killAfter(ms)`. Cancel a run with `zuke
+cancel <id>`, `Ctrl-C`/`SIGTERM`, the MCP `cancel_run` tool, or programmatically
+with `execute(build, root, { signal })` / `cancelRun(build, { runId })`. A body
+that ignores its signal and never shells out runs to completion. Register
+**compensations** with `.onCancel(...)` (see below) to undo a target's effect
+when the run is cancelled.
 
 ## Fan-out over a list — `.forEach()`
 

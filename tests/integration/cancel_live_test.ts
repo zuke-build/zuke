@@ -13,10 +13,11 @@
  */
 
 import { test } from "../_testing.ts";
-import { assertEquals } from "../_assert.ts";
+import { assertEquals, assertStringIncludes } from "../_assert.ts";
 import {
   Build,
   defaultStateHost,
+  EnvTasks,
   execute,
   FileSystemStateStore,
   target,
@@ -28,9 +29,18 @@ import { runCli, withStateDir } from "./_harness.ts";
 /** What the canary did, in order; shared by every instance of the build. */
 const log: string[] = [];
 
-/** A canary that bakes in one long command, then promotes. */
+/**
+ * A canary that bakes in one long command, then promotes. Its command marks
+ * its child running in the run's own state directory, so each run has its
+ * own mark.
+ */
 class Release extends Build {
-  canary = target().executes(canaryBody(log));
+  canary = target().executes(() => canaryBody(log, readyMark())());
+}
+
+/** Where a run's canary command marks its child running: its state dir. */
+function readyMark(): string {
+  return `${EnvTasks.get("ZUKE_STATE_DIR")}/ready`;
 }
 
 test("zuke cancel stops a live body that writes no state", async () => {
@@ -44,17 +54,26 @@ test("zuke cancel stops a live body that writes no state", async () => {
       state: true,
       statusPollMs: 20,
     });
-    await until("the canary to start", () => log.includes("canary started"));
+    await until(
+      "the canary's command to start its child",
+      () => log.includes("child started"),
+      30_000,
+    );
     const runs = await store.listRuns({ status: "running" });
     assertEquals(runs.length, 1);
     const id = runs[0].id;
 
     const cancelled = await runCli(Release, ["cancel", id, "--actor", "ops"]);
     assertEquals(cancelled.code, 0, cancelled.out + cancelled.err);
+    // It says the cleanup runs in the process executing the run.
+    assertStringIncludes(
+      cancelled.out + cancelled.err,
+      "Another process is executing this run",
+    );
 
     const result = await live;
     assertEquals(result.cancelled, true);
-    assertEquals(log, ["canary started", "bake aborted"]);
+    assertEquals(log, ["canary started", "child started", "bake aborted"]);
     assertEquals(Date.now() - started < 30_000, true);
     const record = (await store.getRun(id))?.record;
     assertEquals(record?.status, "cancelled");

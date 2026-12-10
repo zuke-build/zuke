@@ -12,8 +12,15 @@
 
 import { ON_DENO } from "./runtime.ts";
 import { spawnOnNode } from "./process_node.ts";
+import { systemProgram } from "./windows_system.ts";
+import { stopOnAbort, TreeChild, treeStop } from "./process_tree.ts";
+import { terminateProcess } from "./terminate.ts";
 import process from "node:process";
+import { isatty } from "node:tty";
 import type { CommandStatus, Signal } from "./signal.ts";
+
+/** Whether this process runs on Windows, which has no process groups. */
+const WINDOWS = process.platform === "win32";
 
 /** How one of a child's standard streams is connected. */
 export type ProcessStdio = "inherit" | "piped" | "null";
@@ -38,7 +45,19 @@ export interface ProcessOptions {
   stdout?: ProcessStdio;
   /** The child's stderr. Omitted: inherited. */
   stderr?: ProcessStdio;
-  /** Aborting it terminates the child. */
+  /**
+   * Start the child as the head of a tree that is stopped as one, so `kill`
+   * and an abort reach everything it starts, see `./process_tree.ts`: the
+   * commands a build runs. Omitted: the child alone, for a child whose
+   * signals arrive another way, such as a build the CLI forwards to, which
+   * the terminal's Ctrl-C has to reach.
+   */
+  tree?: boolean;
+  /**
+   * Aborting it terminates the child (and, with {@link tree}, everything it
+   * started): `SIGTERM`, then `SIGKILL` if the child has not exited within
+   * the grace window.
+   */
   signal?: AbortSignal;
 }
 
@@ -52,7 +71,11 @@ export interface ChildProcess {
   readonly pid: number;
   /** Resolves when the process exits. Rejects if it could not be started. */
   readonly status: Promise<CommandStatus>;
-  /** Deliver a signal to the process. Throws if it has already exited. */
+  /**
+   * Deliver a signal to the process, and to everything it started when it was
+   * started as a {@link ProcessOptions.tree}. Throws if the process has
+   * already exited.
+   */
   kill(signal?: Signal): void;
   /** The child's input. */
   readonly stdin: WritableStream<Uint8Array>;
@@ -62,12 +85,58 @@ export interface ChildProcess {
   readonly stderr: ReadableStream<Uint8Array>;
 }
 
+/** Signal the process group `pgid` leads. */
+function signalGroup(pgid: number, signal: Signal): void {
+  process.kill(-pgid, signal);
+}
+
+/** Whether a process of the group `pgid` leads is still running. */
+function groupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether this process may signal a group it did not start by name. Deno asks
+ * for unscoped run permission for that; asked for it, a stop would wait on a
+ * prompt, and refused it, the group would never be stopped.
+ */
+function canSignalGroups(): boolean {
+  return !ON_DENO ||
+    Deno.permissions.querySync({ name: "run" }).state === "granted";
+}
+
+/** End the process `pid` and everything under it with `taskkill`. */
+async function endTree(pid: number): Promise<boolean> {
+  const taskkill = systemProgram(
+    process.env,
+    "taskkill.exe",
+    "end a command's process tree",
+  );
+  const ended = await runProcess(taskkill, {
+    args: ["/PID", String(pid), "/T", "/F"],
+    stdin: "null",
+    stdout: "null",
+    stderr: "null",
+  });
+  return ended.success;
+}
+
 /**
  * Start `command` with `options` and return the running child. Module-internal:
  * builds run processes through the shell.
  *
  * On Deno this is `Deno.Command`, as it has always been. On any other runtime
  * it is `node:child_process`, see {@link spawnOnNode}.
+ *
+ * A child started as a {@link ProcessOptions.tree} is stopped with everything
+ * it started, see `./process_tree.ts`: on POSIX it leads a process group of
+ * its own, unless it reads the terminal or Deno lacks the run permission to
+ * signal a group; on Windows its tree is ended with `taskkill`.
  *
  * @throws when the command cannot be started and the runtime knows at once,
  * as Deno does. Where it learns later, the child's `status` rejects.
@@ -76,9 +145,26 @@ export function spawnProcess(
   command: string,
   options: ProcessOptions,
 ): ChildProcess {
-  return ON_DENO
-    ? new Deno.Command(command, options).spawn()
-    : spawnOnNode(command, options);
+  // The signal is handled here, not by the runtime: the runtime's stops the
+  // child alone, with no escalation.
+  const { signal, tree, ...started } = options;
+  const stop = treeStop(
+    {
+      tree: tree === true,
+      windows: WINDOWS,
+      stdin: options.stdin,
+      stdinIsTerminal: () => isatty(0),
+      canSignalGroups,
+    },
+    { signal: signalGroup, alive: groupAlive, end: endTree },
+  );
+  const group = stop.kind === "group";
+  const child = ON_DENO
+    ? new Deno.Command(command, { ...started, detached: group }).spawn()
+    : spawnOnNode(command, { ...started, detached: group });
+  const stopped = new TreeChild(child, stop);
+  if (signal !== undefined) stopOnAbort(stopped, signal, terminateProcess);
+  return stopped;
 }
 
 /** How a process run to its end finished, and what it wrote to its pipes. */

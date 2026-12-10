@@ -467,10 +467,12 @@ What a cancellation does:
 - **A live run stops.** Cancelling a run another process is executing flips it
   to `cancelling`; the owner notices within one
   [status poll](./run-context.md#cancellation) of its own record (sooner if it
-  writes state first), and aborts — its in-flight `$` commands get SIGTERM
-  through the ambient signal, releasing the locks they held. (A body that
-  ignores its `ctx.signal` runs to completion, so pass `ctx.signal` to long
-  shell commands.)
+  writes state first), and aborts — its in-flight `$` commands, and what they
+  started, get SIGTERM through the ambient signal; a `catch` in the body that
+  cleans up runs there, and the run's locks are released once the bodies have
+  stopped. `zuke cancel` and `cancel_run` say so when they leave that work to
+  the owner. (A body that ignores its `ctx.signal` runs to completion, so pass
+  `ctx.signal` to long shell commands.)
 - **Cleanup is maximal.** A compensation that throws is recorded but does
   **not** stop the walk — every other compensation still runs. The failures are
   reported and land in the run's audit trail.

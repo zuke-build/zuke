@@ -4,6 +4,8 @@
 import { EnvTasks, FileTasks, RuntimeTasks } from "../mod.ts";
 import { test } from "../../../tests/_testing.ts";
 import { withTemp } from "../../../tests/_temp.ts";
+import { within } from "../../../tests/_until.ts";
+import { startingChild } from "../../../tests/_canary.ts";
 import { ARGS, EVAL } from "../../../tests/_eval.ts";
 import {
   assertEquals,
@@ -19,7 +21,9 @@ import {
   spawnProcess,
 } from "../src/process.ts";
 import { childEnvironment, spawnOnNode } from "../src/process_node.ts";
+import { killTrees } from "../src/process_tree.ts";
 import { SpawnedProcess } from "../src/shell.ts";
+import { terminateProcess } from "../src/terminate.ts";
 
 /** A way of starting a process. */
 type Spawn = (command: string, options: ProcessOptions) => ChildProcess;
@@ -33,6 +37,57 @@ const BACKENDS: [name: string, spawn: Spawn][] =
   RuntimeTasks.facts().name === "deno"
     ? [["Deno", spawnProcess], ["Node", spawnOnNode]]
     : [["Node", spawnOnNode]];
+
+/** A script that runs until it is stopped. */
+const FOREVER = "await new Promise(() => setInterval(() => {}, 1000));";
+
+/**
+ * A script that starts a grandchild running `grandchildScript`, FOREVER
+ * unless given, sharing its output; prints the grandchild's pid as a line;
+ * and then runs `then`. The grandchild runs until it is stopped and holds the
+ * output pipe, so the output ends only once it has gone.
+ */
+function parentOfOne(then: string, grandchildScript = FOREVER): string {
+  return startingChild(
+    grandchildScript,
+    `console.log(grandchild.pid);
+    ${then}`,
+  );
+}
+
+/** Read `stream` up to its first line, and return that line and a reader for the rest. */
+function firstLine(
+  stream: ReadableStream<Uint8Array>,
+): Promise<{ line: string; rest: () => Promise<string> }> {
+  return readUntil(stream, "\n");
+}
+
+/**
+ * Read `stream` until `marker` has been seen, and return the first line and
+ * a reader for what comes after what was read.
+ */
+async function readUntil(
+  stream: ReadableStream<Uint8Array>,
+  marker: string,
+): Promise<{ line: string; rest: () => Promise<string> }> {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let seen = "";
+  while (!seen.includes(marker)) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    seen += decoder.decode(value, { stream: true });
+  }
+  const rest = async () => {
+    let more = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return more + decoder.decode();
+      more += decoder.decode(value, { stream: true });
+    }
+  };
+  return { line: seen.split("\n")[0].trim(), rest };
+}
 
 /** A script's way to read all of its stdin, as text, into `input`. */
 const READ_INPUT =
@@ -185,9 +240,8 @@ for (const [backend, spawn] of BACKENDS) {
     );
   });
 
-  test(`${backend}: a child ends when it is killed, and when its abort signal fires`, async () => {
-    const forever = "await new Promise(() => setInterval(() => {}, 1000));";
-    const killed = run(spawn, forever);
+  test(`${backend}: a child ends when it is killed`, async () => {
+    const killed = run(spawn, FOREVER);
     killed.kill("SIGKILL");
     await Promise.all([
       killed.stdin.close(),
@@ -195,16 +249,6 @@ for (const [backend, spawn] of BACKENDS) {
       killed.stderr.cancel(),
     ]);
     assertEquals((await killed.status).success, false);
-
-    const controller = new AbortController();
-    const aborted = run(spawn, forever, { signal: controller.signal });
-    controller.abort();
-    await Promise.all([
-      aborted.stdin.close(),
-      aborted.stdout.cancel(),
-      aborted.stderr.cancel(),
-    ]);
-    assertEquals((await aborted.status).success, false);
   });
 
   test(`${backend}: a stream that was not piped is not there to read`, async () => {
@@ -400,4 +444,124 @@ test("runProcess starts the command and waits for it", async () => {
   });
   assertEquals(new TextDecoder().decode(output.stdout).trim(), "ran");
   assertEquals(output.code, 0);
+});
+
+test("spawnProcess: a child ends when its abort signal fires", async () => {
+  const controller = new AbortController();
+  const aborted = run(spawnProcess, FOREVER, { signal: controller.signal });
+  controller.abort();
+  await Promise.all([
+    aborted.stdin.close(),
+    aborted.stdout.cancel(),
+    aborted.stderr.cancel(),
+  ]);
+  assertEquals((await aborted.status).success, false);
+});
+
+test("spawnProcess: a signal that has already aborted ends the child at once", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const child = run(spawnProcess, FOREVER, { signal: controller.signal });
+  await Promise.all([
+    child.stdin.close().catch(() => {}),
+    child.stdout.cancel(),
+    child.stderr.cancel(),
+  ]);
+  assertEquals((await child.status).success, false);
+});
+
+test("spawnProcess: an abort ends what the child started, so its output ends with it", async () => {
+  const controller = new AbortController();
+  const child = run(spawnProcess, parentOfOne(FOREVER), {
+    tree: true,
+    signal: controller.signal,
+  });
+  const out = await firstLine(child.stdout);
+  assertEquals(/^\d+$/.test(out.line), true);
+  controller.abort();
+  // The grandchild holds the pipe: had it outlived the abort, the output
+  // would not end until it did, and it never does on its own.
+  await within(20_000, "the output after the abort", out.rest());
+  await child.stderr.cancel();
+  assertEquals((await child.status).success, false);
+});
+
+test({
+  name:
+    "spawnProcess: a kill reaches what the child started, even after the child has gone",
+  // Windows ends a tree by walking it from the child, so once the child has
+  // gone there is no tree left to walk.
+  ignore: RuntimeTasks.os() === "windows",
+  fn: async () => {
+    // The child exits at once and leaves its grandchild holding the pipe.
+    const child = run(spawnProcess, parentOfOne("process.exit(0);"), {
+      tree: true,
+    });
+    const out = await firstLine(child.stdout);
+    assertEquals((await child.status).success, true);
+    // The child has exited, so kill says so, but its group is signalled
+    // first all the same.
+    assertThrows(() => child.kill());
+    await within(20_000, "the output after the kill", out.rest());
+    await child.stderr.cancel();
+  },
+});
+
+/** A script that ignores SIGTERM, says it is ready, and runs until killed. */
+const DEAF =
+  `process.on("SIGTERM", () => {}); console.log("ready"); ${FOREVER}`;
+
+test("terminateProcess: a grandchild that ignores SIGTERM is killed when its parent has gone", async () => {
+  // The parent dies of the SIGTERM; the grandchild in its group shrugs it
+  // off and holds the pipe. Without escalating to the group, the output
+  // would never end.
+  const child = run(spawnProcess, parentOfOne(FOREVER, DEAF), { tree: true });
+  const out = await readUntil(child.stdout, "ready");
+  await terminateProcess(child, "SIGTERM", 300);
+  await within(20_000, "the output after the stop", out.rest());
+  await child.stderr.cancel();
+});
+
+test({
+  name:
+    "spawnProcess: one kill delivers one signal, to a child that leads a group",
+  // taskkill ends a Windows tree by force: there is no signal to count.
+  ignore: RuntimeTasks.os() === "windows",
+  fn: async () => {
+    const child = run(
+      spawnProcess,
+      `let seen = 0;
+      process.on("SIGTERM", () => {
+        seen++;
+        setTimeout(() => { console.log(seen); process.exit(0); }, 300);
+      });
+      console.log("ready");
+      ${FOREVER}`,
+      { tree: true },
+    );
+    const out = await readUntil(child.stdout, "ready");
+    child.kill("SIGTERM");
+    const told = await within(20_000, "the count of signals", out.rest());
+    await child.stderr.cancel();
+    assertEquals(told.trim(), "1");
+  },
+});
+
+test({
+  name: "killTrees: kills a running child that leads a group, at once",
+  // A Windows tree leads no group: it is not one to kill this way.
+  ignore: RuntimeTasks.os() === "windows",
+  fn: async () => {
+    const child = run(spawnProcess, DEAF, { tree: true });
+    const out = await readUntil(child.stdout, "ready");
+    killTrees();
+    const status = await within(
+      20_000,
+      "the killed child's exit",
+      child.status,
+    );
+    await out.rest();
+    await child.stderr.cancel();
+    assertEquals(status.signal, "SIGKILL");
+  },
 });

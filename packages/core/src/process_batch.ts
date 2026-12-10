@@ -46,6 +46,7 @@
  */
 
 import { besideFile, FULL_PATH, shimTarget } from "./process_shim.ts";
+import { systemProgram, variable } from "./windows_system.ts";
 
 /** The options `cmd.exe` is given before the line it runs. */
 const PROMPT_OPTIONS = ["/e:ON", "/v:OFF", "/d", "/c"];
@@ -119,15 +120,6 @@ function withoutTrailingDots(name: string): string {
   let end = name.length;
   while (end > 0 && (name[end - 1] === "." || name[end - 1] === " ")) end--;
   return name.slice(0, end);
-}
-
-/** The value of the variable `name` in `env`, whatever the case of its name. */
-function variable(
-  env: Readonly<Record<string, string | undefined>>,
-  name: string,
-): string | undefined {
-  return Object.entries(env).find(([known]) => known.toUpperCase() === name)
-    ?.[1];
 }
 
 /** The error for something that cannot be passed to a batch file safely. */
@@ -232,26 +224,6 @@ export function batchCommandLine(script: string, args: string[]): string {
   return `"${[`"${script}"`, ...args.map(batchArgument)].join(" ")}"`;
 }
 
-/**
- * `cmd.exe` by its full path, from the system directory `env` names.
- *
- * @throws {Error} when `env` names no system directory, or one that is not a
- * full path on a drive: `cmd.exe` is never found by name, or relative to
- * anything.
- */
-export function commandPrompt(
-  env: Readonly<Record<string, string | undefined>>,
-): string {
-  const root = variable(env, "SYSTEMROOT");
-  if (root === undefined || !/^[A-Za-z]:\\[^"%]*$/.test(root)) {
-    throw new Error(
-      "Refusing to run a batch file: the SystemRoot variable does not name " +
-        "a directory by its full path, so cmd.exe cannot be named by its own.",
-    );
-  }
-  return `${root.replace(/\\+$/, "")}\\System32\\cmd.exe`;
-}
-
 /** What {@link invocation} asks of the machine it runs on. */
 export interface BatchHost {
   /** Whether `path` is a file. */
@@ -315,7 +287,7 @@ export function invocation(
     }
   }
   return {
-    file: commandPrompt(parent),
+    file: systemProgram(parent, "cmd.exe", "run a batch file"),
     args: [...PROMPT_OPTIONS, batchCommandLine(script, args)],
     verbatim: true,
   };

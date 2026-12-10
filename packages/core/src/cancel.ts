@@ -116,6 +116,15 @@ export function compensationSummary(
 }
 
 /**
+ * What a settlement says when another process is still executing the run: the
+ * cleanup in its bodies runs there, not here, and its locks come back after.
+ */
+export const OWNER_STOPPING =
+  "Another process is executing this run: it stops the run's commands within " +
+  "its status poll, runs their own cleanup there, and then releases the " +
+  "run's locks.";
+
+/**
  * The line every path prints on discovering that another process owns this run's
  * cancellation: it runs the compensations and settles the record, so this one
  * stops.
@@ -724,6 +733,49 @@ export interface CancelResult {
   compensated: string[];
   /** Compensations that threw (recorded, non-fatal). */
   failures: CompensationFailure[];
+  /**
+   * Another process is still executing the run. It notices the settlement
+   * within its status poll, stops the bodies it is running (their own
+   * cleanup, such as a `catch` that rolls back, runs there), and then
+   * releases the locks the run holds. Until it has, a target that needs
+   * those locks is refused.
+   */
+  ownerStopping: boolean;
+}
+
+/**
+ * The result of a cancel that settled the run, saying so through `reporter`
+ * when the run's own process is still there to stop its commands: `gone` is
+ * whether it is not.
+ */
+function settledResult(
+  reporter: Reporter,
+  runId: string,
+  status: SettlementTerminal,
+  outcome: CompensationOutcome,
+  gone: boolean,
+): CancelResult {
+  if (!gone) reporter.info(OWNER_STOPPING);
+  return {
+    runId,
+    status,
+    noop: false,
+    compensated: outcome.compensated,
+    failures: outcome.failures,
+    ownerStopping: !gone,
+  };
+}
+
+/** The result of a cancel that found nothing left to do to the run. */
+function noopResult(runId: string, status: RunStatus): CancelResult {
+  return {
+    runId,
+    status,
+    noop: true,
+    compensated: [],
+    failures: [],
+    ownerStopping: false,
+  };
 }
 
 /**
@@ -811,13 +863,7 @@ export async function settleExternally(
       `Run ${runId} is already ${initial.record.status}; nothing to ` +
         `${terminal === "cancelled" ? "cancel" : "settle"}.`,
     );
-    return {
-      runId,
-      status: initial.record.status,
-      noop: true,
-      compensated: [],
-      failures: [],
-    };
+    return noopResult(runId, initial.record.status);
   }
 
   // Hold the per-run cancel lock so exactly one process drives the compensation
@@ -832,7 +878,7 @@ export async function settleExternally(
       `Run ${runId} is already being cancelled by another process; ` +
         `nothing to do.`,
     );
-    return { runId, status, noop: true, compensated: [], failures: [] };
+    return noopResult(runId, status);
   }
   try {
     // Transition running/suspended → cancelling.
@@ -847,7 +893,7 @@ export async function settleExternally(
       const fresh = await store.getRun(runId);
       const status = fresh?.record.status ?? "cancelled";
       reporter.info(`Run ${runId} is already ${status}; nothing to cancel.`);
-      return { runId, status, noop: true, compensated: [], failures: [] };
+      return noopResult(runId, status);
     }
     if (transitioned === "recover") {
       // The run was left `cancelling` by an interrupted cancellation. Because we
@@ -875,6 +921,10 @@ export async function settleExternally(
           terminal === "cancelled" ? "cancellation" : "settlement"
         }; finalizing it.`,
       );
+      // A lapsed cancel lock proves only that the canceller died. The run's
+      // own process may still be in a body, so the locks go back only when
+      // nothing holds the run's lease.
+      const gone = await ownerIsGone(store, runId, actor, now);
       await finalizeCancelled(
         store,
         runId,
@@ -883,18 +933,9 @@ export async function settleExternally(
         now,
         intended,
         undefined,
-        // A lapsed cancel lock proves only that the canceller died. The run's
-        // own process may still be in a body, so the locks go back only when
-        // nothing holds the run's lease.
-        await ownerIsGone(store, runId, actor, now),
+        gone,
       );
-      return {
-        runId,
-        status: intended,
-        noop: false,
-        compensated: [],
-        failures: [],
-      };
+      return settledResult(reporter, runId, intended, EMPTY_OUTCOME, gone);
     }
     // The CAS wrote — and returned — the record as it looked *before* the
     // transition. The owning process may have landed a write since: when its own
@@ -965,6 +1006,14 @@ export async function settleExternally(
       });
     }
 
+    // A run that was running has a process whose body may still be going: it
+    // keeps the run's locks until it stops, and releases them itself. A
+    // parked run, or one whose process is gone — the caller says so, or the
+    // run's lease is free — has nobody else to. Decided on the status the
+    // swap replaced: nothing moves a `cancelling` run back.
+    const gone = transitioned.from === "suspended" ||
+      options.ownerGone === true ||
+      await ownerIsGone(store, runId, actor, now);
     await finalizeCancelled(
       store,
       runId,
@@ -973,22 +1022,10 @@ export async function settleExternally(
       now,
       terminal,
       options.expiredWait,
-      // A run that was running has a process whose body may still be going: it
-      // keeps the run's locks until it stops, and releases them itself. A
-      // parked run, or one whose process is gone — the caller says so, or the
-      // run's lease is free — has nobody else to. Decided on the status the
-      // swap replaced: nothing moves a `cancelling` run back.
-      transitioned.from === "suspended" || options.ownerGone === true ||
-        await ownerIsGone(store, runId, actor, now),
+      gone,
     );
     reporter.info(`Run ${runId} ${verb} — ${compensationSummary(outcome)}.`);
-    return {
-      runId,
-      status: terminal,
-      noop: false,
-      compensated: outcome.compensated,
-      failures: outcome.failures,
-    };
+    return settledResult(reporter, runId, terminal, outcome, gone);
   } finally {
     await cancelLock.release();
   }

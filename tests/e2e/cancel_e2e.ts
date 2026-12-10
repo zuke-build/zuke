@@ -20,6 +20,7 @@ import {
 } from "../../packages/core/mod.ts";
 import { withTemp } from "../_temp.ts";
 import { runFixture } from "./_harness.ts";
+import { settlesWithin } from "../_until.ts";
 
 const FIXTURE = new URL("./fixtures/cancel_build.ts", import.meta.url);
 
@@ -168,14 +169,7 @@ test("a separate process's cancel stops a body that writes nothing", async () =>
     assertStringIncludes(cancelled.out, "ROLLED_BACK:sit-7");
 
     // Process 1 stops by itself, well inside two poll intervals.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const exited = await Promise.race([
-      child.status.then(() => true),
-      new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(false), 15_000);
-      }),
-    ]);
-    clearTimeout(timer);
+    const exited = await settlesWithin(15_000, child.status);
     if (!exited) {
       child.kill("SIGKILL");
       await child.status;
@@ -191,5 +185,29 @@ test("a separate process's cancel stops a body that writes nothing", async () =>
     );
     assertEquals(free.ok, true, "the stopped run kept its lease");
     assertEquals((await store.getRun(id))?.record.status, "cancelled");
+  }, { prefix: "zuke-e2e-" });
+});
+
+test("a separate process's cancel stops a command and the child it started", async () => {
+  // The body waits on a script that started a child of its own. Stopping
+  // the script alone left the child holding the output pipe, so the body,
+  // and its cleanup, waited out the child's two-minute sleep.
+  await withTemp(async (dir) => {
+    const { child, out } = await spawnUntil(["holdScript"], dir, "HOLDING");
+    const store = new FileSystemStateStore(dir, defaultStateHost);
+    const runs = await store.listRuns({ status: "running" });
+    assertEquals(runs.length, 1);
+    const cancelled = await runFixture(FIXTURE, ["cancel", runs[0].id], {
+      ZUKE_STATE_DIR: dir,
+    });
+    assertEquals(cancelled.code, 0);
+
+    const exited = await settlesWithin(15_000, child.status);
+    if (!exited) {
+      child.kill("SIGKILL");
+      await child.status;
+    }
+    assertEquals(exited, true, "the cancelled command kept its child running");
+    assertStringIncludes(out(), "SCRIPT_STOPPED");
   }, { prefix: "zuke-e2e-" });
 });
