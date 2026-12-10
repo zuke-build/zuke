@@ -87,8 +87,9 @@ stage = target()
   [status poll](./run-context.md#cancellation) of its own record, and releases
   the lock once its body has stopped. If that process is dead, the TTL frees it.
   Meanwhile a run that asks for the lock is told its holder has been settled
-  (cancelling, cancelled or failed) and is stopping, and to retry shortly, in place of the target's `onConflict`
-  advice, which was written for a live holder.
+  (cancelling, cancelled or failed) and is stopping, and to retry shortly, in
+  place of the target's `onConflict` advice, which was written for a live
+  holder.
 - **The TTL, for a parked run.** While a process works on the run it heartbeats
   the lock as any lock is. When the run parks, the lock is renewed for a full
   TTL and then nothing touches it, so `withTtl` is how long a parked run keeps
