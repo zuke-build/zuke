@@ -31,7 +31,13 @@
  */
 
 import process from "node:process";
-import { runProcess } from "../process.ts";
+import { spawnProcess } from "../process.ts";
+import {
+  type Captured,
+  captureStream,
+  DEFAULT_MAX_CAPTURED_BYTES,
+  truncatedText,
+} from "../capture.ts";
 import { fileURLToPath } from "node:url";
 import { denoExecutable } from "../host.ts";
 import { runtimeFacts } from "../runtime.ts";
@@ -157,21 +163,37 @@ export const defaultRegistryRunner: RegistryRunner = async (
       .map(encodeURIComponent)
       .join(",");
   }
-  const { code, stdout, stderr } = await runProcess(argv[0], {
+  // Bounded, like a command's own capture: a child streaming without end must
+  // not grow the server's memory until it dies. The newest bytes are kept.
+  const child = spawnProcess(argv[0], {
     args: [...argv.slice(1)],
     cwd,
     env,
     clearEnv: true,
+    stdin: "null",
     stdout: "piped",
     stderr: "piped",
   });
-  const decoder = new TextDecoder();
+  const [status, stdout, stderr] = await Promise.all([
+    child.status,
+    captureStream(child.stdout, null, DEFAULT_MAX_CAPTURED_BYTES),
+    captureStream(child.stderr, null, DEFAULT_MAX_CAPTURED_BYTES),
+  ]);
   return {
-    code,
-    stdout: decoder.decode(stdout),
-    stderr: decoder.decode(stderr),
+    code: status.code,
+    stdout: capturedText(stdout),
+    stderr: capturedText(stderr),
   };
 };
+
+/** A capture's text, headed by the truncation notice when bytes were lost. */
+function capturedText(captured: Captured): string {
+  return truncatedText(
+    captured.text,
+    captured.truncated,
+    DEFAULT_MAX_CAPTURED_BYTES,
+  );
+}
 
 /** Options for {@link RegistryMcpServer}. */
 export interface RegistryMcpServerOptions {

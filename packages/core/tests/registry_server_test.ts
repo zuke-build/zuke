@@ -35,6 +35,11 @@ import type {
 import { FileSystemStateStore } from "../src/state/fs_store.ts";
 import { FakeStateHost } from "../../../tests/_fakes.ts";
 import { EVAL } from "../../../tests/_eval.ts";
+import {
+  DEFAULT_MAX_CAPTURED_BYTES,
+  truncationNotice,
+} from "../src/capture.ts";
+import { until } from "../../../tests/_until.ts";
 
 // ---- fakes ------------------------------------------------------------------
 
@@ -704,6 +709,42 @@ test("defaultRegistryRunner spawns a real process and captures its output", asyn
   assertStringIncludes(result.stdout, "spawned-ok");
 });
 
+test("defaultRegistryRunner keeps a bounded tail of a runaway child's output", async () => {
+  // Nine 1 MiB writes, past the 8 MiB cap, then a last line.
+  const script = "const mib = 'x'.repeat(1024 * 1024);" +
+    "for (let i = 0; i < 9; i++) process.stdout.write(mib);" +
+    "process.stdout.write('\\nthe end\\n'); process.stderr.write('small');";
+  const result = await defaultRegistryRunner(
+    [RuntimeTasks.execPath(), EVAL, script],
+    RuntimeTasks.cwd(),
+  );
+  assertEquals(result.code, 0);
+  assertEquals(
+    result.stdout.startsWith(truncationNotice(DEFAULT_MAX_CAPTURED_BYTES)),
+    true,
+  );
+  assertEquals(result.stdout.endsWith("the end\n"), true);
+  assertEquals(
+    result.stdout.length <= DEFAULT_MAX_CAPTURED_BYTES + 64,
+    true,
+  );
+  // An untruncated stream carries no notice.
+  assertEquals(result.stderr, "small");
+});
+
+test("defaultRegistryRunner gives the child no stdin, which is the protocol channel", async () => {
+  const result = await defaultRegistryRunner(
+    [
+      RuntimeTasks.execPath(),
+      EVAL,
+      "let n = 0; process.stdin.on('data', (c) => n += c.length);" +
+      "process.stdin.on('end', () => console.log('stdin bytes', n));",
+    ],
+    RuntimeTasks.cwd(),
+  );
+  assertStringIncludes(result.stdout, "stdin bytes 0");
+});
+
 test("defaultRegistryRunner strips server secrets from the spawned env", async () => {
   const prev = EnvTasks.get("ZUKE_OPERATOR_TOKEN");
   EnvTasks.set("ZUKE_OPERATOR_TOKEN", "server-secret");
@@ -1177,13 +1218,6 @@ function gatedRunner(): {
   return { runner, active: () => active, release: () => open() };
 }
 
-/** Wait until `predicate` holds (bounded), so we observe in-flight spawns. */
-async function until(predicate: () => boolean): Promise<void> {
-  for (let i = 0; i < 1000 && !predicate(); i++) {
-    await new Promise((r) => setTimeout(r, 1));
-  }
-}
-
 test("the concurrency cap refuses a spawn past the limit, immediately", async () => {
   const registry = new FakeRegistry();
   registry.add(descriptor("Api", ["deploy"]));
@@ -1201,7 +1235,7 @@ test("the concurrency cap refuses a spawn past the limit, immediately", async ()
   const r2 = server.handleMessage(
     req("tools/call", { name: "run:Api:deploy" }),
   );
-  await until(() => active() === 2);
+  await until("two spawns in flight", () => active() === 2);
 
   // A third is refused at once with the structured busy error (not queued).
   const third = callText(
@@ -1253,7 +1287,7 @@ test("registry HTTP serving does not head-of-line-block a read behind a run", as
       method: "tools/call",
       params: { name: "run:Api:deploy", arguments: {} },
     });
-    await until(() => active() === 1);
+    await until("one spawn in flight", () => active() === 1);
 
     // A read returns while the run is still blocked — proving no serialization.
     const list = await post({

@@ -11,24 +11,13 @@ import {
 } from "../src/ambient_output.ts";
 import { RuntimeTasks } from "../src/runtime_tasks.ts";
 import { EVAL } from "../../../tests/_eval.ts";
+import { recorder } from "../../../tests/_fakes.ts";
+import { until } from "../../../tests/_until.ts";
 import { bufferReporter } from "../src/reporter.ts";
 import { $ } from "../src/shell.ts";
 
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
-
-/** A writer that records what it was given, at most `max` bytes per call. */
-function recorder(max = Infinity): ByteWriter & { text: () => string } {
-  const chunks: string[] = [];
-  return {
-    writeSync: (p) => {
-      const n = Math.min(p.length, max);
-      chunks.push(decoder.decode(p.subarray(0, n)));
-      return n;
-    },
-    text: () => chunks.join(""),
-  };
-}
 
 test({
   name: "ambientOutput: defaults to the process's own stdout and stderr",
@@ -113,14 +102,6 @@ test("bufferReporter: writes after a flush pass straight through", () => {
   assertEquals(lines, ["late line"]);
 });
 
-/** Poll until `done()` holds, so a test can wait on a pump nobody awaits. */
-async function until(done: () => boolean, ms = 5000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!done() && Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
-
 test("withAmbientOutput: console output inside the scope goes to the sink", async () => {
   const origLog = console.log;
   const origError = console.error;
@@ -186,7 +167,10 @@ test("withAmbientOutput: a spawned process's output goes to the sink", async () 
       Promise.resolve($`${RuntimeTasks.execPath()} ${EVAL} ${code}`.spawn()),
   );
   assertEquals((await proc.status).code, 0);
-  await until(() => stdout.text() !== "" && stderr.text() !== "");
+  await until(
+    "both streams to be forwarded",
+    () => stdout.text() !== "" && stderr.text() !== "",
+  );
   assertEquals(stdout.text(), "svc-out\n");
   assertEquals(stderr.text(), "svc-err\n");
 });
@@ -216,4 +200,46 @@ for (let i = 0; i < 512; i++) console.log(line);`;
     clearTimeout(timer);
     await proc.stop();
   }
+});
+
+test("withAmbientOutput: console.dir goes to the sink, inspected with its options", async () => {
+  const origDir = console.dir;
+  const direct: unknown[] = [];
+  console.dir = (value: unknown) => void direct.push(value);
+  try {
+    const stdout = recorder();
+    await withAmbientOutput({ stdout, stderr: recorder() }, () => {
+      console.dir({ dir: 1 });
+      console.dir({ deep: { deeper: { deepest: 1 } } }, { depth: 0 });
+      console.dirxml("xml", 2);
+      return Promise.resolve();
+    });
+    assertEquals(stdout.text(), "{ dir: 1 }\n{ deep: [Object] }\nxml 2\n");
+    assertEquals(direct, []);
+  } finally {
+    console.dir = origDir;
+  }
+});
+
+test("withAmbientOutput: a sink that detaches stdin gives commands and services none", async () => {
+  const stdout = recorder();
+  // Reads stdin to its end and reports how much it got: with no stdin, the
+  // end comes at once and nothing was read.
+  const code = `let n = 0; process.stdin.on("data", (c) => (n += c.length))` +
+    `.on("end", () => console.log("read " + n));`;
+  const service = await withAmbientOutput(
+    { stdout, stderr: recorder(), detachStdin: true },
+    async () => {
+      const ran = await $`${RuntimeTasks.execPath()} ${EVAL} ${code}`
+        .quiet();
+      stdout.writeSync(encoder.encode(`command ${ran.text()}\n`));
+      return $`${RuntimeTasks.execPath()} ${EVAL} ${code}`.spawn();
+    },
+  );
+  assertEquals((await service.status).code, 0);
+  await until(
+    "the service's lines",
+    () => stdout.text().split("\n").length > 2,
+  );
+  assertEquals(stdout.text(), "command read 0\nread 0\n");
 });

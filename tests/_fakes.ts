@@ -3,6 +3,7 @@
 
 /** Test doubles for the core CLI's injectable seams. */
 
+import type { ByteWriter } from "../packages/core/src/ambient_output.ts";
 import type { GraphHost } from "../packages/core/src/graph_view.ts";
 import type {
   StateHost,
@@ -18,6 +19,24 @@ import type { RemoteCacheStore } from "../packages/core/src/remote_cache.ts";
  */
 export function notFound(message: string): Error {
   return Object.assign(new Error(message), { code: "ENOENT" });
+}
+
+/**
+ * A {@link ByteWriter} that records what is written to it, standing in for
+ * stdout, stderr or a log. It accepts at most `max` bytes of each write, so a
+ * test can exercise a short write.
+ */
+export function recorder(max = Infinity): ByteWriter & { text: () => string } {
+  const decoder = new TextDecoder();
+  const chunks: string[] = [];
+  return {
+    writeSync: (p) => {
+      const n = Math.min(p.length, max);
+      chunks.push(decoder.decode(p.subarray(0, n)));
+      return n;
+    },
+    text: () => chunks.join(""),
+  };
 }
 
 /**

@@ -17,6 +17,7 @@ import {
 } from "../src/state/run_lease.ts";
 import { acquireCancelLock } from "../src/state/cancel_lock.ts";
 import type { StateStore } from "../src/state/store.ts";
+import { until } from "../../../tests/_until.ts";
 
 const NOW = () => "2026-08-10T10:00:00.000Z";
 
@@ -94,15 +95,6 @@ function afterTicks(ttlMs: number, ticks: number): Promise<void> {
   );
 }
 
-/** Poll until `condition` holds, or fail after 15 seconds. */
-async function until(what: string, condition: () => boolean): Promise<void> {
-  const deadline = Date.now() + 15_000;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
-
 test("the default TTL leaves room for an ordinary pause", () => {
   // Not a magic number worth changing casually: it is the window in which a
   // slow step must not be mistaken for a dead process.
@@ -141,7 +133,7 @@ test("an explicit refusal from a renewal is loss", async () => {
   );
   if (lease === null) throw new Error("expected the lease");
   store.renewal = "lost";
-  await until("the lease to be lost", () => lease.lost.aborted);
+  await until("the lease to be lost", () => lease.lost.aborted, 15_000);
   assertEquals(lease.lost.reason instanceof Error, true);
   // The heartbeat stops once the claim is gone; there is nothing left to renew.
   const seen = store.renewals.length;
@@ -160,7 +152,7 @@ test("a renewal that throws is not loss", async () => {
   if (lease === null) throw new Error("expected the lease");
   store.renewal = "throws";
   // It keeps trying, so a blip that passes is simply survived.
-  await until("two renewals", () => store.renewals.length >= 2);
+  await until("two renewals", () => store.renewals.length >= 2, 15_000);
   assertEquals(lease.lost.aborted, false);
   store.renewal = "held";
   await afterTicks(ttl, 1);

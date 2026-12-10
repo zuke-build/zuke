@@ -22,7 +22,11 @@
 import type { AbsolutePath, PathLike } from "./path.ts";
 import { ambientSignal } from "./ambient_signal.ts";
 import { ambientEcho } from "./ambient_echo.ts";
-import { ambientOutput, scopedOutput } from "./ambient_output.ts";
+import {
+  ambientOutput,
+  type OutputSink,
+  scopedOutput,
+} from "./ambient_output.ts";
 import { redactLine } from "./ambient_redactor.ts";
 import { type ChildProcess, spawnProcess } from "./process.ts";
 import type { CommandStatus, Signal } from "./signal.ts";
@@ -33,7 +37,7 @@ import {
   checkMaxCapturedBytes,
   DEFAULT_MAX_CAPTURED_BYTES,
   drainStream,
-  truncationNotice,
+  truncatedText,
 } from "./capture.ts";
 import { WriteSettings } from "./file_settings.ts";
 import { openForWrite, type WritableFile } from "./fs.ts";
@@ -42,6 +46,15 @@ import type { Configure } from "./tooling.ts";
 
 /** What stdout leaves to capture when {@link Command.stdoutToFile} took it. */
 const NOTHING_CAPTURED: Captured = { text: "", truncated: false };
+
+/**
+ * The stdin a child gets when nothing is written to it: none under a sink that
+ * detaches it (an MCP run's, whose stdin carries the client's requests), else
+ * the parent's. The one place `$` and `.spawn()` decide it.
+ */
+function inheritedStdin(sink: OutputSink | undefined): "null" | "inherit" {
+  return sink?.detachStdin === true ? "null" : "inherit";
+}
 
 /**
  * Split an already-written command string into argv with POSIX quoting rules —
@@ -175,12 +188,17 @@ export class CommandOutput {
 
   /**
    * Trimmed stdout, prefixed with a one-line notice when {@link truncated} — so
-   * a caller reading the output cannot mistake a tail for the whole of it.
+   * a caller reading the output cannot mistake a tail for the whole of it. A
+   * truncated capture also loses its first line, which the cap cut part-way
+   * (so output with no newline at all reads as the notice alone); read
+   * {@link stdout} for the raw tail.
    */
   text(): string {
-    const text = this.stdout.trim();
-    if (!this.truncated) return text;
-    return `${truncationNotice(this.maxCapturedBytes)}\n${text}`;
+    return truncatedText(
+      this.stdout,
+      this.truncated,
+      this.maxCapturedBytes,
+    ).trim();
   }
 }
 
@@ -463,7 +481,10 @@ export class Command implements PromiseLike<CommandOutput> {
         // Piped only when there is something to write: otherwise the child keeps
         // the inherited stdin it has always had, so a tool that prompts still
         // works.
-        stdin: this.#stdin === undefined ? "inherit" : "piped",
+        // A sink that detaches stdin (an MCP run's) gives it none at all.
+        stdin: this.#stdin !== undefined
+          ? "piped"
+          : inheritedStdin(scopedOutput()),
         stdout: "piped",
         stderr: "piped",
         // Cancellation (an explicit `.signal()`, else the executor's ambient run
@@ -654,6 +675,7 @@ export class Command implements PromiseLike<CommandOutput> {
       args,
       cwd: this.#cwd,
       env: this.#env,
+      stdin: inheritedStdin(sink),
       stdout: stdio,
       stderr: stdio,
       signal: this.#signal ?? ambientSignal(),

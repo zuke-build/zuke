@@ -33,6 +33,7 @@ import { externalSignal } from "../src/wait.ts";
 import { withTemp } from "../../../tests/_temp.ts";
 import { runRecord, testPlan } from "../../../tests/_fakes.ts";
 import { withTempStore } from "../../../tests/_store.ts";
+import { until } from "../../../tests/_until.ts";
 
 /**
  * The percent-encoded `::`, kept as its own constant so the encoded prefix
@@ -1214,13 +1215,6 @@ async function forceCancelling(
   throw new Error(`could not move run ${runId} to cancelling`);
 }
 
-/** Poll until `ready()` or the bound elapses (keeps a wedged test from hanging). */
-async function until(ready: () => boolean): Promise<void> {
-  for (let i = 0; !ready() && i < 400; i++) {
-    await new Promise((r) => setTimeout(r, 5));
-  }
-}
-
 test("a second cancelRun is a no-op while the first holds the cancel lock", async () => {
   await withTempStore(async (store) => {
     let release!: () => void;
@@ -1254,7 +1248,7 @@ test("a second cancelRun is a no-op while the first holds the cancel lock", asyn
       silent: true,
       actor: "a",
     });
-    await until(() => undone.length > 0);
+    await until("the first cancel's undo", () => undone.length > 0);
 
     // Canceller B arrives while A holds the lock → friendly no-op, no walk, no
     // premature settlement (F7).
@@ -1319,7 +1313,7 @@ test("a concurrent cancelRun is a no-op while the executor compensates in-proces
     });
     await workRunning;
     controller.abort();
-    await until(() => undone.length > 0);
+    await until("the first cancel's undo", () => undone.length > 0);
 
     // A `zuke cancel` racing the live in-process compensation is a no-op — it
     // must not settle the run (declaring "no compensations") over the walk (F7).

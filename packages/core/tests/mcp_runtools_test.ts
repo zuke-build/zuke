@@ -25,7 +25,7 @@ import { acquireLease, RUN_LEASE_PREFIX } from "../src/state/run_lease.ts";
 import { LockConflictError } from "../src/state/lock.ts";
 import type { StateStore } from "../src/state/store.ts";
 import type { RunRecord } from "../src/state/types.ts";
-import { runRecord } from "../../../tests/_fakes.ts";
+import { recorder, runRecord } from "../../../tests/_fakes.ts";
 import { withTempStore as withStore } from "../../../tests/_store.ts";
 
 /** A JSON-RPC request with id 1. */
@@ -89,6 +89,7 @@ function makePipeline(): {
       .waitsFor((s) => s.on(externalSignal("approved")));
     promote = target().dependsOn(this.gate).executes((ctx) => {
       seen.push(ctx.signals.get("approved")?.data ?? null);
+      console.log("promoting");
     });
   }
   const build = new Pipeline();
@@ -201,10 +202,12 @@ test("show_run returns the full record; a missing runId is a structured error", 
 test("signal_run delivers the payload and resumes the run to completion", async () => {
   await withStore(async (store) => {
     const { build, root, seen } = makePipeline();
+    const log = recorder();
     const server = new McpServer(build, {
       allowRun: true,
       stateStore: store,
       actor: "op",
+      log,
     });
     const runId = await suspend(build, root, store);
 
@@ -224,6 +227,9 @@ test("signal_run delivers the payload and resumes the run to completion", async 
     // …and the durable record settled.
     const loaded = await store.getRun(runId);
     assertEquals(loaded?.record.status, "succeeded");
+    // The resumed body's output went to the server's log, not the result.
+    assertEquals(result.text.includes("promoting"), false);
+    assertEquals(log.text().includes("promoting"), true);
   });
 });
 
@@ -501,5 +507,41 @@ test("show_run masks run-held lock tokens", async () => {
     assertEquals(shown.isError, false);
     assertEquals(shown.text.includes("s3cr3t-token"), false);
     assertEquals(JSON.parse(shown.text).locks[0].key, "k");
+  });
+});
+
+test("signal_run keeps the resumed body's output off the console", async () => {
+  await withStore(async (store) => {
+    class Pipeline extends Build {
+      gate = target().waitsFor((s) => s.on(externalSignal("approved")));
+      promote = target().dependsOn(this.gate).executes(() => {
+        console.log("resumed body output");
+      });
+    }
+    const build = new Pipeline();
+    discoverTargets(build);
+    const log = recorder();
+    const server = new McpServer(build, {
+      allowRun: true,
+      stateStore: store,
+      log,
+    });
+    const runId = await suspend(build, build.promote, store);
+    const printed: string[] = [];
+    const original = console.log;
+    console.log = (...data: unknown[]) => void printed.push(data.join(" "));
+    try {
+      const result = await call(server, "signal_run", {
+        runId,
+        signal: "approved",
+      });
+      assertEquals(JSON.parse(result.text).ok, true);
+    } finally {
+      console.log = original;
+    }
+    // Over stdio the console is the protocol channel: the body's line went to
+    // the server's log instead.
+    assertEquals(printed.includes("resumed body output"), false);
+    assertStringIncludes(log.text(), "resumed body output");
   });
 });

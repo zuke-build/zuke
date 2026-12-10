@@ -4,7 +4,11 @@
 import { test } from "../../../tests/_testing.ts";
 import type { AwaitedWriter } from "../src/stdio.ts";
 import { assertEquals, assertStringIncludes } from "../../../tests/_assert.ts";
-import { Build, parameter, target } from "../mod.ts";
+import { Build, parameter, RuntimeTasks, target } from "../mod.ts";
+import { $, type SpawnedProcess } from "../src/shell.ts";
+import { EVAL } from "../../../tests/_eval.ts";
+import { recorder } from "../../../tests/_fakes.ts";
+import { until } from "../../../tests/_until.ts";
 import {
   type JsonRpcResponse,
   METHOD_NOT_FOUND,
@@ -514,4 +518,121 @@ test("an unsupported MCP-Protocol-Version header is refused", () => {
   const refused = unsupportedProtocolVersion("2026-07-28");
   assertStringIncludes(refused ?? "", "2026-07-28");
   assertStringIncludes(refused ?? "", "2025-11-25");
+});
+
+test("a run returns the body's command and console output, redacted", async () => {
+  // A command printing a JSON document, as a status script would.
+  const script =
+    `console.log(JSON.stringify({ healthy: true, key: process.argv.at(-1) }, null, 2))`;
+  class Status extends Build {
+    token = parameter("API token").secret().from({
+      resolve: () => Promise.resolve("s3cr3t-status-key"),
+    });
+    status = target().readOnly().executes(async () => {
+      await $`${RuntimeTasks.execPath()} ${EVAL} ${script} ${
+        this.token.value ?? ""
+      }`;
+      console.log(`checked with ${this.token.value}`);
+      console.log(
+        await $`${RuntimeTasks.execPath()} ${EVAL} ${"console.log('quiet text')"}`
+          .quiet().text(),
+      );
+    });
+  }
+  const printed: string[] = [];
+  const original = console.log;
+  console.log = (...data: unknown[]) => void printed.push(data.join(" "));
+  let out: { text: string; isError: boolean };
+  try {
+    const server = new McpServer(new Status(), { allowRun: true });
+    out = callText(resultOf(
+      await server.handleMessage(req("tools/call", { name: "run:status" })),
+    ));
+  } finally {
+    console.log = original;
+  }
+  assertEquals(out.isError, false);
+  assertStringIncludes(out.text, `"healthy": true`);
+  assertStringIncludes(out.text, `"key": "[redacted]"`);
+  assertStringIncludes(out.text, "checked with [redacted]");
+  assertStringIncludes(out.text, "quiet text");
+  assertEquals(out.text.includes("s3cr3t-status-key"), false);
+  // In order: the body's output sits between the target's header and the
+  // summary, before the status line.
+  const body = out.text.indexOf(`"healthy"`);
+  assertEquals(body < out.text.indexOf("checked with"), true);
+  assertEquals(
+    out.text.indexOf("checked with") < out.text.indexOf("succeeded"),
+    true,
+  );
+  // Nothing went to the console, which over stdio is the protocol channel.
+  assertEquals(printed.some((line) => line.includes("checked with")), false);
+});
+
+test("a run that throws still returns the output it printed", async () => {
+  class Throws extends Build {
+    boom = target().executes(() => {
+      console.log("printed before the throw");
+    });
+    // A lifecycle hook throwing is a framework error `execute` rethrows.
+    override onFinish(): void {
+      throw new Error("hook failed");
+    }
+  }
+  const server = new McpServer(new Throws(), { allowRun: true });
+  const out = callText(resultOf(
+    await server.handleMessage(req("tools/call", { name: "run:boom" })),
+  ));
+  assertEquals(out.isError, true);
+  assertStringIncludes(out.text, "printed before the throw");
+  assertStringIncludes(out.text, "errored during execution");
+});
+
+test("concurrent runs each get only their own body output", async () => {
+  /** Resolves on the next macrotask, so the two runs interleave. */
+  const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  class Twins extends Build {
+    left = target().readOnly().executes(async () => {
+      console.log("left one");
+      await tick();
+      console.log("left two");
+    });
+    right = target().readOnly().executes(async () => {
+      console.log("right one");
+      await tick();
+      console.log("right two");
+    });
+  }
+  const server = new McpServer(new Twins(), { allowRun: true });
+  const [left, right] = await Promise.all(
+    ["run:left", "run:right"].map(async (name) =>
+      callText(resultOf(
+        await server.handleMessage(req("tools/call", { name })),
+      ))
+    ),
+  );
+  assertStringIncludes(left.text, "left one\nleft two");
+  assertStringIncludes(right.text, "right one\nright two");
+  assertEquals(left.text.includes("right"), false);
+  assertEquals(right.text.includes("left"), false);
+});
+
+test("a service a run leaves behind writes to the server's log, not the result", async () => {
+  let service: SpawnedProcess | undefined;
+  class Leaves extends Build {
+    serve = target().readOnly().executes(() => {
+      service =
+        $`${RuntimeTasks.execPath()} ${EVAL} ${"console.log('service up'); setTimeout(() => console.log('service late'), 300)"}`
+          .spawn();
+    });
+  }
+  const log = recorder();
+  const server = new McpServer(new Leaves(), { allowRun: true, log });
+  const out = callText(resultOf(
+    await server.handleMessage(req("tools/call", { name: "run:serve" })),
+  ));
+  assertEquals(out.isError, false);
+  assertEquals(out.text.includes("service late"), false);
+  await service?.status;
+  await until("the late line", () => log.text().includes("service late"));
 });
