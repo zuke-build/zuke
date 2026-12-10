@@ -14,7 +14,7 @@
 
 import { test } from "../_testing.ts";
 import { assertEquals, assertStringIncludes } from "../_assert.ts";
-import { EnvTasks, FileTasks, RuntimeTasks } from "../../packages/core/mod.ts";
+import { FileTasks, RuntimeTasks } from "../../packages/core/mod.ts";
 import { withAmbientOutput } from "../../packages/core/src/ambient_output.ts";
 import { registerCommand } from "../../packages/core/src/registry/register.ts";
 import { FileSystemBuildRegistry } from "../../packages/core/src/registry/fs_registry.ts";
@@ -137,9 +137,7 @@ test("a registry run tool returns the spawned build's output masked", async () =
     });
     // The spawned build inherits the server's environment, which is how it
     // resolves its own secret.
-    const previous = EnvTasks.get("STATUS_KEY");
-    EnvTasks.set("STATUS_KEY", SECRET);
-    try {
+    await withEnv({ STATUS_KEY: SECRET }, async () => {
       const { text, isError } = callResult(
         await server.handleMessage({
           jsonrpc: "2.0",
@@ -154,9 +152,6 @@ test("a registry run tool returns the spawned build's output masked", async () =
       assertStringIncludes(text, "console says [redacted]");
       assertStringIncludes(text, "succeeded");
       assertEquals(text.includes(SECRET), false);
-    } finally {
-      if (previous === undefined) EnvTasks.delete("STATUS_KEY");
-      else EnvTasks.set("STATUS_KEY", previous);
-    }
+    });
   }, { prefix: "zuke-registry-out-" });
 });
