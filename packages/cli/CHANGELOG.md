@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.16.0](https://github.com/zuke-build/zuke/compare/cli-v2.15.1...cli-v2.16.0) (2026-12-10)
+
+
+### Features
+
+* **core:** mask a registry run's output like a single-build run's ([#1305](https://github.com/zuke-build/zuke/issues/1305)) ([c31012c](https://github.com/zuke-build/zuke/commit/c31012c7cb21269711b30ee876c74807b82e75ec))
+
+
+### Bug Fixes
+
+* **core:** return a run's own output from zuke mcp run tools ([#1303](https://github.com/zuke-build/zuke/issues/1303)) ([fb2e606](https://github.com/zuke-build/zuke/commit/fb2e606f8f71d44f5e8a60a9b12b181825a29975))
+* **core:** stop a run's body promptly when another process cancels it ([#1309](https://github.com/zuke-build/zuke/issues/1309)) ([5511547](https://github.com/zuke-build/zuke/commit/55115479e7985c62d24c6b742268d0490402aece))
+
 ## [2.15.1](https://github.com/zuke-build/zuke/compare/cli-v2.15.0...cli-v2.15.1) (2026-12-09)
 
 
