@@ -5,6 +5,7 @@ import { EnvTasks, FileTasks, RuntimeTasks } from "../mod.ts";
 import { test } from "../../../tests/_testing.ts";
 import { withTemp } from "../../../tests/_temp.ts";
 import { within } from "../../../tests/_until.ts";
+import { startingChild } from "../../../tests/_canary.ts";
 import { ARGS, EVAL } from "../../../tests/_eval.ts";
 import {
   assertEquals,
@@ -41,21 +42,17 @@ const BACKENDS: [name: string, spawn: Spawn][] =
 const FOREVER = "await new Promise(() => setInterval(() => {}, 1000));";
 
 /**
- * A script that starts a grandchild (running `grandchildScript`, FOREVER
- * unless given) sharing its output, prints the
- * grandchild's pid as a line, and then runs `then`. The grandchild runs until
- * it is stopped and holds the output pipe, so the output ends only once it
- * has gone.
+ * A script that starts a grandchild running `grandchildScript`, FOREVER
+ * unless given, sharing its output; prints the grandchild's pid as a line;
+ * and then runs `then`. The grandchild runs until it is stopped and holds the
+ * output pipe, so the output ends only once it has gone.
  */
 function parentOfOne(then: string, grandchildScript = FOREVER): string {
-  const grandchild = JSON.stringify([EVAL, grandchildScript]);
-  return `
-    const { spawn } = await import("node:child_process");
-    const grandchild = spawn(process.execPath, ${grandchild}, {
-      stdio: ["ignore", "inherit", "inherit"],
-    });
-    console.log(grandchild.pid);
-    ${then}`;
+  return startingChild(
+    grandchildScript,
+    `console.log(grandchild.pid);
+    ${then}`,
+  );
 }
 
 /** Read `stream` up to its first line, and return that line and a reader for the rest. */

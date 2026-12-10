@@ -743,6 +743,29 @@ export interface CancelResult {
   ownerStopping: boolean;
 }
 
+/**
+ * The result of a cancel that settled the run, saying so through `reporter`
+ * when the run's own process is still there to stop its commands: `gone` is
+ * whether it is not.
+ */
+function settledResult(
+  reporter: Reporter,
+  runId: string,
+  status: SettlementTerminal,
+  outcome: CompensationOutcome,
+  gone: boolean,
+): CancelResult {
+  if (!gone) reporter.info(OWNER_STOPPING);
+  return {
+    runId,
+    status,
+    noop: false,
+    compensated: outcome.compensated,
+    failures: outcome.failures,
+    ownerStopping: !gone,
+  };
+}
+
 /** The result of a cancel that found nothing left to do to the run. */
 function noopResult(runId: string, status: RunStatus): CancelResult {
   return {
@@ -912,15 +935,7 @@ export async function settleExternally(
         undefined,
         gone,
       );
-      if (!gone) reporter.info(OWNER_STOPPING);
-      return {
-        runId,
-        status: intended,
-        noop: false,
-        compensated: [],
-        failures: [],
-        ownerStopping: !gone,
-      };
+      return settledResult(reporter, runId, intended, EMPTY_OUTCOME, gone);
     }
     // The CAS wrote — and returned — the record as it looked *before* the
     // transition. The owning process may have landed a write since: when its own
@@ -1010,15 +1025,7 @@ export async function settleExternally(
       gone,
     );
     reporter.info(`Run ${runId} ${verb} — ${compensationSummary(outcome)}.`);
-    if (!gone) reporter.info(OWNER_STOPPING);
-    return {
-      runId,
-      status: terminal,
-      noop: false,
-      compensated: outcome.compensated,
-      failures: outcome.failures,
-      ownerStopping: !gone,
-    };
+    return settledResult(reporter, runId, terminal, outcome, gone);
   } finally {
     await cancelLock.release();
   }

@@ -20,20 +20,34 @@ import { until } from "./_until.ts";
 const SLEEP = "setTimeout(() => {}, 120000)";
 
 /**
+ * A script that starts `child`, a script of its own, as its child, sharing
+ * its output, and then runs `then`, in which the started child is
+ * `grandchild`. The child holds the output pipe for as long as it runs.
+ */
+export function startingChild(child: string, then: string): string {
+  return `
+    const { spawn } = await import("node:child_process");
+    const grandchild = spawn(process.execPath, ${
+    JSON.stringify([EVAL, child])
+  }, {
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    ${then}`;
+}
+
+/**
  * A script that starts {@link SLEEP} as a child of its own, sharing its
  * output, creates the file `ready` once that child runs, and then sleeps
  * itself. Stopping the script alone would leave the child holding the
  * output pipe, and the `$` reading it waiting, for the whole sleep.
  */
 export function scriptWithChild(ready: string): string {
-  return `
-    const { spawn } = await import("node:child_process");
-    const { writeFileSync } = await import("node:fs");
-    spawn(process.execPath, ${JSON.stringify([EVAL, SLEEP])}, {
-      stdio: ["ignore", "inherit", "inherit"],
-    });
+  return startingChild(
+    SLEEP,
+    `const { writeFileSync } = await import("node:fs");
     writeFileSync(${JSON.stringify(ready)}, "");
-    ${SLEEP};`;
+    ${SLEEP};`,
+  );
 }
 
 /**
