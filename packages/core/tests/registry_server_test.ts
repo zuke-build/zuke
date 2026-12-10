@@ -87,7 +87,9 @@ function descriptor(
       },
     surface: {
       commands: [],
-      flags: [],
+      // Registered by a Zuke that masks a spawned run's output, as every build
+      // must be for a registry run to spawn it.
+      flags: [{ name: "--mask-output", description: "" }],
       targets: targets.map((name) => ({
         name,
         description: "",
@@ -291,12 +293,13 @@ test("a run tool spawns the descriptor's module location", async () => {
   assertStringIncludes(result.text, "DEPLOYED");
   assertStringIncludes(result.text, "succeeded");
   assertEquals(calls.length, 1);
-  // deno run -A <module> deploy
+  // deno run -A <module> deploy --mask-output
   assertEquals(calls[0].argv.slice(1), [
     "run",
     "-A",
     `${RuntimeTasks.cwd()}/Api.ts`,
     "deploy",
+    "--mask-output",
   ]);
 });
 
@@ -321,7 +324,7 @@ test("a module registered from Node is launched with Node, as a path", async () 
   // Node reads, compared with its separators normalised.
   const [entry, ...rest] = calls[0].argv.slice(1);
   assertEquals(entry?.replaceAll("\\", "/"), `${posix}/Api.ts`);
-  assertEquals(rest, ["deploy"]);
+  assertEquals(rest, ["deploy", "--mask-output"]);
   assertEquals(
     calls[0].argv[0],
     RuntimeTasks.facts().name === "node" ? RuntimeTasks.execPath() : "node",
@@ -349,6 +352,50 @@ test("dryRun appends --dry-run to the spawn argv", async () => {
   const server = new RegistryMcpServer(registry, { allowRun: true, runner });
   await call(server, "run:Api:deploy", { dryRun: true });
   assertEquals(calls[0].argv.includes("--dry-run"), true);
+});
+
+test("a run passes --mask-output, before --dry-run, after the parameters", async () => {
+  const registry = new FakeRegistry();
+  registry.add(descriptor("Api", ["deploy"]));
+  const { runner, calls } = recordingRunner();
+  const server = new RegistryMcpServer(registry, { allowRun: true, runner });
+  await call(server, "run:Api:deploy", { dryRun: true });
+  assertEquals(calls[0].argv.slice(-3), [
+    "deploy",
+    "--mask-output",
+    "--dry-run",
+  ]);
+});
+
+test("a build whose Zuke predates --mask-output is refused before anything spawns", async () => {
+  const registry = new FakeRegistry();
+  const old = descriptor("Api", ["deploy"]);
+  // Registered by an older Zuke: its surface lists no --mask-output, so the
+  // child would ignore or reject the flag and print its secrets unmasked.
+  registry.add({ ...old, surface: { ...old.surface, flags: [] } });
+  const store = new FileSystemStateStore("/state", new FakeStateHost());
+  const { runner, calls } = recordingRunner();
+  const server = new RegistryMcpServer(registry, {
+    allowRun: true,
+    stateStore: store,
+    runner,
+    // Refused before the confirmation prompt, like a refused launch location.
+    confirmDestructive: true,
+  });
+  const result = await call(server, "run:Api:deploy");
+  assertEquals(result.isError, true);
+  assertStringIncludes(result.text, '"error": "masking_unsupported"');
+  assertStringIncludes(result.text, "predates --mask-output");
+  assertStringIncludes(result.text, "register it again");
+  assertEquals(calls.length, 0);
+  const audit = await store.getRun("mcp-audit");
+  assertEquals(
+    (audit?.record.events ?? []).some((e) =>
+      e.tool === "run:Api:deploy" && e.outcome === "denied" &&
+      e.detail === "masking_unsupported"
+    ),
+    true,
+  );
 });
 
 test("the allow-list glob restricts by qualified name", async () => {
@@ -524,7 +571,12 @@ test("a command location spawns the command; an empty one errors", async () => {
   });
 
   await call(server, "run:Api:deploy");
-  assertEquals(calls[0].argv, ["make", "deploy-it", "deploy"]);
+  assertEquals(calls[0].argv, [
+    "make",
+    "deploy-it",
+    "deploy",
+    "--mask-output",
+  ]);
   assertEquals(calls[0].cwd, "/w");
 
   const broke = await call(server, "run:Broke:deploy");

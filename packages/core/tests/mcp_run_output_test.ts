@@ -3,31 +3,26 @@
 
 import { test } from "../../../tests/_testing.ts";
 import { assertEquals, assertStringIncludes } from "../../../tests/_assert.ts";
-import { ambientOutput } from "../src/ambient_output.ts";
-import {
-  announceRunRedactor,
-  withRunRedactors,
-} from "../src/ambient_redactor.ts";
+import { ambientOutput, type ByteWriter } from "../src/ambient_output.ts";
+import { announceRunRedactor } from "../src/ambient_redactor.ts";
 import { truncationNotice } from "../src/capture.ts";
 import { RunOutput } from "../src/mcp/run_output.ts";
 import { Redactor } from "../src/redact.ts";
 import { RuntimeTasks } from "../src/runtime_tasks.ts";
 import { $ } from "../src/shell.ts";
 import { EVAL } from "../../../tests/_eval.ts";
-import { recorder } from "../../../tests/_fakes.ts";
+import { announceSecret, NO_ENV, recorder } from "../../../tests/_fakes.ts";
 import { until } from "../../../tests/_until.ts";
 
 const encoder = new TextEncoder();
 
-/** A redactor that masks `secret`, announced as a run's would be. */
-function announce(secret: string): void {
-  const redactor = new Redactor();
-  redactor.add(secret);
-  announceRunRedactor(redactor);
+/** A capture of `maxBytes` that seals into `log`, masked against no credentials. */
+function capturing(maxBytes: number, log: ByteWriter = recorder()): RunOutput {
+  return new RunOutput((s) => s.maxBytes(maxBytes).log(log).env(NO_ENV));
 }
 
 test("RunOutput keeps reporter lines and body output in the order they came", async () => {
-  const output = new RunOutput(1024, recorder());
+  const output = capturing(1024);
   await output.run(() => {
     output.reporter.info("── build ──");
     ambientOutput().stdout.writeSync(encoder.encode("from a command\n"));
@@ -43,9 +38,9 @@ test("RunOutput keeps reporter lines and body output in the order they came", as
 });
 
 test("RunOutput masks body output with the run's own redactor", async () => {
-  const output = new RunOutput(1024, recorder());
+  const output = capturing(1024);
   await output.run(() => {
-    announce("hunter2-secret");
+    announceSecret("hunter2-secret");
     ambientOutput().stdout.writeSync(encoder.encode("token=hunter2-sec"));
     // Split across two writes: masked all the same, because the text is
     // redacted whole once the run is over.
@@ -56,7 +51,7 @@ test("RunOutput masks body output with the run's own redactor", async () => {
 });
 
 test("RunOutput masks a secret registered after it was printed", async () => {
-  const output = new RunOutput(1024, recorder());
+  const output = capturing(1024);
   await output.run(() => {
     const redactor = new Redactor();
     announceRunRedactor(redactor);
@@ -68,9 +63,9 @@ test("RunOutput masks a secret registered after it was printed", async () => {
 });
 
 test("RunOutput keeps the newest bytes and drops the cut first line", async () => {
-  const output = new RunOutput(24, recorder());
+  const output = capturing(24);
   await output.run(() => {
-    announce("abcdefghij-secret");
+    announceSecret("abcdefghij-secret");
     // The cap cuts into the secret's line: what is left of it would match no
     // pattern, so the whole fragment goes.
     console.log("abcdefghij-secret");
@@ -84,7 +79,7 @@ test("RunOutput keeps the newest bytes and drops the cut first line", async () =
 });
 
 test("RunOutput reports only the notice when the tail is one cut line", async () => {
-  const output = new RunOutput(4, recorder());
+  const output = capturing(4);
   await output.run(() => {
     ambientOutput().stdout.writeSync(encoder.encode("no newline at all"));
     return Promise.resolve();
@@ -94,10 +89,10 @@ test("RunOutput reports only the notice when the tail is one cut line", async ()
 
 test("RunOutput sends writes after finish to the log, redacted, and returns nothing twice", async () => {
   const log = recorder();
-  const output = new RunOutput(1024, log);
+  const output = capturing(1024, log);
   let late = (): void => {};
   await output.run(() => {
-    announce("swordfish-pass");
+    announceSecret("swordfish-pass");
     // A process the run left behind keeps the sink it was started with.
     const sink = ambientOutput();
     late = () => {
@@ -118,7 +113,7 @@ test("RunOutput sends writes after finish to the log, redacted, and returns noth
 
 test("RunOutput decodes a character split across two late writes", () => {
   const log = recorder();
-  const output = RunOutput.toLog(log);
+  const output = RunOutput.toLog((s) => s.log(log).env(NO_ENV));
   const bytes = encoder.encode("é");
   output.output.stdout.writeSync(bytes.subarray(0, 1));
   output.output.stdout.writeSync(bytes.subarray(1));
@@ -127,7 +122,7 @@ test("RunOutput decodes a character split across two late writes", () => {
 
 test("RunOutput.toLog runs code whose output goes straight to the log", async () => {
   const log = recorder();
-  await RunOutput.toLog(log).run(() => {
+  await RunOutput.toLog((s) => s.log(log).env(NO_ENV)).run(() => {
     console.log("resumed body output");
     return Promise.resolve();
   });
@@ -135,11 +130,13 @@ test("RunOutput.toLog runs code whose output goes straight to the log", async ()
 });
 
 test("RunOutput survives a log that throws", () => {
-  const output = RunOutput.toLog({
-    writeSync: () => {
-      throw new Error("EPIPE");
-    },
-  });
+  const output = RunOutput.toLog((s) =>
+    s.log({
+      writeSync: () => {
+        throw new Error("EPIPE");
+      },
+    }).env(NO_ENV)
+  );
   assertEquals(output.output.stdout.writeSync(encoder.encode("x")), 1);
 });
 
@@ -149,22 +146,10 @@ test("RunOutput defaults to the bounded cap and the process's stderr", () => {
   assertEquals(output.finish(), "kept");
 });
 
-test("withRunRedactors collects every run's redactor, and none outside", async () => {
-  const seen: Redactor[] = [];
-  announceRunRedactor(new Redactor()); // outside: nowhere to record it
-  await withRunRedactors(seen, () => {
-    announce("one");
-    announce("two");
-    return Promise.resolve();
-  });
-  assertEquals(seen.length, 2);
-  assertStringIncludes(seen[1].redact("two"), "[redacted]");
-});
-
 test("RunOutput masks a secret split by a write on the other stream", async () => {
-  const output = new RunOutput(1024, recorder());
+  const output = capturing(1024);
   await output.run(() => {
-    announce("s3cr3t-status-key-0042");
+    announceSecret("s3cr3t-status-key-0042");
     ambientOutput().stdout.writeSync(encoder.encode("token=s3cr3t-sta"));
     console.error("heartbeat");
     ambientOutput().stdout.writeSync(encoder.encode("tus-key-0042\n"));
@@ -175,7 +160,7 @@ test("RunOutput masks a secret split by a write on the other stream", async () =
 });
 
 test("RunOutput decodes a character split by a write on the other stream", async () => {
-  const output = new RunOutput(1024, recorder());
+  const output = capturing(1024);
   const euro = encoder.encode("€\n");
   await output.run(() => {
     ambientOutput().stdout.writeSync(euro.subarray(0, 1));
@@ -187,7 +172,7 @@ test("RunOutput decodes a character split by a write on the other stream", async
 });
 
 test("RunOutput keeps an unfinished line until the end, ended so lines stay apart", async () => {
-  const output = new RunOutput(16, recorder());
+  const output = capturing(16);
   await output.run(() => {
     ambientOutput().stderr.writeSync(encoder.encode("no newline"));
     ambientOutput().stdout.writeSync(encoder.encode("x".repeat(20)));
@@ -200,7 +185,7 @@ test("RunOutput keeps an unfinished line until the end, ended so lines stay apar
 
 test("RunOutput sends a service the run leaves behind to the log, never the result", async () => {
   const log = recorder();
-  const output = new RunOutput(1024, log);
+  const output = capturing(1024, log);
   const code = "console.log('service up'); " +
     "setTimeout(() => console.log('service late'), 300)";
   const service = await output.run(() =>
@@ -214,9 +199,9 @@ test("RunOutput sends a service the run leaves behind to the log, never the resu
 });
 
 test("RunOutput never splits an overlong line, so no part of a secret in it survives", async () => {
-  const output = new RunOutput(16, recorder());
+  const output = capturing(16);
   await output.run(() => {
-    announce("secret-value-1234");
+    announceSecret("secret-value-1234");
     const out = ambientOutput().stdout;
     out.writeSync(encoder.encode("a".repeat(40)));
     out.writeSync(encoder.encode("secret-va"));
@@ -224,4 +209,15 @@ test("RunOutput never splits an overlong line, so no part of a secret in it surv
     return Promise.resolve();
   });
   assertEquals(output.finish(), `${truncationNotice(16)}\nok`);
+});
+
+test("RunOutput masks the credentials of the environment it is given", async () => {
+  const output = new RunOutput((s) =>
+    s.log(recorder()).env({ DEPLOY_TOKEN: "given-env-token-6" })
+  );
+  await output.run(() => {
+    console.log("token given-env-token-6");
+    return Promise.resolve();
+  });
+  assertEquals(output.finish(), "token [redacted]");
 });

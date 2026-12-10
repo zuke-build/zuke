@@ -17,10 +17,13 @@
  * What it keeps is bounded: the newest bytes up to a cap, as a command's own
  * capture is (see {@link "../capture.ts".TailBuffer}). And it is masked: the
  * body's bytes never passed through the reporter's redaction, so the text is
- * redacted on the way out with the run's own {@link Redactor}, the one every
- * `secret` parameter and every value registered at run time is in. Only those
- * values are masked: anything else a target prints reaches the caller as it
- * was printed.
+ * redacted on the way out with the run's own
+ * {@link "../redact.ts".Redactor}, the one every `secret` parameter and every
+ * value registered at run time is in, through
+ * {@link "../ambient_redactor.ts".RunRedactors}, which also masks every
+ * credential-named variable of the environment (see `../credential_env.ts`).
+ * Only those values are masked: anything else a target prints — a secret it
+ * computed, fetched or read from a file — reaches the caller as printed.
  *
  * Each stream is decoded on its own and kept a whole line at a time, so a
  * write on one stream never lands inside a line of the other: a secret, or a
@@ -46,59 +49,59 @@ import {
   withAmbientOutput,
   writeAll,
 } from "../ambient_output.ts";
-import { withRunRedactors } from "../ambient_redactor.ts";
+import { RunRedactors } from "../ambient_redactor.ts";
 import {
   DEFAULT_MAX_CAPTURED_BYTES,
   TailBuffer,
   truncatedText,
 } from "../capture.ts";
-import type { Redactor } from "../redact.ts";
 import type { Reporter } from "../reporter.ts";
 import { processOutput } from "../stdio.ts";
+import type { Configure } from "../tooling.ts";
+import {
+  type Stream,
+  STREAMS,
+  type WholeLines,
+  wholeLinesPerStream,
+} from "../whole_lines.ts";
+import { RunOutputSettings } from "./run_output_settings.ts";
 
 const encoder = new TextEncoder();
-
-/** The streams output arrives on, each decoded on its own. */
-type Stream = "stdout" | "stderr";
-
-/** Both streams, in the order their unfinished lines are kept at the end. */
-const STREAMS: readonly Stream[] = ["stdout", "stderr"];
 
 /** Collects what one run prints, for an MCP tool to return. */
 export class RunOutput {
   readonly #maxBytes: number;
   readonly #log: ByteWriter;
   /** The run's redactors, announced by `execute` as each run starts. */
-  readonly #redactors: Redactor[] = [];
+  readonly #redactors: RunRedactors;
   /** What the run printed so far; `undefined` once {@link finish} sealed it. */
   #tail: TailBuffer | undefined;
-  /** Each stream's text after its last newline, held until the line ends. */
-  readonly #pending: Record<Stream, string> = { stdout: "", stderr: "" };
-  /** One decoder per stream, so a character split across writes survives. */
-  readonly #decoders = {
-    stdout: new TextDecoder(),
-    stderr: new TextDecoder(),
-  };
+  /** Each stream, decoded on its own and released a whole line at a time. */
+  readonly #lines: Record<Stream, WholeLines>;
 
   /**
-   * @param maxBytes The most bytes kept; older output is dropped first.
-   * @param log Where output goes once sealed: the server's log, stderr.
+   * @param configure Sets how much is kept, where output goes once sealed and
+   *   the environment whose credentials are masked; see
+   *   {@link RunOutputSettings}.
    */
-  constructor(
-    maxBytes: number = DEFAULT_MAX_CAPTURED_BYTES,
-    log: ByteWriter = processOutput().stderr,
-  ) {
+  constructor(configure: Configure<RunOutputSettings> = (s) => s) {
+    const settings = configure(new RunOutputSettings());
+    const maxBytes = settings.maxBytes_ ?? DEFAULT_MAX_CAPTURED_BYTES;
+    this.#redactors = new RunRedactors(settings.env_);
     this.#maxBytes = maxBytes;
-    this.#log = log;
+    this.#log = settings.log_ ?? processOutput().stderr;
     this.#tail = new TailBuffer(maxBytes);
+    this.#lines = wholeLinesPerStream(maxBytes, (text) => this.#redact(text));
   }
 
   /**
    * A capture sealed from the start: everything written to it goes to the log,
    * redacted. For a tool that runs target code but returns no output of it.
+   *
+   * @param configure Sets up the capture, as the constructor's does.
    */
-  static toLog(log?: ByteWriter): RunOutput {
-    const output = new RunOutput(DEFAULT_MAX_CAPTURED_BYTES, log);
+  static toLog(configure?: Configure<RunOutputSettings>): RunOutput {
+    const output = new RunOutput(configure);
     output.finish();
     return output;
   }
@@ -121,10 +124,7 @@ export class RunOutput {
    * subtree, recording the redactor of every run it starts.
    */
   run<T>(fn: () => Promise<T>): Promise<T> {
-    return withRunRedactors(
-      this.#redactors,
-      () => withAmbientOutput(this.output, fn),
-    );
+    return this.#redactors.run(() => withAmbientOutput(this.output, fn));
   }
 
   /**
@@ -135,8 +135,7 @@ export class RunOutput {
     const tail = this.#tail;
     if (tail === undefined) return "";
     for (const stream of STREAMS) {
-      const rest = this.#pending[stream] + this.#decoders[stream].decode();
-      this.#pending[stream] = "";
+      const rest = this.#lines[stream].end();
       // Ended, so the other stream's unfinished line does not run into it.
       if (rest !== "") tail.push(encoder.encode(rest + "\n"));
     }
@@ -158,52 +157,27 @@ export class RunOutput {
 
   /** Keep `bytes` while capturing; once sealed, forward them to the log. */
   #write(stream: Stream, bytes: Uint8Array): void {
-    const text = this.#decoders[stream].decode(bytes, { stream: true });
     if (this.#tail !== undefined) {
       // Whole lines only, so the other stream cannot split one.
-      const newline = text.lastIndexOf("\n");
-      if (newline !== -1) {
-        this.#tail.push(
-          encoder.encode(this.#pending[stream] + text.slice(0, newline + 1)),
-        );
-      }
-      this.#pending[stream] = this.#bounded(
-        newline === -1 ? this.#pending[stream] + text : text.slice(newline + 1),
-      );
+      const complete = this.#lines[stream].push(bytes);
+      if (complete !== "") this.#tail.push(encoder.encode(complete));
       return;
     }
     // Sealed: redacted a write at a time. A secret split across two writes is
     // not matched here, which is the cost of not holding back a live process's
     // output — the log is the operator's, never the caller's.
     try {
-      writeAll(this.#log, encoder.encode(this.#redact(text)));
+      writeAll(
+        this.#log,
+        encoder.encode(this.#redact(this.#lines[stream].pass(bytes))),
+      );
     } catch {
       // best-effort: a broken log must not throw into the process writing it
     }
   }
 
-  /**
-   * An unfinished line, kept to its newest `maxBytes` characters once it grows
-   * past twice that, so a line that never ends costs bounded memory and linear
-   * time. It is never split: a line that long fills the whole tail when it is
-   * kept, so its front is the cut first line the result drops, and no part of
-   * a secret in it is left on a line of its own. Characters, not bytes, on
-   * purpose: a character encodes to at least one byte, so `maxBytes` kept
-   * characters still fill the byte tail, and counting them needs no encoding.
-   */
-  #bounded(line: string): string {
-    return line.length > 2 * this.#maxBytes
-      ? line.slice(-this.#maxBytes)
-      : line;
-  }
-
-  /**
-   * Mask `text` with every run's redactor. A run tool starts one run, so there
-   * is one; a target body that embeds `execute` adds its own, applied after.
-   */
+  /** Mask `text` with the redactor of every run started inside {@link run}. */
   #redact(text: string): string {
-    let out = text;
-    for (const redactor of this.#redactors) out = redactor.redact(out);
-    return out;
+    return this.#redactors.redact(text);
   }
 }

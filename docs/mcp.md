@@ -653,13 +653,27 @@ zuke mcp --registry --allow-run
   `node <module> <target>` or `deno run -A <module> <target>`, or an explicit
   command) and returns its captured stdout and stderr, each bounded to its
   newest 8 MiB; the spawned build gets no stdin, which over stdio is the
-  protocol channel. That output is the child's as it printed it: the registry
-  server holds none of the build's secrets, so unlike a single-build run it
-  masks nothing, and a body that prints a secret parameter hands it to the
-  client. This is code execution, so it is off unless `--allow-run`, and it
-  honours the same [authorization](#authorization) tiers — the allow-list and
-  `--protect` globs match the **qualified** `<buildId>:<target>` name (e.g.
-  `--allow-run=Api:*`, `--protect=Api:deploy`). Every mutating or denied call is
+  protocol channel. That output is masked like a single-build run's, but by the
+  child: the registry server holds none of the build's secrets, so it spawns the
+  build with `--mask-output`, and the build masks what its target bodies print —
+  their commands' output and their `console.log` — with its own redactor, a
+  whole line at a time, before it leaves the process. A build registered by a
+  Zuke that predates the flag (its registered surface does not list it) is
+  refused before anything spawns, as a structured `masking_unsupported` error
+  audited as `denied`: upgrade its `@zuke/core` and run `zuke register` again.
+  Unlike a single-build run, which masks the bodies' output once the run is
+  over, a line is masked as it is printed, so a value registered as secret only
+  after it was printed is not masked in it. As in a single-build run, what does
+  not pass through the run's output is not masked: a process a body starts
+  itself through `ProcessTasks` with an inherited stream, or a direct write to
+  `process.stdout`. An error that escapes the run, such as a throwing
+  `onFinish`, is reported masked. The registry server checks the flag in the
+  surface the build registered, so a build downgraded after it was registered is
+  not caught: register it again whenever its Zuke changes. This is code
+  execution, so it is off unless `--allow-run`, and it honours the same
+  [authorization](#authorization) tiers — the allow-list and `--protect` globs
+  match the **qualified** `<buildId>:<target>` name (e.g. `--allow-run=Api:*`,
+  `--protect=Api:deploy`). Every mutating or denied call is
   [audited](#audit-log).
 - **Where it spawns from is checked too.** The registry names the launch
   location, so a registry a second party can write to would otherwise be enough
@@ -735,10 +749,12 @@ zuke mcp --registry --allow-run
 - **Environment.** A spawned build inherits the server's environment (that is
   how it resolves its secrets and any un-supplied parameters), minus the MCP
   server's own authorization secrets — `ZUKE_OPERATOR_TOKEN` and
-  `ZUKE_MCP_TOKEN` are stripped so a registered build can never read them. It
-  does still see the rest of the server's environment, so run a registry-backed
-  server with **only the environment the registered pipelines should have** —
-  treat it like any host that runs those builds.
+  `ZUKE_MCP_TOKEN` are stripped so a registered build can never read them.
+  `GITHUB_ACTIONS` is stripped too: the build's output goes to the client, not a
+  runner's log, so it must not print `::add-mask::` directives, which carry the
+  value they mask. It does still see the rest of the server's environment, so
+  run a registry-backed server with **only the environment the registered
+  pipelines should have** — treat it like any host that runs those builds.
 - **Concurrency.** Unlike the single-build server, the registry server handles
   requests **concurrently** — a read tool (`list_builds`, `describe_build`) is
   never blocked behind a running `run:` call, and independent runs proceed in
@@ -775,11 +791,16 @@ Secret values stay protected: a run's output is masked with the run's own
 redactor — the reporter's lines as they are printed, the target bodies' own
 output once the run is over — so `parameter().secret()` values, and any value a
 wrapper registers as secret while the run goes on, are [redacted](./secrets.md)
-from what the agent sees. Only those values are masked: anything else a target
-prints — a token it read from the environment without registering it, a secret
-re-encoded as base64 — reaches the caller as it was printed. A secret passed as
-a tool argument is masked in the [audit log](#audit-log) too. (A
-[registry](#registry-mode-dynamic-discovery) run masks nothing; see there.)
+from what the agent sees. So is the value of every environment variable whose
+name marks it as a credential (`GITHUB_TOKEN`, `NPM_AUTH_TOKEN`,
+`AWS_SECRET_ACCESS_KEY`, `DB_PASSWORD`, from 8 characters, so a `USE_TOKEN=true`
+switch is left alone): a body that reads a token from the environment and prints
+it without registering it does not hand it to the agent. Anything else it prints
+— a secret it computed, fetched or read from a file, a secret re-encoded as
+base64 — reaches the caller as it was printed. A secret passed as a tool
+argument is masked in the [audit log](#audit-log) too. (A
+[registry](#registry-mode-dynamic-discovery) run is masked by the build it
+spawns; see there.)
 
 ## Protocol notes
 

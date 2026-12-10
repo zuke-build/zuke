@@ -90,6 +90,21 @@ to the terminal without passing through Zuke's reporter. Two mitigations apply:
   (zuke-python's `ctx.secret()`) registers through the engine. The directive is
   printed only when the run writes to the real console; an embedded `execute()`
   with its own reporter, or a silent one, never receives the raw value.
+- `--mask-output` routes what the target bodies print — their commands' output
+  and their `console.log` — through the run's redactor before it leaves the
+  process, a whole line at a time per stream. It masks the values the run knows
+  when the line is printed, and the value of every environment variable whose
+  name marks it as a credential (`GITHUB_TOKEN`, `DB_PASSWORD`; 8 characters or
+  more), which a body can print without registering: a value registered later, a
+  secret the body computed or fetched, or a secret re-encoded (base64,
+  URL-escaped), is not masked, and neither is a process a body starts through
+  `ProcessTasks` with an inherited stream, or a direct write to
+  `process.stdout`. Under GitHub Actions each `::add-mask::` line is passed on
+  as printed, so the runner still learns the value and masks it in what bypasses
+  Zuke; the runner hides the directive's own value. `zuke mcp --registry` passes
+  the flag to every build it spawns, without `GITHUB_ACTIONS`, so a spawned
+  build prints no directive for its MCP client to read (see
+  [MCP](./mcp.md#registry-mode-dynamic-discovery)).
 - As a rule, don't pass secrets as command-line arguments (they show up in
   process listings) or echo them; pass them through the environment or stdin.
 

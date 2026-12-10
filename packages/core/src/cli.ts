@@ -12,6 +12,7 @@ import { makeTempDir, remove, writeFile } from "./fs.ts";
 import { type Build, discoverGroups, discoverTargets } from "./build.ts";
 import { cliReporter, printJson } from "./reporter.ts";
 import { flushInFlightOutput } from "./scheduler.ts";
+import { MaskedOutput } from "./masked_output.ts";
 import { flushOutput } from "./stdio.ts";
 import { discoverCiFiles, syncCiFiles } from "./ci.ts";
 import { isEntryModule } from "./entry.ts";
@@ -60,6 +61,7 @@ import {
   FORCE_COMMAND,
   GENERATE_CI_COMMAND,
   GRAPH_COMMAND,
+  MASK_OUTPUT_FLAG,
   MCP_COMMAND,
   OUTDATED_COMMAND,
   REGISTER_COMMAND,
@@ -171,6 +173,11 @@ export interface ParsedArgs {
    * leaves the decision to `ZUKE_PLAIN` and the terminal.
    */
   plain?: boolean;
+  /**
+   * Mask the run's secrets in what its target bodies print (`--mask-output`),
+   * not only in Zuke's own lines.
+   */
+  maskOutput?: boolean;
   /** Disable only the remote cache store (`--no-remote-cache`); undefined leaves it on. */
   remoteCache?: boolean;
   /** Restrict the run to targets affected since a git base (`--affected[=<base>]`). */
@@ -497,6 +504,8 @@ export function parseArgs(
       parsed.banner = false;
     } else if (arg === "--plain") {
       parsed.plain = true;
+    } else if (arg === MASK_OUTPUT_FLAG) {
+      parsed.maskOutput = true;
     } else if (arg === "--no-remote-cache") {
       parsed.remoteCache = false;
     } else if (arg === "--affected") {
@@ -1705,26 +1714,42 @@ async function runCommand(
     ? installCancelSignals(controller)
     : undefined;
   try {
-    const result = await execute(build, root, {
-      skip: parsed.skip,
-      params: parsed.values,
-      parallel: parsed.parallel,
-      cache: parsed.cache,
-      banner: parsed.banner,
-      ...plainOverrides(parsed),
-      remoteCache: parsed.remoteCache === false ? false : undefined,
-      affected: parsed.affected ? { base: parsed.affectedBase } : undefined,
-      dryRun: parsed.dryRun,
-      preflightOnly: parsed.preflight,
-      state: parsed.state,
-      actor: parsed.actor,
-      actorKind,
-      plugins: options.plugins,
-      renderer: options.renderer,
-      ...(options.reporter === undefined ? {} : { reporter: options.reporter }),
-      signal: cleanupSignals ? controller.signal : options.signal,
-    });
-    return result.ok ? 0 : 1;
+    const runBuild = () =>
+      execute(build, root, {
+        skip: parsed.skip,
+        params: parsed.values,
+        parallel: parsed.parallel,
+        cache: parsed.cache,
+        banner: parsed.banner,
+        ...plainOverrides(parsed),
+        remoteCache: parsed.remoteCache === false ? false : undefined,
+        affected: parsed.affected ? { base: parsed.affectedBase } : undefined,
+        dryRun: parsed.dryRun,
+        preflightOnly: parsed.preflight,
+        state: parsed.state,
+        actor: parsed.actor,
+        actorKind,
+        plugins: options.plugins,
+        renderer: options.renderer,
+        ...(options.reporter === undefined
+          ? {}
+          : { reporter: options.reporter }),
+        signal: cleanupSignals ? controller.signal : options.signal,
+      });
+    // The reporter already masks Zuke's own lines; `--mask-output` masks the
+    // bodies' output too, for a caller that hands it on — `zuke mcp
+    // --registry`, which holds none of this build's secrets.
+    if (!parsed.maskOutput) return (await runBuild()).ok ? 0 : 1;
+    const masked = new MaskedOutput();
+    try {
+      return (await masked.run(runBuild)).ok ? 0 : 1;
+    } catch (error) {
+      // What escapes the run, such as a throwing `onFinish`, would reach the
+      // runtime's uncaught-error printer, which masks nothing. It goes where
+      // the run's own lines went: the caller's reporter, if it gave one.
+      (options.reporter ?? cliReporter).error(masked.redact(messageOf(error)));
+      return 1;
+    }
   } finally {
     cleanupSignals?.();
   }
