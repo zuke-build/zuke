@@ -50,12 +50,14 @@ import {
 } from "./ambient_output.ts";
 import { RunRedactors } from "./ambient_redactor.ts";
 import { DEFAULT_MAX_CAPTURED_BYTES } from "./capture.ts";
-import { WholeLines } from "./whole_lines.ts";
+import {
+  type Stream,
+  STREAMS,
+  type WholeLines,
+  wholeLinesPerStream,
+} from "./whole_lines.ts";
 
 const encoder = new TextEncoder();
-
-/** The streams output arrives on, each released a whole line at a time. */
-type Stream = "stdout" | "stderr";
 
 /** Masks what a run's target bodies print before it reaches `to`. */
 export class MaskedOutput {
@@ -76,11 +78,10 @@ export class MaskedOutput {
     maxLineChars: number = DEFAULT_MAX_CAPTURED_BYTES,
   ) {
     this.#to = to;
-    const mask = (text: string) => this.redact(text);
-    this.#lines = {
-      stdout: new WholeLines(maxLineChars, mask),
-      stderr: new WholeLines(maxLineChars, mask),
-    };
+    this.#lines = wholeLinesPerStream(
+      maxLineChars,
+      (text) => this.redact(text),
+    );
   }
 
   /**
@@ -92,7 +93,7 @@ export class MaskedOutput {
     try {
       return await this.#redactors.run(() => withAmbientOutput(this.#sink, fn));
     } finally {
-      for (const stream of ["stdout", "stderr"] as const) {
+      for (const stream of STREAMS) {
         this.#release(stream, this.#lines[stream].end());
       }
     }

@@ -55,15 +55,14 @@ import {
 } from "../capture.ts";
 import type { Reporter } from "../reporter.ts";
 import { processOutput } from "../stdio.ts";
-import { WholeLines } from "../whole_lines.ts";
+import {
+  type Stream,
+  STREAMS,
+  type WholeLines,
+  wholeLinesPerStream,
+} from "../whole_lines.ts";
 
 const encoder = new TextEncoder();
-
-/** The streams output arrives on, each decoded on its own. */
-type Stream = "stdout" | "stderr";
-
-/** Both streams, in the order their unfinished lines are kept at the end. */
-const STREAMS: readonly Stream[] = ["stdout", "stderr"];
 
 /** Collects what one run prints, for an MCP tool to return. */
 export class RunOutput {
@@ -87,11 +86,7 @@ export class RunOutput {
     this.#maxBytes = maxBytes;
     this.#log = log;
     this.#tail = new TailBuffer(maxBytes);
-    const mask = (text: string) => this.#redact(text);
-    this.#lines = {
-      stdout: new WholeLines(maxBytes, mask),
-      stderr: new WholeLines(maxBytes, mask),
-    };
+    this.#lines = wholeLinesPerStream(maxBytes, (text) => this.#redact(text));
   }
 
   /**

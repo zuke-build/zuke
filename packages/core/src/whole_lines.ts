@@ -82,3 +82,23 @@ export class WholeLines {
     return rest;
   }
 }
+
+/** The streams a process writes to, each read through its own {@link WholeLines}. */
+export type Stream = "stdout" | "stderr";
+
+/** Both streams, in the order their unfinished lines are released at the end. */
+export const STREAMS: readonly Stream[] = ["stdout", "stderr"];
+
+/**
+ * One {@link WholeLines} per {@link Stream}, each holding an unfinished line to
+ * `maxChars` and masking it with `mask` before a cut.
+ */
+export function wholeLinesPerStream(
+  maxChars: number,
+  mask: (text: string) => string,
+): Record<Stream, WholeLines> {
+  return {
+    stdout: new WholeLines(maxChars, mask),
+    stderr: new WholeLines(maxChars, mask),
+  };
+}
