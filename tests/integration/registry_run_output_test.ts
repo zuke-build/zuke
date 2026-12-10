@@ -109,6 +109,29 @@ test("--mask-output reports an error that escapes the run masked", async () => {
   assertEquals(printed.includes(SECRET), false);
 });
 
+test("--mask-output reports an escaped error through the caller's reporter", async () => {
+  class FinishBuild extends StatusBuild {
+    override onFinish(): void {
+      throw new Error(`finish failed with ${this.token.value}`);
+    }
+  }
+  const errors: string[] = [];
+  let result: CliResult = { code: -1, out: "", err: "" };
+  await withEnv({ GITHUB_ACTIONS: undefined }, async () => {
+    result = await withAmbientOutput(
+      { stdout: recorder(), stderr: recorder() },
+      () =>
+        runCli(FinishBuild, ["status", "--mask-output"], {
+          reporter: { info: () => {}, error: (line) => errors.push(line) },
+        }),
+    );
+  });
+  assertEquals(result.code, 1);
+  assertEquals(errors.includes("finish failed with [redacted]"), true);
+  // Not the process console the embedder did not choose.
+  assertEquals(result.err.includes("finish failed"), false);
+});
+
 test("under GitHub Actions --mask-output leaves the add-mask directive for the runner", async () => {
   // The output is the runner's log: masked, the directive would register the
   // placeholder, and the runner would stop masking the value itself.

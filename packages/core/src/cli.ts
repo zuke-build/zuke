@@ -1745,8 +1745,9 @@ async function runCommand(
       return (await masked.run(runBuild)).ok ? 0 : 1;
     } catch (error) {
       // What escapes the run, such as a throwing `onFinish`, would reach the
-      // runtime's uncaught-error printer, which masks nothing.
-      cliReporter.error(masked.redact(messageOf(error)));
+      // runtime's uncaught-error printer, which masks nothing. It goes where
+      // the run's own lines went: the caller's reporter, if it gave one.
+      (options.reporter ?? cliReporter).error(masked.redact(messageOf(error)));
       return 1;
     }
   } finally {
