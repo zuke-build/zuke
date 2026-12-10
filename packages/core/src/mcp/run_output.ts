@@ -187,7 +187,9 @@ export class RunOutput {
    * past twice that, so a line that never ends costs bounded memory and linear
    * time. It is never split: a line that long fills the whole tail when it is
    * kept, so its front is the cut first line the result drops, and no part of
-   * a secret in it is left on a line of its own.
+   * a secret in it is left on a line of its own. Characters, not bytes, on
+   * purpose: a character encodes to at least one byte, so `maxBytes` kept
+   * characters still fill the byte tail, and counting them needs no encoding.
    */
   #bounded(line: string): string {
     return line.length > 2 * this.#maxBytes
