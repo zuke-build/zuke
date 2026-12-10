@@ -6,16 +6,10 @@ import { assertEquals, assertStringIncludes } from "../../../tests/_assert.ts";
 import { ambientOutput, withAmbientOutput } from "../src/ambient_output.ts";
 import { execute } from "../src/executor.ts";
 import { MaskedOutput } from "../src/masked_output.ts";
-import { announceSecret, recorder } from "../../../tests/_fakes.ts";
+import { announceSecret, NO_ENV, recorder } from "../../../tests/_fakes.ts";
 import { statusBuild } from "../../../tests/_status_build.ts";
 
 const encoder = new TextEncoder();
-
-/**
- * An environment with no credentials, so what a test expects never depends on
- * the variables of the machine it runs on.
- */
-const NO_ENV = {};
 
 /** A masked output to `to`, off a runner and with no environment credentials. */
 function masking(to: ReturnType<typeof streams>): MaskedOutput {

@@ -11,16 +11,10 @@ import { Redactor } from "../src/redact.ts";
 import { RuntimeTasks } from "../src/runtime_tasks.ts";
 import { $ } from "../src/shell.ts";
 import { EVAL } from "../../../tests/_eval.ts";
-import { announceSecret, recorder } from "../../../tests/_fakes.ts";
+import { announceSecret, NO_ENV, recorder } from "../../../tests/_fakes.ts";
 import { until } from "../../../tests/_until.ts";
 
 const encoder = new TextEncoder();
-
-/**
- * An environment with no credentials, so what a test expects never depends on
- * the variables of the machine it runs on.
- */
-const NO_ENV = {};
 
 /** A capture of `maxBytes` that seals into `log`, masked against no credentials. */
 function capturing(maxBytes: number, log: ByteWriter = recorder()): RunOutput {
