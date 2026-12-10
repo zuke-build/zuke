@@ -4,6 +4,9 @@
 /** Test doubles for the core CLI's injectable seams. */
 
 import type { ByteWriter } from "../packages/core/src/ambient_output.ts";
+import type { Environment } from "../packages/core/src/credential_env.ts";
+import { announceRunRedactor } from "../packages/core/src/ambient_redactor.ts";
+import { Redactor } from "../packages/core/src/redact.ts";
 import type { GraphHost } from "../packages/core/src/graph_view.ts";
 import type {
   StateHost,
@@ -19,6 +22,23 @@ import type { RemoteCacheStore } from "../packages/core/src/remote_cache.ts";
  */
 export function notFound(message: string): Error {
   return Object.assign(new Error(message), { code: "ENOENT" });
+}
+
+/**
+ * An environment with no credentials, so what a test expects never depends on
+ * the variables of the machine it runs on.
+ */
+export const NO_ENV: Environment = {};
+
+/**
+ * Announce a redactor that masks `secret`, as a run starting inside a
+ * `RunRedactors` scope announces its own, and return it.
+ */
+export function announceSecret(secret: string): Redactor {
+  const redactor = new Redactor();
+  redactor.add(secret);
+  announceRunRedactor(redactor);
+  return redactor;
 }
 
 /**

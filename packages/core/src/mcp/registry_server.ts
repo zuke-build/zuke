@@ -39,16 +39,22 @@ import {
   truncatedText,
 } from "../capture.ts";
 import { fileURLToPath } from "node:url";
+import { MASK_OUTPUT_FLAG } from "../cli_spec.ts";
 import { denoExecutable } from "../host.ts";
 import { runtimeFacts } from "../runtime.ts";
 import { absolutePath } from "../path.ts";
 import { resolveActor } from "../state/record.ts";
 import type { RunEvent, RunEventOutcome } from "../state/types.ts";
 import type { StateStore } from "../state/store.ts";
-import type { CliParameterInfo, CliTargetInfo } from "../describe.ts";
+import type {
+  CliDescription,
+  CliParameterInfo,
+  CliTargetInfo,
+} from "../describe.ts";
 import type { BuildLocation } from "../registry/descriptor.ts";
 import {
   hostLaunchFileSystem,
+  type LaunchDenial,
   launchDenial,
 } from "../registry/launch_policy.ts";
 import type { BuildRegistry } from "../registry/registry.ts";
@@ -142,6 +148,10 @@ export const defaultRegistryRunner: RegistryRunner = async (
   }
   delete env.ZUKE_OPERATOR_TOKEN;
   delete env.ZUKE_MCP_TOKEN;
+  // The build's output goes to the MCP client, not a GitHub Actions log, even
+  // on a runner: it must not print `::add-mask::` directives, which carry the
+  // value they mask and which `--mask-output` passes on as printed on a runner.
+  delete env.GITHUB_ACTIONS;
   // The child's stdout and stderr are returned verbatim as the tool's result,
   // so its opening banner would be six lines of ASCII, the server host's
   // working directory and a run id the caller cannot look up, prepended to
@@ -193,6 +203,26 @@ function capturedText(captured: Captured): string {
     captured.truncated,
     DEFAULT_MAX_CAPTURED_BYTES,
   );
+}
+
+/**
+ * Why a build whose Zuke predates {@link MASK_OUTPUT_FLAG} is not spawned, or
+ * `null` when its registered surface lists the flag.
+ *
+ * Read from the descriptor, which records the built-in flags of the build's own
+ * CLI when it is registered. A Zuke from 1.32 on rejects an unknown flag before
+ * any target runs, but an older one ignores it — and would print its secrets
+ * unmasked — so the run is refused here, before anything spawns, on every
+ * version alike.
+ */
+function maskingDenial(surface: CliDescription): LaunchDenial | null {
+  if (surface.flags.some((flag) => flag.name === MASK_OUTPUT_FLAG)) return null;
+  return {
+    reason: "masking_unsupported",
+    detail: `This build's Zuke predates ${MASK_OUTPUT_FLAG}, which a ` +
+      "registry run passes so that a secret the build prints is masked. " +
+      "Upgrade the build's @zuke/core and register it again.",
+  };
 }
 
 /** Options for {@link RegistryMcpServer}. */
@@ -724,11 +754,15 @@ export class RegistryMcpServer {
     // outside every directory a build may run from. Checked before
     // the confirmation prompt, so a refused location fails fast rather than
     // asking the operator to confirm a spawn that will never happen.
+    //
+    // A build that cannot mask what it prints is refused in the same place:
+    // the output comes back to the caller, and only the build holds its
+    // secrets.
     const denial = launchDenial(
       loaded.descriptor.location,
       this.#readEnv,
       hostLaunchFileSystem(),
-    );
+    ) ?? maskingDenial(loaded.descriptor.surface);
     if (denial !== null) {
       await this.#audit(
         runName,
@@ -884,7 +918,17 @@ export class RegistryMcpServer {
     dryRun: boolean,
     params: readonly string[],
   ): { argv: string[]; cwd: string } {
-    const trailing = [target, ...params, ...(dryRun ? ["--dry-run"] : [])];
+    // `--mask-output`: the child holds the build's secrets and this server
+    // none, so the child masks its bodies' output before returning it here. A
+    // flag rather than an environment variable, so a build on a Zuke that
+    // predates it refuses the run as an unknown flag before any body runs,
+    // instead of printing its secrets unmasked.
+    const trailing = [
+      target,
+      ...params,
+      MASK_OUTPUT_FLAG,
+      ...(dryRun ? ["--dry-run"] : []),
+    ];
     if (location.kind === "command") {
       // An empty command has nothing to launch — return an empty argv so the
       // caller reports it rather than spawning the bare target as a program.
