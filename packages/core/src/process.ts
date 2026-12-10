@@ -12,7 +12,7 @@
 
 import { ON_DENO } from "./runtime.ts";
 import { spawnOnNode } from "./process_node.ts";
-import { systemProgram } from "./process_batch.ts";
+import { systemProgram } from "./windows_system.ts";
 import { stopOnAbort, TreeChild, treeStop } from "./process_tree.ts";
 import { terminateProcess } from "./terminate.ts";
 import process from "node:process";

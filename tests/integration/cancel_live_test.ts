@@ -17,6 +17,7 @@ import { assertEquals, assertStringIncludes } from "../_assert.ts";
 import {
   Build,
   defaultStateHost,
+  EnvTasks,
   execute,
   FileSystemStateStore,
   target,
@@ -28,18 +29,23 @@ import { runCli, withStateDir } from "./_harness.ts";
 /** What the canary did, in order; shared by every instance of the build. */
 const log: string[] = [];
 
-/** Where the canary's command marks its child running; set by the test. */
-let ready = "";
-
-/** A canary that bakes in one long command, then promotes. */
+/**
+ * A canary that bakes in one long command, then promotes. Its command marks
+ * its child running in the run's own state directory, so each run has its
+ * own mark.
+ */
 class Release extends Build {
-  canary = target().executes(() => canaryBody(log, ready)());
+  canary = target().executes(() => canaryBody(log, readyMark())());
+}
+
+/** Where a run's canary command marks its child running: its state dir. */
+function readyMark(): string {
+  return `${EnvTasks.get("ZUKE_STATE_DIR")}/ready`;
 }
 
 test("zuke cancel stops a live body that writes no state", async () => {
   await withStateDir(async (dir) => {
     log.length = 0;
-    ready = `${dir}/ready`;
     const store = new FileSystemStateStore(dir, defaultStateHost);
     const build = new Release();
     const started = Date.now();
