@@ -789,10 +789,14 @@ Secret values stay protected: a run's output is masked with the run's own
 redactor — the reporter's lines as they are printed, the target bodies' own
 output once the run is over — so `parameter().secret()` values, and any value a
 wrapper registers as secret while the run goes on, are [redacted](./secrets.md)
-from what the agent sees. Only those values are masked: anything else a target
-prints — a token it read from the environment without registering it, a secret
-re-encoded as base64 — reaches the caller as it was printed. A secret passed as
-a tool argument is masked in the [audit log](#audit-log) too. (A
+from what the agent sees. So is the value of every environment variable whose
+name marks it as a credential (`GITHUB_TOKEN`, `NPM_AUTH_TOKEN`,
+`AWS_SECRET_ACCESS_KEY`, `DB_PASSWORD`, from 8 characters, so a `USE_TOKEN=true`
+switch is left alone): a body that reads a token from the environment and prints
+it without registering it does not hand it to the agent. Anything else it prints
+— a secret it computed, fetched or read from a file, a secret re-encoded as
+base64 — reaches the caller as it was printed. A secret passed as a tool
+argument is masked in the [audit log](#audit-log) too. (A
 [registry](#registry-mode-dynamic-discovery) run is masked by the build it
 spawns; see there.)
 

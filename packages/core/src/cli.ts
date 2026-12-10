@@ -61,6 +61,7 @@ import {
   FORCE_COMMAND,
   GENERATE_CI_COMMAND,
   GRAPH_COMMAND,
+  MASK_OUTPUT_FLAG,
   MCP_COMMAND,
   OUTDATED_COMMAND,
   REGISTER_COMMAND,
@@ -503,7 +504,7 @@ export function parseArgs(
       parsed.banner = false;
     } else if (arg === "--plain") {
       parsed.plain = true;
-    } else if (arg === "--mask-output") {
+    } else if (arg === MASK_OUTPUT_FLAG) {
       parsed.maskOutput = true;
     } else if (arg === "--no-remote-cache") {
       parsed.remoteCache = false;

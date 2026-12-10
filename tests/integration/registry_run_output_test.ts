@@ -30,9 +30,19 @@ import { runCli } from "./_harness.ts";
 /** The secret the fixtures resolve, which no masked output may carry. */
 const SECRET = "s3cr3t-registry-key-0042";
 
-/** A status script: it prints its last argument on stdout and on stderr. */
-const STATUS =
-  "console.log('key', process.argv.at(-1)); console.error('warn', process.argv.at(-1))";
+/**
+ * A credential the build never registers: its body reads it straight from the
+ * environment, as a tool it runs would.
+ */
+const DEPLOY_TOKEN = "unregistered-deploy-token-77";
+
+/**
+ * A status script: it prints its last argument on stdout and on stderr, and
+ * the `DEPLOY_TOKEN` it inherits.
+ */
+const STATUS = "console.log('key', process.argv.at(-1)); " +
+  "console.error('warn', process.argv.at(-1)); " +
+  "console.log('env', process.env.DEPLOY_TOKEN)";
 
 const StatusBuild = statusBuild(SECRET, STATUS);
 
@@ -54,6 +64,15 @@ test("--mask-output masks a CLI run's command and console output", async () => {
   assertStringIncludes(masked, "warn [redacted]");
   assertStringIncludes(masked, "console says [redacted]");
   assertEquals(masked.includes(SECRET), false);
+});
+
+test("--mask-output masks a credential from the environment the build never registered", async () => {
+  let masked = "";
+  await withEnv({ DEPLOY_TOKEN }, async () => {
+    masked = await bodyOutput(["--mask-output"]);
+  });
+  assertStringIncludes(masked, "env [redacted]");
+  assertEquals(masked.includes(DEPLOY_TOKEN), false);
 });
 
 test("without --mask-output a CLI run's body output is passed on as printed", async () => {
@@ -137,7 +156,7 @@ test("a registry run tool returns the spawned build's output masked", async () =
     });
     // The spawned build inherits the server's environment, which is how it
     // resolves its own secret.
-    await withEnv({ STATUS_KEY: SECRET }, async () => {
+    await withEnv({ STATUS_KEY: SECRET, DEPLOY_TOKEN }, async () => {
       const { text, isError } = callResult(
         await server.handleMessage({
           jsonrpc: "2.0",
@@ -150,8 +169,10 @@ test("a registry run tool returns the spawned build's output masked", async () =
       assertStringIncludes(text, "key [redacted]");
       assertStringIncludes(text, "warn [redacted]");
       assertStringIncludes(text, "console says [redacted]");
+      assertStringIncludes(text, "env [redacted]");
       assertStringIncludes(text, "succeeded");
       assertEquals(text.includes(SECRET), false);
+      assertEquals(text.includes(DEPLOY_TOKEN), false);
     });
   }, { prefix: "zuke-registry-out-" });
 });

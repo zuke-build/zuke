@@ -37,6 +37,7 @@ import {
   BUILTIN_FLAG_NAMES,
   BUILTIN_FLAGS,
   FLAG_SECTIONS,
+  MASK_OUTPUT_FLAG,
   RESERVED_COMMANDS,
 } from "../src/cli_spec.ts";
 import { FileSystemStateStore } from "../src/state/fs_store.ts";
@@ -1596,6 +1597,17 @@ test("parseArgs reads --mask-output, and leaves it unset otherwise", () => {
   assertEquals(parseArgs(["build"]).maskOutput, undefined);
   // Reserved, so a build cannot declare a parameter that shadows it.
   assertEquals(BUILTIN_FLAG_NAMES.includes("mask-output"), true);
+});
+
+test("the flag the registry passes is the one the parser reads and the spec lists", () => {
+  // zuke mcp --registry spawns with MASK_OUTPUT_FLAG and refuses a build whose
+  // listed flags lack it: the parser and the spec entry must use the same name.
+  assertEquals(MASK_OUTPUT_FLAG, "--mask-output");
+  assertEquals(parseArgs(["build", MASK_OUTPUT_FLAG]).maskOutput, true);
+  assertEquals(
+    BUILTIN_FLAGS.some((flag) => flag.name === MASK_OUTPUT_FLAG),
+    true,
+  );
 });
 
 test("--plain is a reserved flag, so a `plain` parameter is refused by name", () => {

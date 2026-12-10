@@ -26,6 +26,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Redactor } from "./redact.ts";
+import { credentialEnvRedactor, type Environment } from "./credential_env.ts";
 
 /** Per-async-context store holding the current run's redactor. */
 const storage = new AsyncLocalStorage<Redactor>();
@@ -71,10 +72,20 @@ const observers = new AsyncLocalStorage<Redactor[]>();
  * it without widening `execute`'s public options. Both the MCP run capture
  * (`./mcp/run_output.ts`) and `--mask-output` (`./masked_output.ts`) mask
  * through it, so the two cannot come to mask differently.
+ *
+ * It also masks the credentials in the environment the runs read (see
+ * `./credential_env.ts`), which a body can print without registering.
  */
 export class RunRedactors {
   /** The redactor of each run started so far, in the order they started. */
   readonly #redactors: Redactor[] = [];
+  /** The credential-named variables of the runs' environment. */
+  readonly #environment: Redactor;
+
+  /** @param env The environment the runs read; this process's by default. */
+  constructor(env?: Environment) {
+    this.#environment = credentialEnvRedactor(env);
+  }
 
   /**
    * Run `fn`, recording the redactor of every run it starts, and return its
@@ -85,13 +96,15 @@ export class RunRedactors {
   }
 
   /**
-   * Mask `text` with every recorded run's redactor. A run masks with its own;
-   * a target body that embeds `execute` adds its run's, applied after.
+   * Mask `text` with every recorded run's redactor, then with the environment's
+   * credentials. A run masks with its own; a target body that embeds `execute`
+   * adds its run's, applied after. A registered secret that holds a credential
+   * from the environment is so masked whole before its part is.
    */
   redact(text: string): string {
     let out = text;
     for (const redactor of this.#redactors) out = redactor.redact(out);
-    return out;
+    return this.#environment.redact(out);
   }
 }
 

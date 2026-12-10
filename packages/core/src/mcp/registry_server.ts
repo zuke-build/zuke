@@ -39,6 +39,7 @@ import {
   truncatedText,
 } from "../capture.ts";
 import { fileURLToPath } from "node:url";
+import { MASK_OUTPUT_FLAG } from "../cli_spec.ts";
 import { denoExecutable } from "../host.ts";
 import { runtimeFacts } from "../runtime.ts";
 import { absolutePath } from "../path.ts";
@@ -199,12 +200,6 @@ function capturedText(captured: Captured): string {
     DEFAULT_MAX_CAPTURED_BYTES,
   );
 }
-
-/**
- * The run flag that has a spawned build mask its secrets in what its target
- * bodies print (see `../masked_output.ts`).
- */
-const MASK_OUTPUT_FLAG = "--mask-output";
 
 /**
  * Why a build whose Zuke predates {@link MASK_OUTPUT_FLAG} is not spawned, or

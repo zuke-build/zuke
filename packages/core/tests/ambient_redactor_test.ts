@@ -20,3 +20,16 @@ test("RunRedactors masks with every run's redactor, and records none outside", a
   });
   assertEquals(seen.redact("zero one two"), "zero [redacted] [redacted]");
 });
+
+test("RunRedactors masks the environment's credentials after the runs' secrets", async () => {
+  const seen = new RunRedactors({ API_TOKEN: "env-token-value" });
+  await seen.run(() => {
+    // A registered secret that holds the credential is masked whole first.
+    announceSecret("Bearer env-token-value");
+    return Promise.resolve();
+  });
+  assertEquals(
+    seen.redact("Bearer env-token-value, then env-token-value alone"),
+    "[redacted], then [redacted] alone",
+  );
+});

@@ -36,6 +36,13 @@ export interface ReservedCommand {
   readonly detail?: string;
 }
 
+/**
+ * The `--mask-output` run flag: mask secrets in what target bodies print. One
+ * name for the flag's spec entry, its parser and `zuke mcp --registry`, which
+ * passes it to every build it spawns and refuses one that does not list it.
+ */
+export const MASK_OUTPUT_FLAG = "--mask-output";
+
 /** The `graph` command: render the dependency graph. */
 export const GRAPH_COMMAND = "graph";
 
@@ -260,11 +267,11 @@ export const BUILTIN_FLAGS: readonly BuiltinFlag[] = [
       "Plain output: no opening banner and no colour, and informational commands (--version, --help, --list, graph) print exactly what they print into a pipe, so --version is a bare number. A run keeps its target rules and summary table. ZUKE_PLAIN=1 does the same from the environment. It implies --no-banner. Decoration is already dropped on CI and when stdout is not a terminal.",
   },
   {
-    name: "--mask-output",
+    name: MASK_OUTPUT_FLAG,
     section: "output",
     description: "Mask secrets in what target bodies print, too",
     detail:
-      "Mask every secret parameter's value, and every value registered as secret while the run goes on, in what the target bodies print — their commands' output and their console — not only in Zuke's own lines, which are always masked. Output is passed on a whole line at a time. zuke mcp --registry passes it to every build it spawns.",
+      "Mask every secret parameter's value, and every value registered as secret while the run goes on, in what the target bodies print — their commands' output and their console — not only in Zuke's own lines, which are always masked. The value of every environment variable whose name marks it as a credential (GITHUB_TOKEN, DB_PASSWORD) is masked there too. Output is passed on a whole line at a time. zuke mcp --registry passes it to every build it spawns.",
   },
   {
     name: "--no-remote-cache",

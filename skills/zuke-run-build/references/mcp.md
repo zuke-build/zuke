@@ -16,14 +16,16 @@
   `resume_check` and `cancel_run`). A `run:<target>` result is everything the
   run printed, in order — Zuke's lines plus the bodies' own `$` command output
   and `console.log` — redacted and bounded to its newest 8 MiB; none of it
-  reaches the server's stdout, and its commands get no stdin. Only registered
-  secrets (`.secret()` parameters, values registered at run time) are masked;
-  anything else a body prints reaches the caller as printed. A registry run is
-  masked by the spawned build itself (`--mask-output`, line by line as printed);
-  a build registered by a Zuke too old for that flag is refused
-  (`masking_unsupported`) until it is upgraded and registered again. Neither
-  kind masks a process a body starts through `ProcessTasks` with an inherited
-  stream, or a direct `process.stdout` write. Tier access with
+  reaches the server's stdout, and its commands get no stdin. Registered secrets
+  (`.secret()` parameters, values registered at run time) are masked, and so is
+  every credential-named environment variable's value (`GITHUB_TOKEN`,
+  `DB_PASSWORD`; 8+ characters); anything else a body prints (a secret it
+  computed, fetched or read from a file) reaches the caller as printed. A
+  registry run is masked by the spawned build itself (`--mask-output`, line by
+  line as printed); a build registered by a Zuke too old for that flag is
+  refused (`masking_unsupported`) until it is upgraded and registered again.
+  Neither kind masks a process a body starts through `ProcessTasks` with an
+  inherited stream, or a direct `process.stdout` write. Tier access with
   `--allow-run=<globs>` (an allow-list over **invocation** — invoking a target
   runs its dependencies, and the read tools narrow to the allow-listed targets'
   closure), `--protect <globs>` + `ZUKE_OPERATOR_TOKEN` (enforced over a run's

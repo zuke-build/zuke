@@ -20,8 +20,10 @@
  * redacted on the way out with the run's own
  * {@link "../redact.ts".Redactor}, the one every `secret` parameter and every
  * value registered at run time is in, through
- * {@link "../ambient_redactor.ts".RunRedactors}. Only those values are masked:
- * anything else a target prints reaches the caller as it was printed.
+ * {@link "../ambient_redactor.ts".RunRedactors}, which also masks every
+ * credential-named variable of the environment (see `../credential_env.ts`).
+ * Only those values are masked: anything else a target prints — a secret it
+ * computed, fetched or read from a file — reaches the caller as printed.
  *
  * Each stream is decoded on its own and kept a whole line at a time, so a
  * write on one stream never lands inside a line of the other: a secret, or a

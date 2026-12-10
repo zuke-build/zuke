@@ -35,7 +35,9 @@
  *
  * Only the values registered when a line is released are masked in it: unlike
  * the MCP capture, which masks once the run is over, a value registered after
- * it was printed is not, and anything else a body prints is passed on as it was
+ * it was printed is not. The environment's credential-named variables are
+ * masked too (see `./credential_env.ts`), and anything else a body prints is
+ * passed on as it was
  * printed. Internal (not a published entrypoint).
  *
  * @module
