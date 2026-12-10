@@ -4,15 +4,10 @@
 import { test } from "../../../tests/_testing.ts";
 import { assertEquals, assertStringIncludes } from "../../../tests/_assert.ts";
 import { ambientOutput, withAmbientOutput } from "../src/ambient_output.ts";
-import { Build } from "../src/build.ts";
 import { execute } from "../src/executor.ts";
 import { MaskedOutput } from "../src/masked_output.ts";
-import { parameter } from "../src/params.ts";
-import { RuntimeTasks } from "../src/runtime_tasks.ts";
-import { $ } from "../src/shell.ts";
-import { target } from "../src/target.ts";
-import { EVAL } from "../../../tests/_eval.ts";
 import { announceSecret, recorder } from "../../../tests/_fakes.ts";
+import { statusBuild } from "../../../tests/_status_build.ts";
 
 const encoder = new TextEncoder();
 
@@ -25,17 +20,11 @@ function streams() {
 
 const SECRET = "masked-output-secret-0042";
 
-class StatusBuild extends Build {
-  token = parameter("Status API key").secret().from({
-    resolve: () => Promise.resolve(SECRET),
-  });
-  status = target().executes(async () => {
-    await $`${RuntimeTasks.execPath()} ${EVAL} ${"console.log(process.argv.at(-1)); console.error('err', process.argv.at(-1))"} ${
-      this.token.value ?? ""
-    }`;
-    console.log(`console says ${this.token.value}`);
-  });
-}
+/** A status script: it prints its last argument on stdout and on stderr. */
+const STATUS =
+  "console.log(process.argv.at(-1)); console.error('err', process.argv.at(-1))";
+
+const StatusBuild = statusBuild(SECRET, STATUS);
 
 test("MaskedOutput masks a run's command and console output with its own redactor", async () => {
   const to = streams();

@@ -24,7 +24,7 @@ import { silence } from "../_console.ts";
 import { withTemp } from "../_temp.ts";
 import { withEnv } from "../_env.ts";
 import { isRecord } from "../_workflow.ts";
-import { statusBuild, statusBuildSource } from "./_status_build.ts";
+import { statusBuild, statusBuildSource } from "../_status_build.ts";
 import { runCli } from "./_harness.ts";
 
 /** The secret the fixtures resolve, which no masked output may carry. */

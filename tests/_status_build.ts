@@ -17,9 +17,9 @@ import {
   parameter,
   RuntimeTasks,
   target,
-} from "../../packages/core/mod.ts";
-import { $ } from "../../packages/core/src/shell.ts";
-import { EVAL } from "../_eval.ts";
+} from "../packages/core/mod.ts";
+import { $ } from "../packages/core/src/shell.ts";
+import { EVAL } from "./_eval.ts";
 
 /**
  * The status build, in-process: its secret resolves to `secret`, and its
@@ -53,9 +53,9 @@ function moduleUrl(path: string): string {
 export function statusBuildSource(script: string): string {
   return `
 import { Build, parameter, run, RuntimeTasks, target } from ${
-  moduleUrl("../../packages/core/mod.ts")
+  moduleUrl("../packages/core/mod.ts")
 };
-import { $ } from ${moduleUrl("../../packages/core/src/shell.ts")};
+import { $ } from ${moduleUrl("../packages/core/src/shell.ts")};
 
 class StatusBuild extends Build {
   token = parameter("Status API key").secret().env("STATUS_KEY");

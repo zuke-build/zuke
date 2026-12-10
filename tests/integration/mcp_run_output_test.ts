@@ -21,7 +21,7 @@ import type { AwaitedWriter } from "../../packages/core/src/stdio.ts";
 import { RUN_SCRIPT } from "../_eval.ts";
 import { withTemp } from "../_temp.ts";
 import { isRecord } from "../_workflow.ts";
-import { statusBuild, statusBuildSource } from "./_status_build.ts";
+import { statusBuild, statusBuildSource } from "../_status_build.ts";
 
 /** The secret the fixtures resolve, which no result may carry. */
 const SECRET = "s3cr3t-status-key-0042";
