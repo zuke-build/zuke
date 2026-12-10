@@ -746,10 +746,12 @@ reverse order, then the record settles `cancelled`. On a
 whose success the record cannot rule out — anything not recorded `failed` or
 `skipped` — and says so per compensation, because a lost write can hide a deploy
 that really happened. `--actor <name>` attributes the cancellation in the audit
-trail. Cancelling a run another process is executing stops it (a live run aborts
-on its next state write); cancelling an already-finished run is a friendly
-no-op. `Ctrl-C` (or `SIGTERM`) cancels the run in the current process the same
-way — a second `Ctrl-C` forces an immediate exit.
+trail. Cancelling a run another process is executing stops it (a live run
+re-reads its record on a timer, the
+[status poll](./run-context.md#cancellation), and aborts within one interval of
+it, or sooner on its next state write); cancelling an already-finished run is a
+friendly no-op. `Ctrl-C` (or `SIGTERM`) cancels the run in the current process
+the same way — a second `Ctrl-C` forces an immediate exit.
 
 ## Inspecting runs
 

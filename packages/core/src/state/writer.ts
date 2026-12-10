@@ -299,6 +299,56 @@ export class RunStateWriter {
     this.#disowned = true;
   }
 
+  /**
+   * Re-read the run's record, and stop the run if another process has settled
+   * it: a `zuke cancel` that moved it to `cancelling`, or a sweep that settled
+   * it.
+   *
+   * A write discovers that on its own, through the compare-and-swap conflict.
+   * But a body that runs for minutes writes nothing, so without this read the
+   * process would only learn of a cancel when the body had finished. That is
+   * too late for a canary that promotes at its end. The executor calls this on
+   * a timer while the run is live (see `./status_watch.ts`).
+   *
+   * Read-only: the record is not adopted. The writes the stop causes, the walk
+   * settling the targets it never reached, conflict and re-read as any write
+   * does, and that path is the one that latches {@link settledElsewhere}.
+   *
+   * A store that cannot be read says nothing about the run, so it reports
+   * `false` and the next tick tries again.
+   *
+   * @param stopped Aborts once the watch is stopped. A read that completes
+   *   after that is not acted on: the run's targets have all stopped by then,
+   *   and stopping the run would report an ending nothing recorded.
+   * @returns whether the run was found settled elsewhere and stopped.
+   */
+  async checkSettledElsewhere(stopped: AbortSignal): Promise<boolean> {
+    if (this.#disowned || this.#record.status !== "running") return false;
+    const status = await this.#readStoredStatus();
+    // The run may have settled here while the read was in flight: this
+    // process's own terminal write is not somebody else's.
+    if (
+      stopped.aborted || this.#disowned ||
+      this.#record.status !== "running"
+    ) return false;
+    if (status === undefined || !isSettledElsewhere(status)) return false;
+    this.#onExternalCancel?.();
+    return true;
+  }
+
+  /**
+   * The status the store holds for this run, or `undefined` when the record
+   * is gone or the store cannot be read: neither says anything about the run.
+   */
+  async #readStoredStatus(): Promise<RunStatus | undefined> {
+    try {
+      const fresh = await this.#store.getRun(this.#record.id);
+      return fresh?.record.status;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** Record the run's terminal status, unless another process already has. */
   markRunFinished(ok: boolean): Promise<void> {
     return this.#updateVoid((record) => {

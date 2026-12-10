@@ -397,6 +397,30 @@ unwinds every succeeded target's declared `.onCancel(...)` compensation in
 reverse order — see
 [Orchestration](./orchestration.md#cancellation--compensation--oncancel).
 
+**Cleaning up in the body.** A compensation runs only for a target that had
+succeeded. A body that is cancelled part-way, like a canary between its first
+traffic shift and its promote, undoes its own work in its `catch`. By then the
+run's signal has aborted, so a `$` there would be stopped as soon as it started.
+Give cleanup commands a signal of their own:
+
+```ts
+canary = target().executes(async () => {
+  await $`./canary.sh start 10`;
+  try {
+    await $`./canary.sh bake`; // stopped by a cancel, from any process
+  } catch (error) {
+    const cleanup = new AbortController().signal;
+    await $`./canary.sh abort`.signal(cleanup); // runs even though the run is cancelled
+    throw error;
+  }
+  await $`./canary.sh promote`;
+});
+```
+
+A cancel from another process reaches the body within one status poll: the
+process running it re-reads the run's record on a timer, every five seconds by
+default (the `statusPollMs` option of `execute`).
+
 ### Scope of the ambient signal
 
 The ambient signal is scoped to the run's async context (via

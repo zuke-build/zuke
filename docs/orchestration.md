@@ -465,10 +465,12 @@ What a cancellation does:
   that never ran reads `undefined`. `ctx.plan()` is the whole run's plan, so a
   compensation appears in it exactly when it is also a target in the graph.
 - **A live run stops.** Cancelling a run another process is executing flips it
-  to `cancelling`; the owner observes that on its next state write and aborts —
-  its in-flight `$` commands get SIGTERM through the ambient signal, releasing
-  the locks they held. (A body that ignores its `ctx.signal` runs to completion,
-  so pass `ctx.signal` to long shell commands.)
+  to `cancelling`; the owner notices within one
+  [status poll](./run-context.md#cancellation) of its own record (sooner if it
+  writes state first), and aborts — its in-flight `$` commands get SIGTERM
+  through the ambient signal, releasing the locks they held. (A body that
+  ignores its `ctx.signal` runs to completion, so pass `ctx.signal` to long
+  shell commands.)
 - **Cleanup is maximal.** A compensation that throws is recorded but does
   **not** stop the walk — every other compensation still runs. The failures are
   reported and land in the run's audit trail.
@@ -508,13 +510,13 @@ its inner items' `.onCancel()` run, matched by the same nested
 
 > **In-flight items and out-of-process cancel.** An out-of-process `zuke cancel`
 > compensates an item that was still **running** from the run record's snapshot.
-> The owning process aborts a live body only when it next writes state (a
-> `ctx.state.set(...)` checkpoint, or a `.lock()` heartbeat), so a body doing
-> one long uninterrupted command may keep running while its compensation begins
-> — the two can briefly overlap. Have item bodies **checkpoint via
-> `ctx.state.set(...)`** (or hold a `.lock()`) so a cancel propagates promptly
-> and closes that window; an in-process cancel (Ctrl-C) has no such window,
-> since bodies are aborted and settled before the walk runs.
+> The owning process re-reads its record on the
+> [status poll](./run-context.md#cancellation), so a live body's `$` commands
+> are aborted within one interval of the cancel, and its compensation can
+> overlap the body's tail for up to that long. A `ctx.state.set(...)` checkpoint
+> notices the cancel at once and narrows the window further; an in-process
+> cancel (Ctrl-C) has no window at all, since bodies are aborted and settled
+> before the walk runs.
 
 ### A failure that rolls back — `.onFailure()`
 

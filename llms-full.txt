@@ -4221,6 +4221,12 @@ interface ExecuteOptions
     `running`; carries the existing record, its store version, and the targets
     already succeeded (which are not re-run). Not for direct use — call
     `resumeRun`.
+  statusPollMs?: number
+    How often a run with durable state re-reads its own record, in
+    milliseconds, to notice that another process cancelled or settled it.
+    Defaults to five seconds. A body that writes nothing for minutes still
+    stops within this interval of a `zuke cancel` elsewhere: the run's signal
+    aborts, which ends its `$` commands. Must be a positive whole number.
 
 interface ExtractOptions
   Options common to {@link extractTarGzip}, {@link extractTarXz} and {@link extractZip}.
