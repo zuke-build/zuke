@@ -25,11 +25,10 @@ const SLEEP = "setTimeout(() => {}, 120000)";
  * `grandchild`. The child holds the output pipe for as long as it runs.
  */
 export function startingChild(child: string, then: string): string {
+  const argv = JSON.stringify([EVAL, child]);
   return `
     const { spawn } = await import("node:child_process");
-    const grandchild = spawn(process.execPath, ${
-    JSON.stringify([EVAL, child])
-  }, {
+    const grandchild = spawn(process.execPath, ${argv}, {
       stdio: ["ignore", "inherit", "inherit"],
     });
     ${then}`;
