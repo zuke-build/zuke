@@ -417,8 +417,10 @@ canary = target().executes(async () => {
 });
 ```
 
-A cancel from another process reaches the body within five seconds: the process
-running it re-reads the run's record on a timer (`statusPollMs`).
+A cancel from another process reaches the body within one status poll: the
+process running it re-reads the run's record on a timer, every five seconds by
+default (the `statusPollMs` option of `execute`). The other pages that mention
+the poll link here, so this is the one place that states the interval.
 
 ### Scope of the ambient signal
 

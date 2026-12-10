@@ -370,7 +370,8 @@ class CD extends Build {
   compensation is in it only when it is also a graph target.
 - Cancel with `zuke cancel <id>`, `Ctrl-C`/`SIGTERM`, or the MCP `cancel_run`
   tool (all run the same walk). A live run another process executes re-reads its
-  record every five seconds, so it aborts within that.
+  record every `statusPollMs` (an `execute` option; its default is in its
+  JSDoc), so it aborts within one interval.
 - A compensation that throws is recorded but does **not** stop the walk (cleanup
   is maximal). Cancelling a finished run is a friendly no-op.
 - A failed target can route here too: `.onFailure(() => "cancel-run")` makes its

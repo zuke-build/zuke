@@ -324,23 +324,29 @@ export class RunStateWriter {
    */
   async checkSettledElsewhere(stopped?: AbortSignal): Promise<boolean> {
     if (this.#disowned || this.#record.status !== "running") return false;
-    let fresh;
-    try {
-      fresh = await this.#store.getRun(this.#record.id);
-    } catch {
-      return false;
-    }
+    const status = await this.#readStoredStatus();
     // The run may have settled here while the read was in flight: this
     // process's own terminal write is not somebody else's.
     if (
       stopped?.aborted === true || this.#disowned ||
       this.#record.status !== "running"
     ) return false;
-    if (fresh === null || !isSettledElsewhere(fresh.record.status)) {
-      return false;
-    }
+    if (status === undefined || !isSettledElsewhere(status)) return false;
     this.#onExternalCancel?.();
     return true;
+  }
+
+  /**
+   * The status the store holds for this run, or `undefined` when the record
+   * is gone or the store cannot be read: neither says anything about the run.
+   */
+  async #readStoredStatus(): Promise<RunStatus | undefined> {
+    try {
+      const fresh = await this.#store.getRun(this.#record.id);
+      return fresh?.record.status;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Record the run's terminal status, unless another process already has. */
