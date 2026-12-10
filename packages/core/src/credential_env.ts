@@ -3,13 +3,16 @@
 
 /**
  * The credentials in a process's environment, as a {@link Redactor} — for the
- * output a run hands an MCP client, which a target body can fill with a secret
- * it never registered.
+ * output of a target body that the run masks on its way out, which the body can
+ * fill with a secret it never registered. Every consumer of
+ * {@link "./ambient_redactor.ts".RunRedactors} applies it: the MCP run capture
+ * (`./mcp/run_output.ts`) and `--mask-output` (`./masked_output.ts`), whether
+ * that output goes to an MCP client or to a CI log.
  *
  * A run masks the values it knows are secret: every `secret` parameter, and
  * every value registered while it runs. A body that reads a token straight
  * from the environment and prints it registered nothing, so that value would
- * reach the client as it was printed. The environment is where such a secret
+ * pass on as it was printed. The environment is where such a secret
  * usually comes from, and a variable's name says whether it holds one
  * (`GITHUB_TOKEN`, `NPM_AUTH_TOKEN`, `AWS_SECRET_ACCESS_KEY`, `DB_PASSWORD`;
  * see `./credential_name.ts`). Each such value is registered, so the capture

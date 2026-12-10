@@ -51,6 +51,7 @@ import {
   writeAll,
 } from "./ambient_output.ts";
 import { RunRedactors } from "./ambient_redactor.ts";
+import type { Environment } from "./credential_env.ts";
 import { DEFAULT_MAX_CAPTURED_BYTES } from "./capture.ts";
 import { detectCiHost } from "./host.ts";
 import {
@@ -69,7 +70,7 @@ const ADD_MASK_DIRECTIVE = "::add-mask::";
 export class MaskedOutput {
   readonly #to: OutputSink;
   /** The run's redactors, announced by `execute` as each run starts. */
-  readonly #redactors = new RunRedactors();
+  readonly #redactors: RunRedactors;
   /** Each stream, decoded on its own and released a whole line at a time. */
   readonly #lines: Record<Stream, WholeLines>;
   /** Whether the output is a GitHub Actions runner's log (see {@link #mask}). */
@@ -83,12 +84,16 @@ export class MaskedOutput {
    * @param runner Whether the output is a GitHub Actions runner's log, which
    *   is so when the run is on Actions: there each `::add-mask::` line is
    *   passed on as printed, for the runner to learn the value it masks.
+   * @param env The environment whose credentials are masked too (see
+   *   `./credential_env.ts`); the process's own by default.
    */
   constructor(
     to: OutputSink = ambientOutput(),
     maxLineChars: number = DEFAULT_MAX_CAPTURED_BYTES,
     runner: boolean = detectCiHost() === "github",
+    env?: Environment,
   ) {
+    this.#redactors = new RunRedactors(env);
     this.#to = to;
     this.#runner = runner;
     this.#lines = wholeLinesPerStream(maxLineChars, (text) => this.#mask(text));

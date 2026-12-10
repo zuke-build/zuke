@@ -50,6 +50,7 @@ import {
   writeAll,
 } from "../ambient_output.ts";
 import { RunRedactors } from "../ambient_redactor.ts";
+import type { Environment } from "../credential_env.ts";
 import {
   DEFAULT_MAX_CAPTURED_BYTES,
   TailBuffer,
@@ -71,7 +72,7 @@ export class RunOutput {
   readonly #maxBytes: number;
   readonly #log: ByteWriter;
   /** The run's redactors, announced by `execute` as each run starts. */
-  readonly #redactors = new RunRedactors();
+  readonly #redactors: RunRedactors;
   /** What the run printed so far; `undefined` once {@link finish} sealed it. */
   #tail: TailBuffer | undefined;
   /** Each stream, decoded on its own and released a whole line at a time. */
@@ -80,11 +81,15 @@ export class RunOutput {
   /**
    * @param maxBytes The most bytes kept; older output is dropped first.
    * @param log Where output goes once sealed: the server's log, stderr.
+   * @param env The environment whose credentials are masked too (see
+   *   `../credential_env.ts`); the process's own by default.
    */
   constructor(
     maxBytes: number = DEFAULT_MAX_CAPTURED_BYTES,
     log: ByteWriter = processOutput().stderr,
+    env?: Environment,
   ) {
+    this.#redactors = new RunRedactors(env);
     this.#maxBytes = maxBytes;
     this.#log = log;
     this.#tail = new TailBuffer(maxBytes);
@@ -95,8 +100,8 @@ export class RunOutput {
    * A capture sealed from the start: everything written to it goes to the log,
    * redacted. For a tool that runs target code but returns no output of it.
    */
-  static toLog(log?: ByteWriter): RunOutput {
-    const output = new RunOutput(DEFAULT_MAX_CAPTURED_BYTES, log);
+  static toLog(log?: ByteWriter, env?: Environment): RunOutput {
+    const output = new RunOutput(DEFAULT_MAX_CAPTURED_BYTES, log, env);
     output.finish();
     return output;
   }
