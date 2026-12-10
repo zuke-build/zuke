@@ -5,10 +5,10 @@ import { test } from "../../../tests/_testing.ts";
 import { assertEquals, assertThrows } from "../../../tests/_assert.ts";
 import {
   batchCommandLine,
-  commandPrompt,
   invocation,
   isBatchFile,
   resolvedBatchFile,
+  systemProgram,
 } from "../src/process_batch.ts";
 
 const SCRIPT = "C:\\tools\\nx.cmd";
@@ -106,6 +106,22 @@ test("what cannot be made safe is refused", () => {
   for (const script of ['C:\\a"b.cmd', "C:\\dir\\", "C:\\a\nb.cmd"]) {
     assertThrows(() => batchCommandLine(script, []));
   }
+});
+
+/** `cmd.exe`, as a batch file is run with. */
+const commandPrompt = (env: Readonly<Record<string, string | undefined>>) =>
+  systemProgram(env, "cmd.exe", "run a batch file");
+
+test("a system program is named by its full path under the system directory", () => {
+  assertEquals(
+    systemProgram({ SystemRoot: "C:\\Windows" }, "taskkill.exe", "end a tree"),
+    "C:\\Windows\\System32\\taskkill.exe",
+  );
+  assertThrows(
+    () => systemProgram({}, "taskkill.exe", "end a tree"),
+    Error,
+    "Refusing to end a tree: the SystemRoot variable does not name a directory by its full path, so taskkill.exe cannot be named by its own.",
+  );
 });
 
 test("cmd.exe is named by its full path under the system directory", () => {

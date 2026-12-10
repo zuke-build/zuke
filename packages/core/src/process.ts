@@ -12,6 +12,7 @@
 
 import { ON_DENO } from "./runtime.ts";
 import { spawnOnNode } from "./process_node.ts";
+import { systemProgram } from "./process_batch.ts";
 import { stopOnAbort, TreeChild, treeStop } from "./process_tree.ts";
 import { terminateProcess } from "./terminate.ts";
 import process from "node:process";
@@ -111,7 +112,12 @@ function canSignalGroups(): boolean {
 
 /** End the process `pid` and everything under it with `taskkill`. */
 async function endTree(pid: number): Promise<boolean> {
-  const ended = await runProcess("taskkill", {
+  const taskkill = systemProgram(
+    process.env,
+    "taskkill.exe",
+    "end a command's process tree",
+  );
+  const ended = await runProcess(taskkill, {
     args: ["/PID", String(pid), "/T", "/F"],
     stdin: "null",
     stdout: "null",

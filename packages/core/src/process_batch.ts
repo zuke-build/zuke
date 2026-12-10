@@ -233,23 +233,30 @@ export function batchCommandLine(script: string, args: string[]): string {
 }
 
 /**
- * `cmd.exe` by its full path, from the system directory `env` names.
+ * A Windows system program, such as `cmd.exe` or `taskkill.exe`, by its full
+ * path, from the system directory `env` names. Never by name: Node's search
+ * for a name tries the working directory first, where anything may lie.
  *
+ * @param env The environment that names the system directory.
+ * @param program The program's file name, under `System32`.
+ * @param purpose What it is run for, to say what is refused.
  * @throws {Error} when `env` names no system directory, or one that is not a
- * full path on a drive: `cmd.exe` is never found by name, or relative to
+ * full path on a drive: the program is never found by name, or relative to
  * anything.
  */
-export function commandPrompt(
+export function systemProgram(
   env: Readonly<Record<string, string | undefined>>,
+  program: string,
+  purpose: string,
 ): string {
   const root = variable(env, "SYSTEMROOT");
   if (root === undefined || !/^[A-Za-z]:\\[^"%]*$/.test(root)) {
     throw new Error(
-      "Refusing to run a batch file: the SystemRoot variable does not name " +
-        "a directory by its full path, so cmd.exe cannot be named by its own.",
+      `Refusing to ${purpose}: the SystemRoot variable does not name ` +
+        `a directory by its full path, so ${program} cannot be named by its own.`,
     );
   }
-  return `${root.replace(/\\+$/, "")}\\System32\\cmd.exe`;
+  return `${root.replace(/\\+$/, "")}\\System32\\${program}`;
 }
 
 /** What {@link invocation} asks of the machine it runs on. */
@@ -315,7 +322,7 @@ export function invocation(
     }
   }
   return {
-    file: commandPrompt(parent),
+    file: systemProgram(parent, "cmd.exe", "run a batch file"),
     args: [...PROMPT_OPTIONS, batchCommandLine(script, args)],
     verbatim: true,
   };
