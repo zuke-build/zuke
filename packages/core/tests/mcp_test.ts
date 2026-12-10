@@ -7,6 +7,7 @@ import { assertEquals, assertStringIncludes } from "../../../tests/_assert.ts";
 import { Build, parameter, RuntimeTasks, target } from "../mod.ts";
 import { $, type SpawnedProcess } from "../src/shell.ts";
 import { EVAL } from "../../../tests/_eval.ts";
+import { recorder } from "../../../tests/_fakes.ts";
 import {
   type JsonRpcResponse,
   METHOD_NOT_FOUND,
@@ -624,14 +625,7 @@ test("a service a run leaves behind writes to the server's log, not the result",
           .spawn();
     });
   }
-  const decoder = new TextDecoder();
-  const logged: string[] = [];
-  const log = {
-    writeSync(p: Uint8Array): number {
-      logged.push(decoder.decode(p));
-      return p.length;
-    },
-  };
+  const log = recorder();
   const server = new McpServer(new Leaves(), { allowRun: true, log });
   const out = callText(resultOf(
     await server.handleMessage(req("tools/call", { name: "run:serve" })),
@@ -639,5 +633,5 @@ test("a service a run leaves behind writes to the server's log, not the result",
   assertEquals(out.isError, false);
   assertEquals(out.text.includes("service late"), false);
   await service?.status;
-  assertStringIncludes(logged.join(""), "service late");
+  assertStringIncludes(log.text(), "service late");
 });

@@ -11,24 +11,12 @@ import {
 } from "../src/ambient_output.ts";
 import { RuntimeTasks } from "../src/runtime_tasks.ts";
 import { EVAL } from "../../../tests/_eval.ts";
+import { recorder } from "../../../tests/_fakes.ts";
 import { bufferReporter } from "../src/reporter.ts";
 import { $ } from "../src/shell.ts";
 
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
-
-/** A writer that records what it was given, at most `max` bytes per call. */
-function recorder(max = Infinity): ByteWriter & { text: () => string } {
-  const chunks: string[] = [];
-  return {
-    writeSync: (p) => {
-      const n = Math.min(p.length, max);
-      chunks.push(decoder.decode(p.subarray(0, n)));
-      return n;
-    },
-    text: () => chunks.join(""),
-  };
-}
 
 test({
   name: "ambientOutput: defaults to the process's own stdout and stderr",

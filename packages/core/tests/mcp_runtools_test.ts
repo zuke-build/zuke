@@ -25,7 +25,7 @@ import { acquireLease, RUN_LEASE_PREFIX } from "../src/state/run_lease.ts";
 import { LockConflictError } from "../src/state/lock.ts";
 import type { StateStore } from "../src/state/store.ts";
 import type { RunRecord } from "../src/state/types.ts";
-import { runRecord } from "../../../tests/_fakes.ts";
+import { recorder, runRecord } from "../../../tests/_fakes.ts";
 import { withTempStore as withStore } from "../../../tests/_store.ts";
 
 /** A JSON-RPC request with id 1. */
@@ -202,18 +202,12 @@ test("show_run returns the full record; a missing runId is a structured error", 
 test("signal_run delivers the payload and resumes the run to completion", async () => {
   await withStore(async (store) => {
     const { build, root, seen } = makePipeline();
-    const decoder = new TextDecoder();
-    const logged: string[] = [];
+    const log = recorder();
     const server = new McpServer(build, {
       allowRun: true,
       stateStore: store,
       actor: "op",
-      log: {
-        writeSync(p: Uint8Array): number {
-          logged.push(decoder.decode(p));
-          return p.length;
-        },
-      },
+      log,
     });
     const runId = await suspend(build, root, store);
 
@@ -235,7 +229,7 @@ test("signal_run delivers the payload and resumes the run to completion", async 
     assertEquals(loaded?.record.status, "succeeded");
     // The resumed body's output went to the server's log, not the result.
     assertEquals(result.text.includes("promoting"), false);
-    assertEquals(logged.join("").includes("promoting"), true);
+    assertEquals(log.text().includes("promoting"), true);
   });
 });
 
