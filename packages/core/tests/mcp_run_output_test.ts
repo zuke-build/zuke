@@ -15,6 +15,7 @@ import { RuntimeTasks } from "../src/runtime_tasks.ts";
 import { $ } from "../src/shell.ts";
 import { EVAL } from "../../../tests/_eval.ts";
 import { recorder } from "../../../tests/_fakes.ts";
+import { until } from "../../../tests/_until.ts";
 
 const encoder = new TextEncoder();
 
@@ -208,13 +209,7 @@ test("RunOutput sends a service the run leaves behind to the log, never the resu
   const text = output.finish();
   assertEquals(text.includes("service late"), false);
   await service.status;
-  const deadline = Date.now() + 5000;
-  while (!log.text().includes("service late")) {
-    if (Date.now() > deadline) {
-      throw new Error("the late line never reached the log");
-    }
-    await new Promise((r) => setTimeout(r, 10));
-  }
+  await until("the late line", () => log.text().includes("service late"));
   assertStringIncludes(log.text(), "service late\n");
 });
 

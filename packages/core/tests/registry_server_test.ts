@@ -39,6 +39,7 @@ import {
   DEFAULT_MAX_CAPTURED_BYTES,
   truncationNotice,
 } from "../src/capture.ts";
+import { until } from "../../../tests/_until.ts";
 
 // ---- fakes ------------------------------------------------------------------
 
@@ -1217,13 +1218,6 @@ function gatedRunner(): {
   return { runner, active: () => active, release: () => open() };
 }
 
-/** Wait until `predicate` holds (bounded), so we observe in-flight spawns. */
-async function until(predicate: () => boolean): Promise<void> {
-  for (let i = 0; i < 1000 && !predicate(); i++) {
-    await new Promise((r) => setTimeout(r, 1));
-  }
-}
-
 test("the concurrency cap refuses a spawn past the limit, immediately", async () => {
   const registry = new FakeRegistry();
   registry.add(descriptor("Api", ["deploy"]));
@@ -1241,7 +1235,7 @@ test("the concurrency cap refuses a spawn past the limit, immediately", async ()
   const r2 = server.handleMessage(
     req("tools/call", { name: "run:Api:deploy" }),
   );
-  await until(() => active() === 2);
+  await until("two spawns in flight", () => active() === 2);
 
   // A third is refused at once with the structured busy error (not queued).
   const third = callText(
@@ -1293,7 +1287,7 @@ test("registry HTTP serving does not head-of-line-block a read behind a run", as
       method: "tools/call",
       params: { name: "run:Api:deploy", arguments: {} },
     });
-    await until(() => active() === 1);
+    await until("one spawn in flight", () => active() === 1);
 
     // A read returns while the run is still blocked — proving no serialization.
     const list = await post({

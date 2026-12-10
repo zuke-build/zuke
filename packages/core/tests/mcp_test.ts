@@ -8,6 +8,7 @@ import { Build, parameter, RuntimeTasks, target } from "../mod.ts";
 import { $, type SpawnedProcess } from "../src/shell.ts";
 import { EVAL } from "../../../tests/_eval.ts";
 import { recorder } from "../../../tests/_fakes.ts";
+import { until } from "../../../tests/_until.ts";
 import {
   type JsonRpcResponse,
   METHOD_NOT_FOUND,
@@ -633,5 +634,5 @@ test("a service a run leaves behind writes to the server's log, not the result",
   assertEquals(out.isError, false);
   assertEquals(out.text.includes("service late"), false);
   await service?.status;
-  assertStringIncludes(log.text(), "service late");
+  await until("the late line", () => log.text().includes("service late"));
 });

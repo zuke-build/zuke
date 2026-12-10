@@ -12,6 +12,7 @@ import {
 import { RuntimeTasks } from "../src/runtime_tasks.ts";
 import { EVAL } from "../../../tests/_eval.ts";
 import { recorder } from "../../../tests/_fakes.ts";
+import { until } from "../../../tests/_until.ts";
 import { bufferReporter } from "../src/reporter.ts";
 import { $ } from "../src/shell.ts";
 
@@ -101,14 +102,6 @@ test("bufferReporter: writes after a flush pass straight through", () => {
   assertEquals(lines, ["late line"]);
 });
 
-/** Poll until `done()` holds, so a test can wait on a pump nobody awaits. */
-async function until(done: () => boolean, ms = 5000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!done() && Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
-
 test("withAmbientOutput: console output inside the scope goes to the sink", async () => {
   const origLog = console.log;
   const origError = console.error;
@@ -174,7 +167,10 @@ test("withAmbientOutput: a spawned process's output goes to the sink", async () 
       Promise.resolve($`${RuntimeTasks.execPath()} ${EVAL} ${code}`.spawn()),
   );
   assertEquals((await proc.status).code, 0);
-  await until(() => stdout.text() !== "" && stderr.text() !== "");
+  await until(
+    "both streams to be forwarded",
+    () => stdout.text() !== "" && stderr.text() !== "",
+  );
   assertEquals(stdout.text(), "svc-out\n");
   assertEquals(stderr.text(), "svc-err\n");
 });
@@ -241,6 +237,9 @@ test("withAmbientOutput: a sink that detaches stdin gives commands and services 
     },
   );
   assertEquals((await service.status).code, 0);
-  await until(() => stdout.text().split("\n").length > 2);
+  await until(
+    "the service's lines",
+    () => stdout.text().split("\n").length > 2,
+  );
   assertEquals(stdout.text(), "command read 0\nread 0\n");
 });
