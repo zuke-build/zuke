@@ -92,46 +92,99 @@ export async function captureStream(
   maxBytes: number,
 ): Promise<Captured> {
   const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  let truncated = false;
+  const tail = new TailBuffer(maxBytes);
   try {
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
       if (sink) sink.writeSync(value);
-      chunks.push(value);
-      total += value.length;
-      // Trim from the front until the retained bytes fit the cap: whole chunks
-      // first, then a partial slice of the oldest survivor.
-      while (total > maxBytes) {
-        const oldest = chunks[0];
-        if (total - oldest.length >= maxBytes) {
-          chunks.shift();
-          total -= oldest.length;
-        } else {
-          const drop = total - maxBytes;
-          chunks[0] = oldest.subarray(drop);
-          total -= drop;
-        }
-        truncated = true;
-      }
+      tail.push(value);
     }
   } finally {
     reader.releaseLock();
   }
-  return { text: decodeChunks(chunks, total), truncated };
+  return { text: tail.text(), truncated: tail.truncated };
 }
 
-/** Concatenate `total` bytes of `chunks` into one buffer and decode as UTF-8. */
-function decodeChunks(chunks: Uint8Array[], total: number): string {
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    merged.set(c, offset);
-    offset += c.length;
+/**
+ * The newest bytes of a stream, up to a cap: what {@link captureStream} keeps,
+ * for a caller that receives the bytes as writes rather than as a stream.
+ *
+ * The bytes live in one ring buffer that grows to the cap and then wraps, so a
+ * push past the cap drops the oldest bytes in time proportional to the push,
+ * and memory stays at the cap however the output arrives — a million one-byte
+ * writes cost no more than one large one, where a list of chunks would hold an
+ * object per write and shift it out of the front of an ever-longer array.
+ */
+export class TailBuffer {
+  readonly #maxBytes: number;
+  #buffer = new Uint8Array(0);
+  /** Where the oldest retained byte is in {@link #buffer}. */
+  #start = 0;
+  /** How many bytes are retained. */
+  #length = 0;
+  #truncated = false;
+
+  /** Keep at most `maxBytes` bytes. */
+  constructor(maxBytes: number) {
+    this.#maxBytes = maxBytes;
   }
-  return new TextDecoder().decode(merged);
+
+  /** Whether the cap was reached and leading bytes were discarded. */
+  get truncated(): boolean {
+    return this.#truncated;
+  }
+
+  /** Append `chunk`, dropping the oldest bytes past the cap. */
+  push(chunk: Uint8Array): void {
+    // Only the newest `maxBytes` of the chunk can survive it.
+    const kept = chunk.length > this.#maxBytes
+      ? chunk.subarray(chunk.length - this.#maxBytes)
+      : chunk;
+    if (kept.length < chunk.length) this.#truncated = true;
+    // An empty write, or a cap of 0 (a pump that only forwards), keeps nothing.
+    if (kept.length === 0) return;
+    const needed = this.#length + kept.length;
+    if (needed > this.#buffer.length && this.#buffer.length < this.#maxBytes) {
+      this.#grow(
+        Math.min(this.#maxBytes, Math.max(needed, this.#buffer.length * 2)),
+      );
+    }
+    const overflow = needed - this.#maxBytes;
+    if (overflow > 0) {
+      this.#start = (this.#start + overflow) % this.#buffer.length;
+      this.#length -= overflow;
+      this.#truncated = true;
+    }
+    const capacity = this.#buffer.length;
+    const end = (this.#start + this.#length) % capacity;
+    const first = Math.min(kept.length, capacity - end);
+    this.#buffer.set(kept.subarray(0, first), end);
+    this.#buffer.set(kept.subarray(first), 0);
+    this.#length += kept.length;
+  }
+
+  /** The retained bytes, decoded as UTF-8. */
+  text(): string {
+    return new TextDecoder().decode(this.#linear());
+  }
+
+  /** The retained bytes in order, in a buffer of their own length. */
+  #linear(): Uint8Array {
+    const out = new Uint8Array(this.#length);
+    const first = Math.min(this.#length, this.#buffer.length - this.#start);
+    out.set(this.#buffer.subarray(this.#start, this.#start + first));
+    out.set(this.#buffer.subarray(0, this.#length - first), first);
+    return out;
+  }
+
+  /** Move the retained bytes, in order, into a buffer of `capacity` bytes. */
+  #grow(capacity: number): void {
+    const grown = new Uint8Array(capacity);
+    grown.set(this.#linear());
+    this.#buffer = grown;
+    this.#start = 0;
+  }
 }
 
 /** A destination for a stream's bytes, such as an open file. */

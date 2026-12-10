@@ -35,6 +35,10 @@ import type {
 import { FileSystemStateStore } from "../src/state/fs_store.ts";
 import { FakeStateHost } from "../../../tests/_fakes.ts";
 import { EVAL } from "../../../tests/_eval.ts";
+import {
+  DEFAULT_MAX_CAPTURED_BYTES,
+  truncationNotice,
+} from "../src/capture.ts";
 
 // ---- fakes ------------------------------------------------------------------
 
@@ -702,6 +706,42 @@ test("defaultRegistryRunner spawns a real process and captures its output", asyn
   );
   assertEquals(result.code, 0);
   assertStringIncludes(result.stdout, "spawned-ok");
+});
+
+test("defaultRegistryRunner keeps a bounded tail of a runaway child's output", async () => {
+  // Nine 1 MiB writes, past the 8 MiB cap, then a last line.
+  const script = "const mib = 'x'.repeat(1024 * 1024);" +
+    "for (let i = 0; i < 9; i++) process.stdout.write(mib);" +
+    "process.stdout.write('\\nthe end\\n'); process.stderr.write('small');";
+  const result = await defaultRegistryRunner(
+    [RuntimeTasks.execPath(), EVAL, script],
+    RuntimeTasks.cwd(),
+  );
+  assertEquals(result.code, 0);
+  assertEquals(
+    result.stdout.startsWith(truncationNotice(DEFAULT_MAX_CAPTURED_BYTES)),
+    true,
+  );
+  assertEquals(result.stdout.endsWith("the end\n"), true);
+  assertEquals(
+    result.stdout.length <= DEFAULT_MAX_CAPTURED_BYTES + 64,
+    true,
+  );
+  // An untruncated stream carries no notice.
+  assertEquals(result.stderr, "small");
+});
+
+test("defaultRegistryRunner gives the child no stdin, which is the protocol channel", async () => {
+  const result = await defaultRegistryRunner(
+    [
+      RuntimeTasks.execPath(),
+      EVAL,
+      "let n = 0; process.stdin.on('data', (c) => n += c.length);" +
+      "process.stdin.on('end', () => console.log('stdin bytes', n));",
+    ],
+    RuntimeTasks.cwd(),
+  );
+  assertStringIncludes(result.stdout, "stdin bytes 0");
 });
 
 test("defaultRegistryRunner strips server secrets from the spawned env", async () => {

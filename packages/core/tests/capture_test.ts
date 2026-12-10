@@ -7,6 +7,7 @@ import {
   captureStream,
   DEFAULT_MAX_CAPTURED_BYTES,
   formatByteCap,
+  TailBuffer,
   truncationNotice,
 } from "../src/capture.ts";
 
@@ -78,4 +79,62 @@ test("truncationNotice names the cap that applied", () => {
     truncationNotice(4096),
     "[output truncated to last 4 KiB]",
   );
+});
+
+test("TailBuffer keeps every pushed byte under the cap", () => {
+  const tail = new TailBuffer(16);
+  tail.push(encoder.encode("abc"));
+  tail.push(encoder.encode("def"));
+  assertEquals(tail.text(), "abcdef");
+  assertEquals(tail.truncated, false);
+});
+
+test("TailBuffer drops whole chunks, then a slice, from the front", () => {
+  const tail = new TailBuffer(5);
+  tail.push(encoder.encode("abc"));
+  tail.push(encoder.encode("123"));
+  tail.push(encoder.encode("45"));
+  // "123" trims one byte off "abc"; "45" then drops what is left of it whole.
+  assertEquals(tail.text(), "12345");
+  assertEquals(tail.truncated, true);
+});
+
+test("TailBuffer matches a naive tail over writes of every size, wrapping", () => {
+  // Deterministic sizes: tiny writes, ones that straddle the wrap point, and
+  // one larger than the cap on its own.
+  const sizes = [1, 2, 3, 7, 0, 1, 13, 5, 40, 2, 1, 9, 17, 3, 3, 3, 64, 1];
+  const tail = new TailBuffer(32);
+  let all = "";
+  let next = 0;
+  for (const size of sizes) {
+    let piece = "";
+    for (let i = 0; i < size; i++) {
+      piece += String.fromCharCode(97 + (next++ % 26));
+    }
+    all += piece;
+    tail.push(encoder.encode(piece));
+    assertEquals(tail.text(), all.slice(-32));
+  }
+  assertEquals(tail.truncated, true);
+});
+
+test("TailBuffer flags a single chunk larger than the cap as truncated", () => {
+  const tail = new TailBuffer(4);
+  tail.push(encoder.encode("ab1234"));
+  assertEquals(tail.text(), "1234");
+  assertEquals(tail.truncated, true);
+});
+
+test("TailBuffer ignores an empty chunk", () => {
+  const tail = new TailBuffer(4);
+  tail.push(new Uint8Array(0));
+  assertEquals(tail.text(), "");
+  assertEquals(tail.truncated, false);
+});
+
+test("TailBuffer with a cap of 0 keeps nothing and says so", () => {
+  const tail = new TailBuffer(0);
+  tail.push(encoder.encode("forwarded only"));
+  assertEquals(tail.text(), "");
+  assertEquals(tail.truncated, true);
 });

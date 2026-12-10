@@ -503,3 +503,33 @@ test("show_run masks run-held lock tokens", async () => {
     assertEquals(JSON.parse(shown.text).locks[0].key, "k");
   });
 });
+
+test("signal_run keeps the resumed body's output off the console", async () => {
+  await withStore(async (store) => {
+    class Pipeline extends Build {
+      gate = target().waitsFor((s) => s.on(externalSignal("approved")));
+      promote = target().dependsOn(this.gate).executes(() => {
+        console.log("resumed body output");
+      });
+    }
+    const build = new Pipeline();
+    discoverTargets(build);
+    const server = new McpServer(build, { allowRun: true, stateStore: store });
+    const runId = await suspend(build, build.promote, store);
+    const printed: string[] = [];
+    const original = console.log;
+    console.log = (...data: unknown[]) => void printed.push(data.join(" "));
+    try {
+      const result = await call(server, "signal_run", {
+        runId,
+        signal: "approved",
+      });
+      assertEquals(JSON.parse(result.text).ok, true);
+    } finally {
+      console.log = original;
+    }
+    // Over stdio the console is the protocol channel: the body's line went to
+    // the server's log instead.
+    assertEquals(printed.includes("resumed body output"), false);
+  });
+});

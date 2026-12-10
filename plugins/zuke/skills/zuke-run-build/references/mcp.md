@@ -13,7 +13,10 @@
   non-loopback bind needs a `ZUKE_MCP_TOKEN` bearer token **or** an
   `mcpAuth()`/`mcpIdentity()` authenticator, else the server exits 1). With a
   state store it also exposes `list_runs`/`show_run` (+ `signal_run`,
-  `resume_check` and `cancel_run`). Tier access with `--allow-run=<globs>` (an
+  `resume_check` and `cancel_run`). A `run:<target>` result is everything the
+  run printed, in order — Zuke's lines plus the bodies' own `$` command output
+  and `console.log` — redacted and bounded to its newest 8 MiB; none of it
+  reaches the server's stdout. Tier access with `--allow-run=<globs>` (an
   allow-list over **invocation** — invoking a target runs its dependencies, and
   the read tools narrow to the allow-listed targets' closure), `--protect
   <globs>` + `ZUKE_OPERATOR_TOKEN` (enforced over a run's **whole plan**, so a

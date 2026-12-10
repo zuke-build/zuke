@@ -52,3 +52,35 @@ export function redactLine(line: string): string {
   const redactor = ambientRedactor();
   return redactor === undefined ? line : redactor.redact(line);
 }
+
+/**
+ * Where {@link announceRunRedactor} records the redactor of each run started
+ * inside {@link withRunRedactors}.
+ */
+const observers = new AsyncLocalStorage<Redactor[]>();
+
+/**
+ * Run `fn` and collect the redactor of every run {@link "./executor.ts".execute}
+ * starts inside it, into `into`, returning `fn`'s result.
+ *
+ * A caller that captures a run's raw output — the bytes a target body's `$`
+ * commands and console write, which never pass through the reporter — masks it
+ * with these afterwards, so the same secrets the reporter masks, including a
+ * value registered at run time, are masked there too. The run's own redactor is
+ * created inside `execute` and seeded there, so this is the only way to reach
+ * it without widening `execute`'s public options.
+ */
+export function withRunRedactors<T>(
+  into: Redactor[],
+  fn: () => Promise<T>,
+): Promise<T> {
+  return observers.run(into, fn);
+}
+
+/**
+ * Record `redactor` as the redactor of a run starting now, for the enclosing
+ * {@link withRunRedactors}, if any. Called once per run by the executor.
+ */
+export function announceRunRedactor(redactor: Redactor): void {
+  observers.getStore()?.push(redactor);
+}

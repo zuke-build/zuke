@@ -69,7 +69,10 @@ import { absolutePath } from "./path.ts";
 import type { TargetBuilder } from "./target.ts";
 import type { ActorKind, RunRecord } from "./state/types.ts";
 import { withAmbientSignal } from "./ambient_signal.ts";
-import { withAmbientRedactor } from "./ambient_redactor.ts";
+import {
+  announceRunRedactor,
+  withAmbientRedactor,
+} from "./ambient_redactor.ts";
 import { runPreflights } from "./preflight.ts";
 import type { StateStore } from "./state/store.ts";
 import type { Plugin, RunInfo } from "./plugin.ts";
@@ -272,6 +275,9 @@ export async function execute(
     style,
     renderer,
   } = composeOutput(options);
+  // A caller capturing this run's raw output (the MCP server's run tools) masks
+  // it with the same redactor afterwards.
+  announceRunRedactor(redactor);
   // The sink for lines this module and its helpers compose themselves: a run id
   // or status another process wrote into the shared state store, a failing
   // service's stderr, a warning a remote cache server returned, a plugin's
