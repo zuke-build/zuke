@@ -43,10 +43,10 @@ export interface Terminable {
  * Sends `signal`, then races the process's exit against `graceMs`; if the grace
  * window wins, escalates to `SIGKILL`. A process whose group
  * {@link Terminable.lingers} after it exits is not stopped until the group is
- * empty too: a grandchild that ignores `SIGTERM` gets the `SIGKILL` as well. A process that has already exited (a
- * throwing `kill`) is treated as stopped, and a process that exits in the
- * instant between the grace timer and the escalation is fine too — neither is an
- * error. The grace timer is always cleared, so nothing is left pending.
+ * empty too: a grandchild that ignores `SIGTERM` gets the `SIGKILL` as well.
+ * A process that has already exited (a throwing `kill`) is treated as
+ * stopped, and a process that exits in the instant between the grace timer
+ * and the escalation is fine too — neither is an error. The grace timer is always cleared, so nothing is left pending.
  *
  * Windows has no `SIGTERM` semantics: `kill` terminates the process outright
  * there, so the escalation simply never fires — no platform branch needed.

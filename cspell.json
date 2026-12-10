@@ -241,6 +241,7 @@
     "pedantic",
     "pemseq",
     "petstore",
+    "pgid",
     "pipefail",
     "pipx",
     "pnpm",
@@ -315,6 +316,7 @@
     "targetgroup",
     "taskdef",
     "taskipy",
+    "taskkill",
     "TEAMID",
     "TEAMPROJECT",
     "telem",
@@ -403,9 +405,7 @@
     "zudoku",
     "zuke",
     "zukebox",
-    "zukeeper",
-    "taskkill",
-    "pgid"
+    "zukeeper"
   ],
   "ignoreRegExpList": [
     "/`[0-9a-z]{10,14}`/",

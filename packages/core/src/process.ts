@@ -136,8 +136,7 @@ async function endTree(pid: number): Promise<boolean> {
  * A child started as a {@link ProcessOptions.tree} is stopped with everything
  * it started, see `./process_tree.ts`: on POSIX it leads a process group of
  * its own, unless it reads the terminal or Deno lacks the run permission to
- * signal a group; on Windows its tree is ended with
- * `taskkill`.
+ * signal a group; on Windows its tree is ended with `taskkill`.
  *
  * @throws when the command cannot be started and the runtime knows at once,
  * as Deno does. Where it learns later, the child's `status` rejects.
