@@ -233,11 +233,11 @@ test("RunOutput sends a service the run leaves behind to the log, never the resu
 test("RunOutput never splits an overlong line, so no part of a secret in it survives", async () => {
   const output = new RunOutput(16, recordingLog());
   await output.run(() => {
-    announce("SECRETVALUE12345");
+    announce("secret-value-1234");
     const out = ambientOutput().stdout;
     out.writeSync(encoder.encode("a".repeat(40)));
-    out.writeSync(encoder.encode("SECRETVA"));
-    out.writeSync(encoder.encode("LUE12345\nok\n"));
+    out.writeSync(encoder.encode("secret-va"));
+    out.writeSync(encoder.encode("lue-1234\nok\n"));
     return Promise.resolve();
   });
   assertEquals(output.finish(), `${truncationNotice(16)}\nok`);

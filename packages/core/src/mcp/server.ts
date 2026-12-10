@@ -33,6 +33,8 @@ import { Redactor } from "../redact.ts";
 import { resolveActor } from "../state/record.ts";
 import type { RunEvent, RunEventOutcome } from "../state/types.ts";
 import type { StateStore } from "../state/store.ts";
+import type { ByteWriter } from "../ambient_output.ts";
+import { DEFAULT_MAX_CAPTURED_BYTES } from "../capture.ts";
 import { RunOutput } from "./run_output.ts";
 import { AUDIT_SAFE_KEYS, auditText, AuditTrail } from "./audit.ts";
 import { operatorTokenDenial, targetMatcher } from "./authz.ts";
@@ -109,6 +111,11 @@ export interface McpServerOptions {
    * resolved plan instead of running. Read-only targets are never gated.
    */
   confirmDestructive?: boolean;
+  /**
+   * Where output that has no place in a tool result goes: a resume's, and a
+   * service's that outlives its run. Defaults to the process's stderr.
+   */
+  log?: ByteWriter;
   /**
    * The durable {@link "../state/store.ts".StateStore}. When set, the
    * store-backed run tools (`list_runs`/`show_run`, and — with {@link allowRun}
@@ -204,6 +211,8 @@ export class McpServer {
   /** Whether the configured authenticator participates in the role policy. */
   readonly #enforceRoles: boolean;
   readonly #readEnv: (name: string) => string | undefined;
+  /** Where output with no place in a tool result goes. */
+  readonly #log: ByteWriter | undefined;
   /** The connecting client's `initialize` name, a low-priority audit actor. */
   #clientLabel?: string;
   /** The audit trail, opened lazily on the first audited call. */
@@ -239,6 +248,7 @@ export class McpServer {
     this.#enforceRoles = options.enforceRoles ?? false;
     this.#readEnv = options.readEnv ?? (() => undefined);
     this.#version = options.version ?? "0.0.0";
+    this.#log = options.log;
   }
 
   /** Whether a `run:<name>` tool is exposed and runnable (allow-list gate). */
@@ -525,7 +535,7 @@ export class McpServer {
     };
     // A resume runs target code too. Its output has no place in these JSON
     // results, but it must not reach stdout either: it goes to the log.
-    const result = await RunOutput.toLog().run(() =>
+    const result = await RunOutput.toLog(this.#log).run(() =>
       callRunStateTool(deps, name, args)
     );
     if (result === null) return null;
@@ -648,7 +658,7 @@ export class McpServer {
         ),
       );
     }
-    const output = new RunOutput();
+    const output = new RunOutput(DEFAULT_MAX_CAPTURED_BYTES, this.#log);
     // Parameters resolve like the CLI: MCP arguments beat the environment beats
     // the declared default, so a value set in the server's environment still
     // applies unless the agent overrides it.

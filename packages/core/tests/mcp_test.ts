@@ -615,7 +615,7 @@ test("concurrent runs each get only their own body output", async () => {
   assertEquals(right.text.includes("left"), false);
 });
 
-test("a service a run leaves behind is not in the tool's result", async () => {
+test("a service a run leaves behind writes to the server's log, not the result", async () => {
   let service: SpawnedProcess | undefined;
   class Leaves extends Build {
     serve = target().readOnly().executes(() => {
@@ -624,13 +624,20 @@ test("a service a run leaves behind is not in the tool's result", async () => {
           .spawn();
     });
   }
-  const server = new McpServer(new Leaves(), { allowRun: true });
+  const decoder = new TextDecoder();
+  const logged: string[] = [];
+  const log = {
+    writeSync(p: Uint8Array): number {
+      logged.push(decoder.decode(p));
+      return p.length;
+    },
+  };
+  const server = new McpServer(new Leaves(), { allowRun: true, log });
   const out = callText(resultOf(
     await server.handleMessage(req("tools/call", { name: "run:serve" })),
   ));
   assertEquals(out.isError, false);
   assertEquals(out.text.includes("service late"), false);
-  // Where its late output goes instead, the log and not stdout, is
-  // mcp_run_output_test's: it injects a recording log.
   await service?.status;
+  assertStringIncludes(logged.join(""), "service late");
 });

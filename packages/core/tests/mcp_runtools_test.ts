@@ -89,6 +89,7 @@ function makePipeline(): {
       .waitsFor((s) => s.on(externalSignal("approved")));
     promote = target().dependsOn(this.gate).executes((ctx) => {
       seen.push(ctx.signals.get("approved")?.data ?? null);
+      console.log("promoting");
     });
   }
   const build = new Pipeline();
@@ -201,10 +202,18 @@ test("show_run returns the full record; a missing runId is a structured error", 
 test("signal_run delivers the payload and resumes the run to completion", async () => {
   await withStore(async (store) => {
     const { build, root, seen } = makePipeline();
+    const decoder = new TextDecoder();
+    const logged: string[] = [];
     const server = new McpServer(build, {
       allowRun: true,
       stateStore: store,
       actor: "op",
+      log: {
+        writeSync(p: Uint8Array): number {
+          logged.push(decoder.decode(p));
+          return p.length;
+        },
+      },
     });
     const runId = await suspend(build, root, store);
 
@@ -224,6 +233,9 @@ test("signal_run delivers the payload and resumes the run to completion", async 
     // …and the durable record settled.
     const loaded = await store.getRun(runId);
     assertEquals(loaded?.record.status, "succeeded");
+    // The resumed body's output went to the server's log, not the result.
+    assertEquals(result.text.includes("promoting"), false);
+    assertEquals(logged.join("").includes("promoting"), true);
   });
 });
 

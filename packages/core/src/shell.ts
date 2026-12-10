@@ -22,7 +22,11 @@
 import type { AbsolutePath, PathLike } from "./path.ts";
 import { ambientSignal } from "./ambient_signal.ts";
 import { ambientEcho } from "./ambient_echo.ts";
-import { ambientOutput, scopedOutput } from "./ambient_output.ts";
+import {
+  ambientOutput,
+  type OutputSink,
+  scopedOutput,
+} from "./ambient_output.ts";
 import { redactLine } from "./ambient_redactor.ts";
 import { type ChildProcess, spawnProcess } from "./process.ts";
 import type { CommandStatus, Signal } from "./signal.ts";
@@ -42,6 +46,15 @@ import type { Configure } from "./tooling.ts";
 
 /** What stdout leaves to capture when {@link Command.stdoutToFile} took it. */
 const NOTHING_CAPTURED: Captured = { text: "", truncated: false };
+
+/**
+ * The stdin a child gets when nothing is written to it: none under a sink that
+ * detaches it (an MCP run's, whose stdin carries the client's requests), else
+ * the parent's. The one place `$` and `.spawn()` decide it.
+ */
+function inheritedStdin(sink: OutputSink | undefined): "null" | "inherit" {
+  return sink?.detachStdin === true ? "null" : "inherit";
+}
 
 /**
  * Split an already-written command string into argv with POSIX quoting rules —
@@ -468,9 +481,7 @@ export class Command implements PromiseLike<CommandOutput> {
         // A sink that detaches stdin (an MCP run's) gives it none at all.
         stdin: this.#stdin !== undefined
           ? "piped"
-          : scopedOutput()?.detachStdin === true
-          ? "null"
-          : "inherit",
+          : inheritedStdin(scopedOutput()),
         stdout: "piped",
         stderr: "piped",
         // Cancellation (an explicit `.signal()`, else the executor's ambient run
@@ -661,7 +672,7 @@ export class Command implements PromiseLike<CommandOutput> {
       args,
       cwd: this.#cwd,
       env: this.#env,
-      stdin: sink?.detachStdin === true ? "null" : "inherit",
+      stdin: inheritedStdin(sink),
       stdout: stdio,
       stderr: stdio,
       signal: this.#signal ?? ambientSignal(),
