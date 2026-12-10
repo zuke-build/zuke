@@ -520,7 +520,12 @@ test("signal_run keeps the resumed body's output off the console", async () => {
     }
     const build = new Pipeline();
     discoverTargets(build);
-    const server = new McpServer(build, { allowRun: true, stateStore: store });
+    const log = recorder();
+    const server = new McpServer(build, {
+      allowRun: true,
+      stateStore: store,
+      log,
+    });
     const runId = await suspend(build, build.promote, store);
     const printed: string[] = [];
     const original = console.log;
@@ -537,5 +542,6 @@ test("signal_run keeps the resumed body's output off the console", async () => {
     // Over stdio the console is the protocol channel: the body's line went to
     // the server's log instead.
     assertEquals(printed.includes("resumed body output"), false);
+    assertStringIncludes(log.text(), "resumed body output");
   });
 });

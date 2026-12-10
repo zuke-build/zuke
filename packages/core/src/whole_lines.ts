@@ -27,6 +27,9 @@ export class WholeLines {
   /**
    * @param maxChars The length an unfinished line is held to once it grows
    *   past twice this: its newest `maxChars` characters (see {@link push}).
+   *   Characters, not bytes, on purpose: a character encodes to at least one
+   *   byte, so a caller with a byte cap can pass it here and the characters
+   *   kept still fill its byte tail, with no encoding needed to count them.
    * @param mask Masks the secrets in a line, applied before an overlong line
    *   is cut so that no secret is split by the cut.
    */
