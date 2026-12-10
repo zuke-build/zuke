@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.91.1](https://github.com/zuke-build/zuke/compare/core-v1.91.0...core-v1.91.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **core:** stop a cancelled command together with what it started ([#1311](https://github.com/zuke-build/zuke/issues/1311)) ([b6bf366](https://github.com/zuke-build/zuke/commit/b6bf366a6fa8094bccf099a574ae139b533328e7))
+
 ## [1.91.0](https://github.com/zuke-build/zuke/compare/core-v1.90.0...core-v1.91.0) (2026-12-10)
 
 
