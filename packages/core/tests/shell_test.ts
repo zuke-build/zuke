@@ -12,6 +12,7 @@ import {
 import {
   $,
   CommandError,
+  CommandOutput,
   CommandTimeoutError,
   tokenize,
 } from "../src/shell.ts";
@@ -189,6 +190,23 @@ test("$ caps captured output and keeps the tail", async () => {
   assertEquals(out.stdout.length <= 4096, true, `kept ${out.stdout.length}`);
   // The notice makes the loss visible instead of silently truncating.
   assertEquals(out.text().startsWith("[output truncated to last 4 KiB]"), true);
+});
+
+test("CommandOutput.text drops a truncated capture's cut first line", () => {
+  const notice = "[output truncated to last 4 KiB]";
+  // The cap cut the first line mid-word: it goes, the whole lines after it stay.
+  const lines = new CommandOutput(
+    0,
+    "ial line\nwhole one\nwhole two\n",
+    "",
+    true,
+    4096,
+  );
+  assertEquals(lines.text(), `${notice}\nwhole one\nwhole two`);
+  // One long line has no whole line left: only the notice, the raw tail is stdout.
+  const single = new CommandOutput(0, '{"a":1}', "", true, 4096);
+  assertEquals(single.text(), notice);
+  assertEquals(single.stdout, '{"a":1}');
 });
 
 test("$ leaves output under the cap untouched and not truncated", async () => {
