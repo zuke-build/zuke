@@ -162,7 +162,7 @@ export function spawnProcess(
   const group = stop.kind === "group";
   const child = ON_DENO
     ? new Deno.Command(command, { ...started, detached: group }).spawn()
-    : spawnOnNode(command, started, group);
+    : spawnOnNode(command, { ...started, detached: group });
   const stopped = new TreeChild(child, stop);
   if (signal !== undefined) stopOnAbort(stopped, signal, terminateProcess);
   return stopped;

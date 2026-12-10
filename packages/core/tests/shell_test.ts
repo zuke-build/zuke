@@ -24,6 +24,7 @@ import { FileTasks, RuntimeTasks } from "../mod.ts";
 import { ARGS, EVAL } from "../../../tests/_eval.ts";
 import { withTemp } from "../../../tests/_temp.ts";
 import { scriptWithChild } from "../../../tests/_canary.ts";
+import { until } from "../../../tests/_until.ts";
 
 /** A command that sleeps far longer than any test would wait. */
 const SLEEP = "await new Promise((r) => setTimeout(r, 30000))";
@@ -428,12 +429,8 @@ test("without stdin the child keeps an inherited stream", async () => {
 });
 
 /** Wait until `path` exists, for at most 30 seconds. */
-async function appears(path: string): Promise<void> {
-  const deadline = Date.now() + 30_000;
-  while (!(await FileTasks.exists(path))) {
-    if (Date.now() > deadline) throw new Error(`${path} never appeared`);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
+function appears(path: string): Promise<void> {
+  return until(path, () => FileTasks.exists(path), 30_000);
 }
 
 test("$ stopped by its signal stops the child the command started, and settles at once", async () => {

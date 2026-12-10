@@ -14,12 +14,45 @@
  */
 export async function until(
   what: string,
-  condition: () => boolean,
+  condition: () => boolean | Promise<boolean>,
   ms = 5_000,
 ): Promise<void> {
   const deadline = Date.now() + ms;
-  while (!condition()) {
+  while (!(await condition())) {
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
     await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/** `work`, or a failure naming `what` once `ms` have passed without it. */
+export async function within<T>(
+  ms: number,
+  what: string,
+  work: Promise<T>,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${what}: not within ${ms} ms`)),
+      ms,
+    );
+  });
+  try {
+    return await Promise.race([work, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Whether `work` settles, either way, within `ms`. */
+export async function settlesWithin(
+  ms: number,
+  work: Promise<unknown>,
+): Promise<boolean> {
+  try {
+    await within(ms, "settling", work.then(() => {}, () => {}));
+    return true;
+  } catch {
+    return false;
   }
 }

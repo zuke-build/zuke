@@ -127,7 +127,8 @@ export function killTrees(): void {
  *
  * `kill` keeps the contract of the child's own: it throws once the child has
  * exited. A group is signalled even then, first: the child may have gone and
- * left a process of its group holding the pipe its caller reads.
+ * left a process of its group holding the pipe its caller reads. Once the
+ * group has been seen empty it is left alone, since its id may lead another.
  */
 export class TreeChild implements ChildProcess {
   readonly #child: ChildProcess;
@@ -135,6 +136,11 @@ export class TreeChild implements ChildProcess {
   #exited = false;
   /** Whether the tree has been ended already: `taskkill` is run once. */
   #ended = false;
+  /**
+   * Whether the group has been seen empty. It is never signalled again: its
+   * id is free once it is empty, and a new group may lead with it.
+   */
+  #groupGone = false;
 
   /**
    * Wrap `child`, which was started for `stop`.
@@ -187,13 +193,14 @@ export class TreeChild implements ChildProcess {
     const stop = this.#stop;
     const pid = this.#child.pid;
     let signalled = false;
-    if (stop.kind === "group" && pid > 0) {
+    if (stop.kind === "group" && pid > 0 && !this.#groupGone) {
       try {
         stop.signal(pid, signal);
         signalled = true;
       } catch {
         // The group has gone; the child's own kill below says whether the
         // child went with it.
+        this.#groupGone = true;
       }
     }
     if (this.#exited) {
@@ -217,7 +224,10 @@ export class TreeChild implements ChildProcess {
   lingers(): boolean {
     const stop = this.#stop;
     const pid = this.#child.pid;
-    return stop.kind === "group" && pid > 0 && stop.alive(pid);
+    if (stop.kind !== "group" || pid <= 0 || this.#groupGone) return false;
+    if (stop.alive(pid)) return true;
+    this.#groupGone = true;
+    return false;
   }
 
   /**

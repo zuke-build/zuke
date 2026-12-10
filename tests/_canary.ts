@@ -14,6 +14,7 @@
 import { FileTasks, RuntimeTasks } from "../packages/core/mod.ts";
 import { $ } from "../packages/core/src/shell.ts";
 import { EVAL } from "./_eval.ts";
+import { until } from "./_until.ts";
 
 /** A process that sleeps far longer than any test should take. */
 const SLEEP = "setTimeout(() => {}, 120000)";
@@ -55,9 +56,11 @@ export async function runScriptWithChild(
       throw error;
     },
   );
-  while (!settled && !(await FileTasks.exists(ready))) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
+  await until(
+    "the script's child",
+    async () => settled || await FileTasks.exists(ready),
+    30_000,
+  );
   if (!settled) started();
   await done;
 }

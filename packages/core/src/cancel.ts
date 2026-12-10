@@ -743,6 +743,18 @@ export interface CancelResult {
   ownerStopping: boolean;
 }
 
+/** The result of a cancel that found nothing left to do to the run. */
+function noopResult(runId: string, status: RunStatus): CancelResult {
+  return {
+    runId,
+    status,
+    noop: true,
+    compensated: [],
+    failures: [],
+    ownerStopping: false,
+  };
+}
+
 /**
  * Cancel the run `options.runId` for `build`: transition it to `cancelling`
  * (exactly one canceller drives the walk; a live owning process observes the
@@ -828,14 +840,7 @@ export async function settleExternally(
       `Run ${runId} is already ${initial.record.status}; nothing to ` +
         `${terminal === "cancelled" ? "cancel" : "settle"}.`,
     );
-    return {
-      runId,
-      status: initial.record.status,
-      noop: true,
-      compensated: [],
-      failures: [],
-      ownerStopping: false,
-    };
+    return noopResult(runId, initial.record.status);
   }
 
   // Hold the per-run cancel lock so exactly one process drives the compensation
@@ -850,14 +855,7 @@ export async function settleExternally(
       `Run ${runId} is already being cancelled by another process; ` +
         `nothing to do.`,
     );
-    return {
-      runId,
-      status,
-      noop: true,
-      compensated: [],
-      failures: [],
-      ownerStopping: false,
-    };
+    return noopResult(runId, status);
   }
   try {
     // Transition running/suspended → cancelling.
@@ -872,14 +870,7 @@ export async function settleExternally(
       const fresh = await store.getRun(runId);
       const status = fresh?.record.status ?? "cancelled";
       reporter.info(`Run ${runId} is already ${status}; nothing to cancel.`);
-      return {
-        runId,
-        status,
-        noop: true,
-        compensated: [],
-        failures: [],
-        ownerStopping: false,
-      };
+      return noopResult(runId, status);
     }
     if (transitioned === "recover") {
       // The run was left `cancelling` by an interrupted cancellation. Because we

@@ -356,3 +356,34 @@ test("stopOnAbort: a child that has exited is forgotten, so a later abort does n
   controller.abort();
   assertEquals(stopped, []);
 });
+
+test("TreeChild: a group seen empty is never signalled again, as its id may lead another", async () => {
+  const child = new FakeChild(7);
+  const sent: Array<[number, Signal]> = [];
+  let alive = true;
+  const tree = new TreeChild(child, {
+    kind: "group",
+    signal: (pgid, signal) => void sent.push([pgid, signal]),
+    alive: () => alive,
+  });
+  await child.exit();
+  assertEquals(tree.lingers(), true);
+  alive = false;
+  assertEquals(tree.lingers(), false);
+  // A new group may lead with the id now: a late stop leaves it alone.
+  alive = true;
+  assertEquals(tree.lingers(), false);
+  assertThrows(() => tree.kill("SIGKILL"), TypeError, "already terminated");
+  assertEquals(sent, []);
+});
+
+test("TreeChild: a group whose signal failed is not signalled again", async () => {
+  const child = new FakeChild(7);
+  const sent: Array<[number, Signal]> = [];
+  const tree = new TreeChild(child, recordingGroup(sent, true, true));
+  await child.exit();
+  assertThrows(() => tree.kill(), TypeError);
+  assertThrows(() => tree.kill("SIGKILL"), TypeError);
+  assertEquals(sent, [[7, "SIGTERM"]]);
+  assertEquals(tree.lingers(), false);
+});

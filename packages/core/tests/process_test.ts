@@ -4,6 +4,7 @@
 import { EnvTasks, FileTasks, RuntimeTasks } from "../mod.ts";
 import { test } from "../../../tests/_testing.ts";
 import { withTemp } from "../../../tests/_temp.ts";
+import { within } from "../../../tests/_until.ts";
 import { ARGS, EVAL } from "../../../tests/_eval.ts";
 import {
   assertEquals,
@@ -89,26 +90,6 @@ async function readUntil(
     }
   };
   return { line: seen.split("\n")[0].trim(), rest };
-}
-
-/** `work`, or a failure naming `what` once `ms` have passed without it. */
-async function within<T>(
-  ms: number,
-  what: string,
-  work: Promise<T>,
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`${what}: not within ${ms} ms`)),
-      ms,
-    );
-  });
-  try {
-    return await Promise.race([work, late]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 /** A script's way to read all of its stdin, as text, into `input`. */
