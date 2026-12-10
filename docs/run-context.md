@@ -421,9 +421,6 @@ A cancel from another process reaches the body within one status poll: the
 process running it re-reads the run's record on a timer, every five seconds by
 default (the `statusPollMs` option of `execute`).
 
-<!-- The one page that states the interval: the others link here, and
-tests/status_poll_doc_test.ts ties this sentence to RUN_STATUS_POLL_MS. -->
-
 ### Scope of the ambient signal
 
 The ambient signal is scoped to the run's async context (via
