@@ -3,27 +3,76 @@
 
 /**
  * The canary body the cancel tests run: it bakes in one long `$` command that
- * writes no state, so only the run's watch on its own record can stop it.
+ * writes no state, so only the run's watch on its own record can stop it. The
+ * command is a script that has started a child of its own, as a deploy script
+ * waits on the tool it started, so it stops promptly only when that child is
+ * stopped with it.
  *
  * @module
  */
 
-import { RuntimeTasks } from "../packages/core/mod.ts";
+import { FileTasks, RuntimeTasks } from "../packages/core/mod.ts";
 import { $ } from "../packages/core/src/shell.ts";
 import { EVAL } from "./_eval.ts";
 
-/** A child that sleeps far longer than any test should take. */
+/** A process that sleeps far longer than any test should take. */
 const SLEEP = "setTimeout(() => {}, 120000)";
 
 /**
- * A canary body that records into `log`: `canary started`, then `bake aborted`
- * when its long command is stopped, or `promoted` when that command ends.
+ * A script that starts {@link SLEEP} as a child of its own, sharing its
+ * output, creates the file `ready` once that child runs, and then sleeps
+ * itself. Stopping the script alone would leave the child holding the
+ * output pipe, and the `$` reading it waiting, for the whole sleep.
  */
-export function canaryBody(log: string[]): () => Promise<void> {
+export function scriptWithChild(ready: string): string {
+  return `
+    const { spawn } = await import("node:child_process");
+    const { writeFileSync } = await import("node:fs");
+    spawn(process.execPath, ${JSON.stringify([EVAL, SLEEP])}, {
+      stdio: ["ignore", "inherit", "inherit"],
+    });
+    writeFileSync(${JSON.stringify(ready)}, "");
+    ${SLEEP};`;
+}
+
+/**
+ * Run {@link scriptWithChild} and report, through `started`, when its child
+ * runs. Its input is empty, as under CI or an agent: a command that inherits
+ * a terminal stays in the terminal's process group, and is stopped alone.
+ */
+export async function runScriptWithChild(
+  ready: string,
+  started: () => void,
+): Promise<void> {
+  const command = $`${RuntimeTasks.execPath()} ${EVAL} ${
+    scriptWithChild(ready)
+  }`.stdin("").quiet();
+  let settled = false;
+  const done = command.then(
+    () => settled = true,
+    (error) => {
+      settled = true;
+      throw error;
+    },
+  );
+  while (!settled && !(await FileTasks.exists(ready))) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  if (!settled) started();
+  await done;
+}
+
+/**
+ * A canary body that records into `log`: `canary started`, `child started`
+ * once the command's own child runs, then `bake aborted` when the command is
+ * stopped, or `promoted` when it ends. `ready` is a path the command may
+ * create, in a directory the test owns.
+ */
+export function canaryBody(log: string[], ready: string): () => Promise<void> {
   return async () => {
     log.push("canary started");
     try {
-      await $`${RuntimeTasks.execPath()} ${EVAL} ${SLEEP}`.quiet();
+      await runScriptWithChild(ready, () => log.push("child started"));
     } catch (error) {
       log.push("bake aborted");
       throw error;

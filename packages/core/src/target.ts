@@ -123,6 +123,9 @@ export class LockSettings {
    * Render the guidance shown to a run that loses the lock. Receives the
    * current {@link "./state/lock.ts".LockHolder}; the returned string becomes
    * the failure message. Defaults to a generic "held by … then retry" line.
+   * Used while the holder's run is live: once that run has been settled
+   * (cancelled, say) and its process is only stopping, the message says so
+   * instead, since advice to stop the run would no longer apply.
    */
   onConflict(render: (holder: LockHolder) => string): this {
     this.onConflict_ = render;

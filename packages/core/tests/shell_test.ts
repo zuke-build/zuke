@@ -22,6 +22,8 @@ import { withAmbientRedactor } from "../src/ambient_redactor.ts";
 import { REDACTED, Redactor } from "../src/redact.ts";
 import { FileTasks, RuntimeTasks } from "../mod.ts";
 import { ARGS, EVAL } from "../../../tests/_eval.ts";
+import { withTemp } from "../../../tests/_temp.ts";
+import { scriptWithChild } from "../../../tests/_canary.ts";
 
 /** A command that sleeps far longer than any test would wait. */
 const SLEEP = "await new Promise((r) => setTimeout(r, 30000))";
@@ -423,4 +425,45 @@ test("without stdin the child keeps an inherited stream", async () => {
     .quiet();
   assertEquals(result.code, 0);
   assertStringIncludes(result.stdout, "ok");
+});
+
+/** Wait until `path` exists, for at most 30 seconds. */
+async function appears(path: string): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  while (!(await FileTasks.exists(path))) {
+    if (Date.now() > deadline) throw new Error(`${path} never appeared`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+test("$ stopped by its signal stops the child the command started, and settles at once", async () => {
+  await withTemp(async (dir) => {
+    const ready = `${dir}/ready`;
+    const controller = new AbortController();
+    const command = $`${RuntimeTasks.execPath()} ${EVAL} ${
+      scriptWithChild(ready)
+    }`.stdin("").signal(controller.signal).quiet();
+    const settled = command.then(() => "ran", () => "stopped");
+    await appears(ready);
+    const aborted = Date.now();
+    controller.abort();
+    // The child sleeps for two minutes and holds the command's output: had
+    // it outlived the abort, the command would wait for it.
+    assertEquals(await settled, "stopped");
+    assertEquals(Date.now() - aborted < 30_000, true);
+  });
+});
+
+test("$ past its killAfter budget stops the child the command started too", async () => {
+  await withTemp(async (dir) => {
+    const ready = `${dir}/ready`;
+    const started = Date.now();
+    await assertRejects(
+      () =>
+        $`${RuntimeTasks.execPath()} ${EVAL} ${scriptWithChild(ready)}`
+          .stdin("").killAfter(2_000).quiet(),
+      CommandTimeoutError,
+    );
+    assertEquals(Date.now() - started < 30_000, true);
+  });
 });

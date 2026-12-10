@@ -371,7 +371,15 @@ When the signal aborts:
   can wind down cleanly.
 - **In-flight shell commands are terminated.** The run's signal is installed as
   the shell's _ambient_ signal, so a plain `` $`…` `` in a target body is sent
-  `SIGTERM` on cancellation — no need to thread the signal through by hand:
+  `SIGTERM` on cancellation (then `SIGKILL` if it has not exited within five
+  seconds) — no need to thread the signal through by hand. The signal reaches
+  everything the command started, not only the command: a deploy script stops
+  together with the `kubectl` it was waiting on, and the `$` settles at once
+  rather than when the last of them exits. On POSIX each command runs in a
+  process group of its own for that, except one whose stdin is the terminal,
+  which only the terminal's group can read; that one is stopped alone, and
+  `Ctrl-C` reaches all of its group from the terminal anyway. On Windows the
+  command's process tree is ended.
 
   ```ts
   ship = target().executes(async () => {

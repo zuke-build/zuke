@@ -27,7 +27,7 @@ await $`build`.env({ NODE_ENV: "prod" }).cwd("./app").quiet();
 | `.cwd(path)`                      | Set the working directory.                                                                                             |
 | `.quiet()`                        | Suppress live stdout/stderr streaming.                                                                                 |
 | `.stdoutToFile(path, configure?)` | Write stdout to `path` as the shell's `>` does (`(s) => s.append()` for `>>`): raw bytes, neither echoed nor captured. |
-| `.killAfter(ms)`                  | Terminate the child if it outlives `ms`, raising `CommandTimeoutError`.                                                |
+| `.killAfter(ms)`                  | Terminate the child, and what it started, if it outlives `ms`, raising `CommandTimeoutError`.                          |
 | `.signal(sig)`                    | The signal used to terminate it (default `SIGTERM`); composes with `.killAfter()` and run cancellation.                |
 | `.spawn()`                        | Start the process **without** awaiting it, returning a handle — how [services](./services.md) stay running.            |
 

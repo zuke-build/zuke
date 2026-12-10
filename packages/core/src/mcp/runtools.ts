@@ -15,7 +15,7 @@
 
 import { messageOf } from "../internal.ts";
 import type { Build } from "../build.ts";
-import { cancelRun } from "../cancel.ts";
+import { cancelRun, OWNER_STOPPING } from "../cancel.ts";
 import { AlreadyResumedError, resumeCheck, resumeRun } from "../resume.ts";
 import { LockConflictError } from "../state/lock.ts";
 import type { StateStore } from "../state/store.ts";
@@ -528,6 +528,7 @@ async function cancelRunTool(
       noop: result.noop,
       compensated: result.compensated,
       failures: result.failures,
+      ...(result.ownerStopping ? { note: OWNER_STOPPING } : {}),
     });
   } catch (error) {
     return structuredError(error, runId);

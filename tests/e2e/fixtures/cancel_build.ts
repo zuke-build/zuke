@@ -12,16 +12,19 @@
  * The `hold` target blocks forever instead of suspending, so the parent can
  * signal a run that is genuinely *in flight* rather than parked at a gate — the
  * difference matters for what a cancellation is required to release.
+ * `holdScript` is in flight in a command whose own child holds its output.
  *
  * @module
  */
 
 import {
   Build,
+  EnvTasks,
   externalSignal,
   run,
   target,
 } from "../../../packages/core/mod.ts";
+import { runScriptWithChild } from "../../_canary.ts";
 
 /** A deploy → approval-gate → promote pipeline with a rollback compensation. */
 class Cancelable extends Build {
@@ -57,6 +60,21 @@ class Cancelable extends Build {
         });
       }
     });
+  });
+  /**
+   * Runs a script that starts a child of its own, as a deploy script does,
+   * printing a marker once that child runs. A cancel must stop both, so the
+   * body's cleanup runs at once rather than when the child would have
+   * finished.
+   */
+  holdScript = target().dependsOn(this.deploy).executes(async () => {
+    const ready = `${EnvTasks.get("ZUKE_STATE_DIR")}/script-ready`;
+    try {
+      await runScriptWithChild(ready, () => console.log("HOLDING"));
+    } catch (error) {
+      console.log("SCRIPT_STOPPED");
+      throw error;
+    }
   });
   /** Prints a marker; a cancelled run must never reach this. */
   promote = target().dependsOn(this.gate).executes(() =>

@@ -2136,6 +2136,9 @@ class LockSettings
     Render the guidance shown to a run that loses the lock. Receives the
     current {@link "./state/lock.ts".LockHolder}; the returned string becomes
     the failure message. Defaults to a generic "held by … then retry" line.
+    Used while the holder's run is live: once that run has been settled
+    (cancelled, say) and its process is only stopping, the message says so
+    instead, since advice to stop the run would no longer apply.
   holdForRun(): this
     Hold the lock for the rest of the run, not just while this target's
     body runs: it is released when the run settles — succeeded, failed or
@@ -3465,6 +3468,12 @@ interface CancelResult
     Names of compensation targets whose bodies ran.
   failures: CompensationFailure[]
     Compensations that threw (recorded, non-fatal).
+  ownerStopping: boolean
+    Another process is still executing the run. It notices the settlement
+    within its status poll, stops the bodies it is running (their own
+    cleanup, such as a `catch` that rolls back, runs there), and then
+    releases the locks the run holds. Until it has, a target that needs
+    those locks is refused.
 
 interface ChildProcess
   A started child process: what the shell reads, writes and waits on. A
@@ -3482,7 +3491,9 @@ interface ChildProcess
   readonly stderr: ReadableStream<Uint8Array>
     The child's error output.
   kill(signal?: Signal): void
-    Deliver a signal to the process. Throws if it has already exited.
+    Deliver a signal to the process, and to everything it started when it was
+    started as a {@link ProcessOptions.tree}. Throws if the process has
+    already exited.
 
 interface CiActionRef
   A pinned action reference, and the version its commit corresponds to.

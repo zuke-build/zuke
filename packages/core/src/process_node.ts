@@ -213,12 +213,16 @@ export function childEnvironment(
  * Windows batch file, which only `cmd.exe` can run, the line it reads is
  * built so that they still do.
  *
+ * @param group Start the child in a session, and so a process group, of its
+ *   own, which `kill` then signals as one: POSIX only. `options.signal` is
+ *   not read here; the caller stops the child itself.
  * @throws {Error} for a batch file whose path or arguments cannot be passed
  * safely.
  */
 export function spawnOnNode(
   command: string,
   options: ProcessOptions,
+  group = false,
 ): ChildProcess {
   const windows = process.platform === "win32";
   const added = options.env ?? {};
@@ -250,7 +254,9 @@ export function spawnOnNode(
       nodeStdio(options.stdout),
       nodeStdio(options.stderr),
     ],
-    signal: options.signal,
+    // Its own session, and so its own process group, when asked: on POSIX
+    // that is what `detached` does.
+    detached: group,
     windowsHide: true,
   });
   return new NodeChildProcess(child, options);

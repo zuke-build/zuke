@@ -34,11 +34,11 @@ function recording(): { reporter: Reporter; info: string[] } {
 }
 
 /** A canary that bakes in one long command, then promotes. */
-function makeRelease(log: string[]) {
+function makeRelease(log: string[], ready: string) {
   class Release extends Build {
     canary = target()
       .lock((s) => s.lockKey("production").withTtl("1m").holdForRun())
-      .executes(canaryBody(log));
+      .executes(canaryBody(log, ready));
   }
   const build = new Release();
   discoverTargets(build);
@@ -46,9 +46,10 @@ function makeRelease(log: string[]) {
 }
 
 test("a cancel from another process stops a body busy in a long command", async () => {
-  await withTempStore(async (store) => {
+  await withTempStore(async (store, dir) => {
     const log: string[] = [];
-    const build = makeRelease(log);
+    const ready = `${dir}/ready`;
+    const build = makeRelease(log, ready);
     const { reporter, info } = recording();
     const started = Date.now();
     const runP = execute(build, build.canary, {
@@ -56,21 +57,27 @@ test("a cancel from another process stops a body busy in a long command", async 
       stateStore: store,
       statusPollMs: 20,
     });
-    await until("the canary to start", () => log.includes("canary started"));
+    await until(
+      "the canary's command to start its child",
+      () => log.includes("child started"),
+      30_000,
+    );
     const id = (await store.listRuns({}))[0].id;
 
     // Another process cancels: it settles the record and leaves the run's
     // lock to the process whose body is still running.
-    const cancel = await cancelRun(makeRelease([]), {
+    const cancel = await cancelRun(makeRelease([], ready), {
       runId: id,
       stateStore: store,
       silent: true,
     });
     assertEquals(cancel.status, "cancelled");
+    // The cleanup in the body runs in the process executing it, not here.
+    assertEquals(cancel.ownerStopping, true);
 
     const result = await runP;
     assertEquals(result.cancelled, true);
-    assertEquals(log, ["canary started", "bake aborted"]);
+    assertEquals(log, ["canary started", "child started", "bake aborted"]);
     // Stopped by the watch, long before the two-minute command could end.
     assertEquals(Date.now() - started < 30_000, true);
     assertStringIncludes(info.join("\n"), "cancelled by another process");
@@ -87,7 +94,7 @@ test("a cancel from another process stops a body busy in a long command", async 
 });
 
 test("execute refuses a poll interval the watch cannot keep", async () => {
-  const build = makeRelease([]);
+  const build = makeRelease([], "unused");
   await assertRejects(
     () => execute(build, build.canary, { silent: true, statusPollMs: 0 }),
     RangeError,
