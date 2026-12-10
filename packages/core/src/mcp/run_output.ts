@@ -160,18 +160,16 @@ export class RunOutput {
   #write(stream: Stream, bytes: Uint8Array): void {
     const text = this.#decoders[stream].decode(bytes, { stream: true });
     if (this.#tail !== undefined) {
-      // Whole lines only, so the other stream cannot split one. A line that
-      // never ends is kept once it reaches the cap, which it would fill anyway.
-      const pending = this.#pending[stream] + text;
-      const end = pending.lastIndexOf("\n") + 1;
-      if (end === 0 && pending.length >= this.#maxBytes) {
-        // Ended here, as at the end of the run, for the same reason.
-        this.#pending[stream] = "";
-        this.#tail.push(encoder.encode(pending + "\n"));
-        return;
+      // Whole lines only, so the other stream cannot split one.
+      const newline = text.lastIndexOf("\n");
+      if (newline !== -1) {
+        this.#tail.push(
+          encoder.encode(this.#pending[stream] + text.slice(0, newline + 1)),
+        );
       }
-      this.#pending[stream] = pending.slice(end);
-      if (end > 0) this.#tail.push(encoder.encode(pending.slice(0, end)));
+      this.#pending[stream] = this.#bounded(
+        newline === -1 ? this.#pending[stream] + text : text.slice(newline + 1),
+      );
       return;
     }
     // Sealed: redacted a write at a time. A secret split across two writes is
@@ -182,6 +180,19 @@ export class RunOutput {
     } catch {
       // best-effort: a broken log must not throw into the process writing it
     }
+  }
+
+  /**
+   * An unfinished line, kept to its newest `maxBytes` characters once it grows
+   * past twice that, so a line that never ends costs bounded memory and linear
+   * time. It is never split: a line that long fills the whole tail when it is
+   * kept, so its front is the cut first line the result drops, and no part of
+   * a secret in it is left on a line of its own.
+   */
+  #bounded(line: string): string {
+    return line.length > 2 * this.#maxBytes
+      ? line.slice(-this.#maxBytes)
+      : line;
   }
 
   /**

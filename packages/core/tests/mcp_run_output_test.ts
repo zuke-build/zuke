@@ -197,15 +197,15 @@ test("RunOutput decodes a character split by a write on the other stream", async
   assertEquals(output.finish(), "between\n€");
 });
 
-test("RunOutput keeps an unfinished line until the end, and a line that never ends at the cap", async () => {
+test("RunOutput keeps an unfinished line until the end, ended so lines stay apart", async () => {
   const output = new RunOutput(16, recordingLog());
   await output.run(() => {
     ambientOutput().stderr.writeSync(encoder.encode("no newline"));
     ambientOutput().stdout.writeSync(encoder.encode("x".repeat(20)));
     return Promise.resolve();
   });
-  // The 20-byte line is kept once it reaches the cap, cut to its last 16
-  // bytes, and dropped as the cut line; the unfinished one follows it.
+  // Both lines are unfinished until the end, then each is ended: the 20-byte
+  // one is cut by the cap and dropped as the cut line, and the other follows.
   assertEquals(output.finish(), `${truncationNotice(16)}\nno newline`);
 });
 
@@ -222,8 +222,23 @@ test("RunOutput sends a service the run leaves behind to the log, never the resu
   await service.status;
   const deadline = Date.now() + 5000;
   while (!log.written.join("").includes("service late")) {
-    if (Date.now() > deadline) throw new Error("the late line never reached the log");
+    if (Date.now() > deadline) {
+      throw new Error("the late line never reached the log");
+    }
     await new Promise((r) => setTimeout(r, 10));
   }
   assertStringIncludes(log.written.join(""), "service late\n");
+});
+
+test("RunOutput never splits an overlong line, so no part of a secret in it survives", async () => {
+  const output = new RunOutput(16, recordingLog());
+  await output.run(() => {
+    announce("SECRETVALUE12345");
+    const out = ambientOutput().stdout;
+    out.writeSync(encoder.encode("a".repeat(40)));
+    out.writeSync(encoder.encode("SECRETVA"));
+    out.writeSync(encoder.encode("LUE12345\nok\n"));
+    return Promise.resolve();
+  });
+  assertEquals(output.finish(), `${truncationNotice(16)}\nok`);
 });
