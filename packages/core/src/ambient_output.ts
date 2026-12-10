@@ -95,12 +95,15 @@ const CONSOLE_ROUTES = [
   ["error", "stderr"],
 ] as const;
 
+/** The name of a routed console method. */
+type ConsoleRoute = (typeof CONSOLE_ROUTES)[number][0];
+
 /**
  * How a routed console method formats its arguments: `console.dir` inspects
  * its one value with the options it was given, as the console does, rather
  * than printing the options too; every other method formats like `log`.
  */
-function formatted(method: string, data: unknown[]): string {
+function formatted(method: ConsoleRoute, data: unknown[]): string {
   if (method !== "dir") return format(...data);
   const [value, options] = data;
   return inspect(
