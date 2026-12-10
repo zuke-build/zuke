@@ -151,15 +151,20 @@ default) and returns the target's captured output with a pass/fail marker.
 That output is everything the run printed, in order: Zuke's own lines (each
 target's header and footer, the summary) **and** what the target bodies printed
 themselves — the live stdout and stderr of their `$` commands, and their
-`console.log`/`info`/`debug`/`warn`/`error`. So a read-only target whose body
-runs a status script, or logs a value it computed, hands that data to the agent.
-None of it is written to the server's stdout, which over stdio is the JSON-RPC
-channel. The captured text is bounded to its newest 8 MiB, headed by a
-truncation notice when more was printed. A process a run leaves behind (a
-service, a command not awaited) keeps printing after the tool has returned; that
-later output goes to the server's stderr, not to the client. The code
-`signal_run` and `resume_check` resume prints there too: their results are JSON
-and carry none of it.
+`console.log`/`info`/`debug`/`dir`/`warn`/`error`. So a read-only target whose
+body runs a status script, or logs a value it computed, hands that data to the
+agent. None of it is written to the server's stdout, which over stdio is the
+JSON-RPC channel, and the run's commands get no stdin unless given text to
+write, since over stdio the server's stdin is the client's requests. A body that
+writes to `process.stdout` itself, or spawns through `ProcessTasks` with
+inherited streams, bypasses all of this, as it does on the CLI. The captured
+text is bounded to its newest 8 MiB, headed by a truncation notice when more was
+printed. Each stream is kept a whole line at a time, so stdout and stderr
+interleave by lines, never inside one. A process a run leaves behind (a service,
+a command not awaited) keeps printing after the tool has returned; that later
+output goes to the server's stderr, not to the client. The code `signal_run` and
+`resume_check` resume prints there too: their results are JSON and carry none of
+it.
 
 With `--allow-run` a store also exposes four **mutating** run-state tools:
 `signal_run` (deliver an external signal and resume a suspended run,
@@ -648,9 +653,12 @@ zuke mcp --registry --allow-run
   `node <module> <target>` or `deno run -A <module> <target>`, or an explicit
   command) and returns its captured stdout and stderr, each bounded to its
   newest 8 MiB; the spawned build gets no stdin, which over stdio is the
-  protocol channel. This is code execution, so it is off unless `--allow-run`,
-  and it honours the same [authorization](#authorization) tiers — the allow-list
-  and `--protect` globs match the **qualified** `<buildId>:<target>` name (e.g.
+  protocol channel. That output is the child's as it printed it: the registry
+  server holds none of the build's secrets, so unlike a single-build run it
+  masks nothing, and a body that prints a secret parameter hands it to the
+  client. This is code execution, so it is off unless `--allow-run`, and it
+  honours the same [authorization](#authorization) tiers — the allow-list and
+  `--protect` globs match the **qualified** `<buildId>:<target>` name (e.g.
   `--allow-run=Api:*`, `--protect=Api:deploy`). Every mutating or denied call is
   [audited](#audit-log).
 - **Where it spawns from is checked too.** The registry names the launch
@@ -767,8 +775,11 @@ Secret values stay protected: a run's output is masked with the run's own
 redactor — the reporter's lines as they are printed, the target bodies' own
 output once the run is over — so `parameter().secret()` values, and any value a
 wrapper registers as secret while the run goes on, are [redacted](./secrets.md)
-from what the agent sees. A secret passed as a tool argument is masked in the
-[audit log](#audit-log) too.
+from what the agent sees. Only those values are masked: anything else a target
+prints — a token it read from the environment without registering it, a secret
+re-encoded as base64 — reaches the caller as it was printed. A secret passed as
+a tool argument is masked in the [audit log](#audit-log) too. (A
+[registry](#registry-mode-dynamic-discovery) run masks nothing; see there.)
 
 ## Protocol notes
 

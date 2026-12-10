@@ -145,8 +145,8 @@ class StatusBuild extends Build {
   token = parameter("Status API key").secret().env("STATUS_KEY");
   status = target().readOnly().executes(async () => {
     await $\`\${RuntimeTasks.execPath()} ${EVAL} \${${
-  JSON.stringify(STATUS)
-}} \${this.token.value ?? ""}\`;
+      JSON.stringify(STATUS)
+    }} \${this.token.value ?? ""}\`;
     console.log(\`console says \${this.token.value}\`);
   });
 }

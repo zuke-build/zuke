@@ -27,7 +27,7 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { format } from "node:util";
+import { format, inspect } from "node:util";
 import { processOutput } from "./stdio.ts";
 
 /** Something raw output bytes can be written to, like the process's stdout. */
@@ -42,6 +42,13 @@ export interface OutputSink {
   stdout: ByteWriter;
   /** Receives the child's stderr. */
   stderr: ByteWriter;
+  /**
+   * When true, a command started under this sink gets no stdin unless it was
+   * given text to write: the process's own stdin is not the command's to read.
+   * Under `zuke mcp` over stdio it is the client's JSON-RPC requests, which a
+   * command reading its inherited stdin would consume.
+   */
+  readonly detachStdin?: boolean;
 }
 
 /** Per-async-context store holding the current output sink, if any. */
@@ -82,9 +89,25 @@ const CONSOLE_ROUTES = [
   ["log", "stdout"],
   ["info", "stdout"],
   ["debug", "stdout"],
+  ["dir", "stdout"],
+  ["dirxml", "stdout"],
   ["warn", "stderr"],
   ["error", "stderr"],
 ] as const;
+
+/**
+ * How a routed console method formats its arguments: `console.dir` inspects
+ * its one value with the options it was given, as the console does, rather
+ * than printing the options too; every other method formats like `log`.
+ */
+function formatted(method: string, data: unknown[]): string {
+  if (method !== "dir") return format(...data);
+  const [value, options] = data;
+  return inspect(
+    value,
+    typeof options === "object" && options !== null ? options : {},
+  );
+}
 
 /** The wrappers {@link routeConsole} installed, so it never wraps one twice. */
 const routed = new WeakSet<(...data: unknown[]) => void>();
@@ -101,15 +124,15 @@ const encoder = new TextEncoder();
  * wrapped in turn rather than left to bypass the sink.
  */
 function routeConsole(): void {
-  // shortcut: the line-oriented methods only; `console.table`, `dir`, `group`
-  // and `trace` still print directly. Route them too if a build relies on one.
+  // `table`, `group` and `trace` print through `log` and `error`, so they are
+  // routed by those. `dir` writes directly, so it is wrapped itself.
   for (const [method, stream] of CONSOLE_ROUTES) {
     const previous = console[method];
     if (routed.has(previous)) continue;
     const wrapper = (...data: unknown[]): void => {
       const sink = storage.getStore();
       if (sink === undefined) return previous(...data);
-      writeAll(sink[stream], encoder.encode(format(...data) + "\n"));
+      writeAll(sink[stream], encoder.encode(formatted(method, data) + "\n"));
     };
     routed.add(wrapper);
     console[method] = wrapper;

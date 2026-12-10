@@ -8,6 +8,7 @@ import {
   DEFAULT_MAX_CAPTURED_BYTES,
   formatByteCap,
   TailBuffer,
+  truncatedText,
   truncationNotice,
 } from "../src/capture.ts";
 
@@ -137,4 +138,16 @@ test("TailBuffer with a cap of 0 keeps nothing and says so", () => {
   tail.push(encoder.encode("forwarded only"));
   assertEquals(tail.text(), "");
   assertEquals(tail.truncated, true);
+});
+
+test("truncatedText drops the cut first line under the notice, and leaves whole text alone", () => {
+  assertEquals(truncatedText("all\nof it", false, 4096), "all\nof it");
+  assertEquals(
+    truncatedText("t-fragment\nwhole line", true, 4096),
+    "[output truncated to last 4 KiB]\nwhole line",
+  );
+  assertEquals(
+    truncatedText("only a fragment", true, 4096),
+    "[output truncated to last 4 KiB]",
+  );
 });

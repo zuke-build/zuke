@@ -16,7 +16,10 @@
   `resume_check` and `cancel_run`). A `run:<target>` result is everything the
   run printed, in order — Zuke's lines plus the bodies' own `$` command output
   and `console.log` — redacted and bounded to its newest 8 MiB; none of it
-  reaches the server's stdout. Tier access with `--allow-run=<globs>` (an
+  reaches the server's stdout, and its commands get no stdin. Only registered
+  secrets (`.secret()` parameters, values registered at run time) are masked;
+  anything else a body prints reaches the caller as printed, and a registry
+  run's output is not masked at all. Tier access with `--allow-run=<globs>` (an
   allow-list over **invocation** — invoking a target runs its dependencies, and
   the read tools narrow to the allow-listed targets' closure), `--protect
   <globs>` + `ZUKE_OPERATOR_TOKEN` (enforced over a run's **whole plan**, so a

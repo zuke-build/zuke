@@ -50,6 +50,30 @@ export function truncationNotice(maxBytes: number): string {
 }
 
 /**
+ * The text a caller reads from a capture: as it is, or, when the cap cut its
+ * front, headed by {@link truncationNotice} and without the first line. The cut
+ * is made at a byte, so that line is a fragment — of a word, a multi-byte
+ * character, or a secret no redaction pattern would then match — and is
+ * dropped whole. The one place a truncated capture is turned into text.
+ *
+ * @param text The captured text.
+ * @param truncated Whether the cap was reached and leading bytes were lost.
+ * @param maxBytes The cap that applied, which the notice names.
+ */
+export function truncatedText(
+  text: string,
+  truncated: boolean,
+  maxBytes: number,
+): string {
+  if (!truncated) return text;
+  const newline = text.indexOf("\n");
+  const rest = newline === -1 ? "" : text.slice(newline + 1);
+  return rest === ""
+    ? truncationNotice(maxBytes)
+    : `${truncationNotice(maxBytes)}\n${rest}`;
+}
+
+/**
  * Reject a capture cap {@link captureStream} cannot honour — anything that is
  * not a positive whole number of bytes — at the setter, before a process is
  * spawned, rather than letting the trim loop fail mid-stream with an opaque

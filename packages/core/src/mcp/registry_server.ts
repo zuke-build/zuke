@@ -36,7 +36,7 @@ import {
   type Captured,
   captureStream,
   DEFAULT_MAX_CAPTURED_BYTES,
-  truncationNotice,
+  truncatedText,
 } from "../capture.ts";
 import { fileURLToPath } from "node:url";
 import { denoExecutable } from "../host.ts";
@@ -188,9 +188,11 @@ export const defaultRegistryRunner: RegistryRunner = async (
 
 /** A capture's text, headed by the truncation notice when bytes were lost. */
 function capturedText(captured: Captured): string {
-  return captured.truncated
-    ? `${truncationNotice(DEFAULT_MAX_CAPTURED_BYTES)}\n${captured.text}`
-    : captured.text;
+  return truncatedText(
+    captured.text,
+    captured.truncated,
+    DEFAULT_MAX_CAPTURED_BYTES,
+  );
 }
 
 /** Options for {@link RegistryMcpServer}. */

@@ -11,6 +11,9 @@ import {
 import { truncationNotice } from "../src/capture.ts";
 import { RunOutput } from "../src/mcp/run_output.ts";
 import { Redactor } from "../src/redact.ts";
+import { RuntimeTasks } from "../src/runtime_tasks.ts";
+import { $ } from "../src/shell.ts";
+import { EVAL } from "../../../tests/_eval.ts";
 
 const encoder = new TextEncoder();
 
@@ -167,4 +170,60 @@ test("withRunRedactors collects every run's redactor, and none outside", async (
   });
   assertEquals(seen.length, 2);
   assertStringIncludes(seen[1].redact("two"), "[redacted]");
+});
+
+test("RunOutput masks a secret split by a write on the other stream", async () => {
+  const output = new RunOutput(1024, recordingLog());
+  await output.run(() => {
+    announce("s3cr3t-status-key-0042");
+    ambientOutput().stdout.writeSync(encoder.encode("token=s3cr3t-sta"));
+    console.error("heartbeat");
+    ambientOutput().stdout.writeSync(encoder.encode("tus-key-0042\n"));
+    return Promise.resolve();
+  });
+  const text = output.finish();
+  assertEquals(text, "heartbeat\ntoken=[redacted]");
+});
+
+test("RunOutput decodes a character split by a write on the other stream", async () => {
+  const output = new RunOutput(1024, recordingLog());
+  const euro = encoder.encode("€\n");
+  await output.run(() => {
+    ambientOutput().stdout.writeSync(euro.subarray(0, 1));
+    ambientOutput().stderr.writeSync(encoder.encode("between\n"));
+    ambientOutput().stdout.writeSync(euro.subarray(1));
+    return Promise.resolve();
+  });
+  assertEquals(output.finish(), "between\n€");
+});
+
+test("RunOutput keeps an unfinished line until the end, and a line that never ends at the cap", async () => {
+  const output = new RunOutput(16, recordingLog());
+  await output.run(() => {
+    ambientOutput().stderr.writeSync(encoder.encode("no newline"));
+    ambientOutput().stdout.writeSync(encoder.encode("x".repeat(20)));
+    return Promise.resolve();
+  });
+  // The 20-byte line is kept once it reaches the cap, cut to its last 16
+  // bytes, and dropped as the cut line; the unfinished one follows it.
+  assertEquals(output.finish(), `${truncationNotice(16)}\nno newline`);
+});
+
+test("RunOutput sends a service the run leaves behind to the log, never the result", async () => {
+  const log = recordingLog();
+  const output = new RunOutput(1024, log);
+  const code = "console.log('service up'); " +
+    "setTimeout(() => console.log('service late'), 300)";
+  const service = await output.run(() =>
+    Promise.resolve($`${RuntimeTasks.execPath()} ${EVAL} ${code}`.spawn())
+  );
+  const text = output.finish();
+  assertEquals(text.includes("service late"), false);
+  await service.status;
+  const deadline = Date.now() + 5000;
+  while (!log.written.join("").includes("service late")) {
+    if (Date.now() > deadline) throw new Error("the late line never reached the log");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assertStringIncludes(log.written.join(""), "service late\n");
 });

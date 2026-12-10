@@ -33,7 +33,7 @@ import {
   checkMaxCapturedBytes,
   DEFAULT_MAX_CAPTURED_BYTES,
   drainStream,
-  truncationNotice,
+  truncatedText,
 } from "./capture.ts";
 import { WriteSettings } from "./file_settings.ts";
 import { openForWrite, type WritableFile } from "./fs.ts";
@@ -178,9 +178,11 @@ export class CommandOutput {
    * a caller reading the output cannot mistake a tail for the whole of it.
    */
   text(): string {
-    const text = this.stdout.trim();
-    if (!this.truncated) return text;
-    return `${truncationNotice(this.maxCapturedBytes)}\n${text}`;
+    return truncatedText(
+      this.stdout,
+      this.truncated,
+      this.maxCapturedBytes,
+    ).trim();
   }
 }
 
@@ -463,7 +465,12 @@ export class Command implements PromiseLike<CommandOutput> {
         // Piped only when there is something to write: otherwise the child keeps
         // the inherited stdin it has always had, so a tool that prompts still
         // works.
-        stdin: this.#stdin === undefined ? "inherit" : "piped",
+        // A sink that detaches stdin (an MCP run's) gives it none at all.
+        stdin: this.#stdin !== undefined
+          ? "piped"
+          : scopedOutput()?.detachStdin === true
+          ? "null"
+          : "inherit",
         stdout: "piped",
         stderr: "piped",
         // Cancellation (an explicit `.signal()`, else the executor's ambient run
@@ -654,6 +661,7 @@ export class Command implements PromiseLike<CommandOutput> {
       args,
       cwd: this.#cwd,
       env: this.#env,
+      stdin: sink?.detachStdin === true ? "null" : "inherit",
       stdout: stdio,
       stderr: stdio,
       signal: this.#signal ?? ambientSignal(),

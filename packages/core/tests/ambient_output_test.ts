@@ -217,3 +217,42 @@ for (let i = 0; i < 512; i++) console.log(line);`;
     await proc.stop();
   }
 });
+
+test("withAmbientOutput: console.dir goes to the sink, inspected with its options", async () => {
+  const origDir = console.dir;
+  const direct: unknown[] = [];
+  console.dir = (value: unknown) => void direct.push(value);
+  try {
+    const stdout = recorder();
+    await withAmbientOutput({ stdout, stderr: recorder() }, () => {
+      console.dir({ dir: 1 });
+      console.dir({ deep: { deeper: { deepest: 1 } } }, { depth: 0 });
+      console.dirxml("xml", 2);
+      return Promise.resolve();
+    });
+    assertEquals(stdout.text(), "{ dir: 1 }\n{ deep: [Object] }\nxml 2\n");
+    assertEquals(direct, []);
+  } finally {
+    console.dir = origDir;
+  }
+});
+
+test("withAmbientOutput: a sink that detaches stdin gives commands and services none", async () => {
+  const stdout = recorder();
+  // Reads stdin to its end and reports how much it got: with no stdin, the
+  // end comes at once and nothing was read.
+  const code = `let n = 0; process.stdin.on("data", (c) => (n += c.length))` +
+    `.on("end", () => console.log("read " + n));`;
+  const service = await withAmbientOutput(
+    { stdout, stderr: recorder(), detachStdin: true },
+    async () => {
+      const ran = await $`${RuntimeTasks.execPath()} ${EVAL} ${code}`
+        .quiet();
+      stdout.writeSync(encoder.encode(`command ${ran.text()}\n`));
+      return $`${RuntimeTasks.execPath()} ${EVAL} ${code}`.spawn();
+    },
+  );
+  assertEquals((await service.status).code, 0);
+  await until(() => stdout.text().split("\n").length > 2);
+  assertEquals(stdout.text(), "command read 0\nread 0\n");
+});

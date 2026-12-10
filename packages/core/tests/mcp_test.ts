@@ -615,7 +615,7 @@ test("concurrent runs each get only their own body output", async () => {
   assertEquals(right.text.includes("left"), false);
 });
 
-test("a service a run leaves behind prints to the log, not the result or stdout", async () => {
+test("a service a run leaves behind is not in the tool's result", async () => {
   let service: SpawnedProcess | undefined;
   class Leaves extends Build {
     serve = target().readOnly().executes(() => {
@@ -624,20 +624,13 @@ test("a service a run leaves behind prints to the log, not the result or stdout"
           .spawn();
     });
   }
-  const printed: string[] = [];
-  const original = console.log;
-  console.log = (...data: unknown[]) => void printed.push(data.join(" "));
-  try {
-    const server = new McpServer(new Leaves(), { allowRun: true });
-    const out = callText(resultOf(
-      await server.handleMessage(req("tools/call", { name: "run:serve" })),
-    ));
-    assertEquals(out.isError, false);
-    assertEquals(out.text.includes("service late"), false);
-    // The service outlives the tool call; wait for it to finish printing.
-    await service?.status;
-  } finally {
-    console.log = original;
-  }
-  assertEquals(printed.some((line) => line.includes("service")), false);
+  const server = new McpServer(new Leaves(), { allowRun: true });
+  const out = callText(resultOf(
+    await server.handleMessage(req("tools/call", { name: "run:serve" })),
+  ));
+  assertEquals(out.isError, false);
+  assertEquals(out.text.includes("service late"), false);
+  // Where its late output goes instead, the log and not stdout, is
+  // mcp_run_output_test's: it injects a recording log.
+  await service?.status;
 });

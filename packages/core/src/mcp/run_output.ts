@@ -18,7 +18,19 @@
  * capture is (see {@link "../capture.ts".TailBuffer}). And it is masked: the
  * body's bytes never passed through the reporter's redaction, so the text is
  * redacted on the way out with the run's own {@link Redactor}, the one every
- * `secret` parameter and every value registered at run time is in.
+ * `secret` parameter and every value registered at run time is in. Only those
+ * values are masked: anything else a target prints reaches the caller as it
+ * was printed.
+ *
+ * Each stream is decoded on its own and kept a whole line at a time, so a
+ * write on one stream never lands inside a line of the other: a secret, or a
+ * multi-byte character, split across two writes stays whole for the redactor
+ * even with the other stream's output between them. Two commands writing to the
+ * same stream at once can still interleave within a line.
+ *
+ * Its commands get no stdin unless given text to write (see
+ * {@link "../ambient_output.ts".OutputSink.detachStdin}): over stdio the
+ * server's stdin is the client's requests.
  *
  * Once the tool has its text the capture is sealed. A process the run started
  * that outlives it — a service, a command not awaited — keeps printing, and
@@ -38,7 +50,7 @@ import { withRunRedactors } from "../ambient_redactor.ts";
 import {
   DEFAULT_MAX_CAPTURED_BYTES,
   TailBuffer,
-  truncationNotice,
+  truncatedText,
 } from "../capture.ts";
 import type { Redactor } from "../redact.ts";
 import type { Reporter } from "../reporter.ts";
@@ -46,8 +58,11 @@ import { processOutput } from "../stdio.ts";
 
 const encoder = new TextEncoder();
 
-/** The streams output arrives on, each decoded on its own once forwarded. */
+/** The streams output arrives on, each decoded on its own. */
 type Stream = "stdout" | "stderr";
+
+/** Both streams, in the order their unfinished lines are kept at the end. */
+const STREAMS: readonly Stream[] = ["stdout", "stderr"];
 
 /** Collects what one run prints, for an MCP tool to return. */
 export class RunOutput {
@@ -57,6 +72,8 @@ export class RunOutput {
   readonly #redactors: Redactor[] = [];
   /** What the run printed so far; `undefined` once {@link finish} sealed it. */
   #tail: TailBuffer | undefined;
+  /** Each stream's text after its last newline, held until the line ends. */
+  readonly #pending: Record<Stream, string> = { stdout: "", stderr: "" };
   /** One decoder per stream, so a character split across writes survives. */
   readonly #decoders = {
     stdout: new TextDecoder(),
@@ -96,6 +113,7 @@ export class RunOutput {
   readonly output: OutputSink = {
     stdout: this.#writer("stdout"),
     stderr: this.#writer("stderr"),
+    detachStdin: true,
   };
 
   /**
@@ -116,15 +134,14 @@ export class RunOutput {
   finish(): string {
     const tail = this.#tail;
     if (tail === undefined) return "";
-    this.#tail = undefined;
-    let text = tail.text();
-    if (tail.truncated) {
-      // The cut is made at a byte, so the first line is a fragment — possibly
-      // of a secret, which no pattern would then match. Drop it whole.
-      const newline = text.indexOf("\n");
-      text = `${truncationNotice(this.#maxBytes)}\n` +
-        (newline === -1 ? "" : text.slice(newline + 1));
+    for (const stream of STREAMS) {
+      const rest = this.#pending[stream] + this.#decoders[stream].decode();
+      this.#pending[stream] = "";
+      // Ended, so the other stream's unfinished line does not run into it.
+      if (rest !== "") tail.push(encoder.encode(rest + "\n"));
     }
+    this.#tail = undefined;
+    const text = truncatedText(tail.text(), tail.truncated, this.#maxBytes);
     return this.#redact(text).replace(/\n$/, "");
   }
 
@@ -132,8 +149,8 @@ export class RunOutput {
   #writer(stream: Stream): ByteWriter {
     return {
       writeSync: (p) => {
-        // Copied: the stream may reuse the chunk's memory for its next read.
-        this.#write(stream, p.slice());
+        // Used before this returns, so the chunk need not be copied.
+        this.#write(stream, p);
         return p.length;
       },
     };
@@ -141,14 +158,25 @@ export class RunOutput {
 
   /** Keep `bytes` while capturing; once sealed, forward them to the log. */
   #write(stream: Stream, bytes: Uint8Array): void {
+    const text = this.#decoders[stream].decode(bytes, { stream: true });
     if (this.#tail !== undefined) {
-      this.#tail.push(bytes);
+      // Whole lines only, so the other stream cannot split one. A line that
+      // never ends is kept once it reaches the cap, which it would fill anyway.
+      const pending = this.#pending[stream] + text;
+      const end = pending.lastIndexOf("\n") + 1;
+      if (end === 0 && pending.length >= this.#maxBytes) {
+        // Ended here, as at the end of the run, for the same reason.
+        this.#pending[stream] = "";
+        this.#tail.push(encoder.encode(pending + "\n"));
+        return;
+      }
+      this.#pending[stream] = pending.slice(end);
+      if (end > 0) this.#tail.push(encoder.encode(pending.slice(0, end)));
       return;
     }
     // Sealed: redacted a write at a time. A secret split across two writes is
     // not matched here, which is the cost of not holding back a live process's
     // output — the log is the operator's, never the caller's.
-    const text = this.#decoders[stream].decode(bytes, { stream: true });
     try {
       writeAll(this.#log, encoder.encode(this.#redact(text)));
     } catch {
