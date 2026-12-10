@@ -54,20 +54,29 @@ class FinishBuild extends StatusBuild {
   }
 }
 
+/** Off a GitHub Actions runner, where `--mask-output` masks every line. */
+const OFF_RUNNER = { GITHUB_ACTIONS: undefined };
+
+/** On a GitHub Actions runner, with no job summary to write. */
+const ON_RUNNER = { GITHUB_ACTIONS: "true", GITHUB_STEP_SUMMARY: undefined };
+
 /**
- * Run `build`'s `status` through `main()` off a GitHub Actions runner, where
- * `--mask-output` masks every line, even when the tests run on one; returns
- * its result and what its bodies printed. `options` go to `main()`.
+ * Run `build`'s `status` through `main()` with `env` applied to the process
+ * environment (off a runner by default, even when the tests run on one) and
+ * `options` passed to `main()`; returns its result and what its bodies printed.
  */
-async function offRunner(
+async function runStatus(
   build: typeof StatusBuild,
   args: string[],
-  options: MainOptions = {},
+  { env = OFF_RUNNER, options = {} }: {
+    env?: Record<string, string | undefined>;
+    options?: MainOptions;
+  } = {},
 ): Promise<CliResult & { printed: string }> {
   const stdout = recorder();
   const stderr = recorder();
   let result: CliResult = { code: -1, out: "", err: "" };
-  await withEnv({ GITHUB_ACTIONS: undefined }, async () => {
+  await withEnv(env, async () => {
     result = await withAmbientOutput(
       { stdout, stderr },
       () => runCli(build, ["status", ...args], options),
@@ -78,7 +87,7 @@ async function offRunner(
 
 /** Run `status` through `main()`, returning what its bodies printed. */
 async function bodyOutput(args: string[]): Promise<string> {
-  const result = await offRunner(StatusBuild, args);
+  const result = await runStatus(StatusBuild, args);
   assertEquals(result.code, 0, result.err);
   return result.printed;
 }
@@ -106,7 +115,7 @@ test("without --mask-output a CLI run's body output is passed on as printed", as
 });
 
 test("--mask-output reports an error that escapes the run masked", async () => {
-  const result = await offRunner(FinishBuild, ["--mask-output"]);
+  const result = await runStatus(FinishBuild, ["--mask-output"]);
   assertEquals(result.code, 1);
   const printed = result.printed + result.out + result.err;
   assertStringIncludes(printed, "finish failed with [redacted]");
@@ -115,8 +124,10 @@ test("--mask-output reports an error that escapes the run masked", async () => {
 
 test("--mask-output reports an escaped error through the caller's reporter", async () => {
   const errors: string[] = [];
-  const result = await offRunner(FinishBuild, ["--mask-output"], {
-    reporter: { info: () => {}, error: (line) => errors.push(line) },
+  const result = await runStatus(FinishBuild, ["--mask-output"], {
+    options: {
+      reporter: { info: () => {}, error: (line) => errors.push(line) },
+    },
   });
   assertEquals(result.code, 1);
   assertEquals(errors.includes("finish failed with [redacted]"), true);
@@ -127,20 +138,11 @@ test("--mask-output reports an escaped error through the caller's reporter", asy
 test("under GitHub Actions --mask-output leaves the add-mask directive for the runner", async () => {
   // The output is the runner's log: masked, the directive would register the
   // placeholder, and the runner would stop masking the value itself.
-  let masked = "";
-  await withEnv(
-    { GITHUB_ACTIONS: "true", GITHUB_STEP_SUMMARY: undefined },
-    async () => {
-      const stdout = recorder();
-      const stderr = recorder();
-      const result = await withAmbientOutput(
-        { stdout, stderr },
-        () => runCli(StatusBuild, ["status", "--mask-output"]),
-      );
-      assertEquals(result.code, 0, result.err);
-      masked = stdout.text() + stderr.text() + result.out + result.err;
-    },
-  );
+  const result = await runStatus(StatusBuild, ["--mask-output"], {
+    env: ON_RUNNER,
+  });
+  assertEquals(result.code, 0, result.err);
+  const masked = result.printed + result.out + result.err;
   assertStringIncludes(masked, `::add-mask::${SECRET}`);
   assertStringIncludes(masked, "key [redacted]");
   assertStringIncludes(masked, "console says [redacted]");
@@ -187,29 +189,27 @@ test("a registry run tool returns the spawned build's output masked", async () =
     // resolves its own secret.
     // On a runner too: the spawned build's output is the client's, so it gets
     // no GITHUB_ACTIONS and prints no add-mask directive naming the secret.
-    await withEnv({
-      STATUS_KEY: SECRET,
-      DEPLOY_TOKEN,
-      GITHUB_ACTIONS: "true",
-      GITHUB_STEP_SUMMARY: undefined,
-    }, async () => {
-      const { text, isError } = callResult(
-        await server.handleMessage({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name: "run:StatusBuild:status", arguments: {} },
-        }),
-      );
-      assertEquals(isError, false, text);
-      assertStringIncludes(text, "key [redacted]");
-      assertStringIncludes(text, "warn [redacted]");
-      assertStringIncludes(text, "console says [redacted]");
-      assertStringIncludes(text, "env [redacted]");
-      assertStringIncludes(text, "succeeded");
-      assertEquals(text.includes(SECRET), false);
-      assertEquals(text.includes(DEPLOY_TOKEN), false);
-      assertEquals(text.includes("::add-mask::"), false);
-    });
+    await withEnv(
+      { STATUS_KEY: SECRET, DEPLOY_TOKEN, ...ON_RUNNER },
+      async () => {
+        const { text, isError } = callResult(
+          await server.handleMessage({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "run:StatusBuild:status", arguments: {} },
+          }),
+        );
+        assertEquals(isError, false, text);
+        assertStringIncludes(text, "key [redacted]");
+        assertStringIncludes(text, "warn [redacted]");
+        assertStringIncludes(text, "console says [redacted]");
+        assertStringIncludes(text, "env [redacted]");
+        assertStringIncludes(text, "succeeded");
+        assertEquals(text.includes(SECRET), false);
+        assertEquals(text.includes(DEPLOY_TOKEN), false);
+        assertEquals(text.includes("::add-mask::"), false);
+      },
+    );
   }, { prefix: "zuke-registry-out-" });
 });
