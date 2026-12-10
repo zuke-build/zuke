@@ -117,7 +117,11 @@ test("a real mcp process keeps its stdout pure JSON-RPC while a run prints", asy
     const out =
       await $`${RuntimeTasks.execPath()} ${RUN_SCRIPT} ${file} mcp --allow-run`
         .cwd(dir)
-        .env({ STATUS_KEY: SECRET, ZUKE_NO_BANNER: "1" })
+        .env({
+          STATUS_KEY: SECRET,
+          ZUKE_NO_BANNER: "1",
+          ZUKE_STATE_DIR: `${dir}/state`,
+        })
         .stdin(REQUESTS)
         .quiet()
         .noThrow();
