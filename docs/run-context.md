@@ -378,8 +378,11 @@ When the signal aborts:
   rather than when the last of them exits. On POSIX each command runs in a
   process group of its own for that, except one whose stdin is the terminal,
   which only the terminal's group can read; that one is stopped alone, and
-  `Ctrl-C` reaches all of its group from the terminal anyway. On Windows the
-  command's process tree is ended.
+  `Ctrl-C` reaches all of its group from the terminal anyway. Under Deno a
+  group is used only with unscoped `--allow-run`, which signalling one needs.
+  The `SIGKILL` reaches a process that ignored the `SIGTERM` even after the
+  command itself has exited, and a second `Ctrl-C`, which exits at once,
+  kills the groups first. On Windows the command's process tree is ended.
 
   ```ts
   ship = target().executes(async () => {

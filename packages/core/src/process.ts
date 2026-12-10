@@ -89,6 +89,26 @@ function signalGroup(pgid: number, signal: Signal): void {
   process.kill(-pgid, signal);
 }
 
+/** Whether a process of the group `pgid` leads is still running. */
+function groupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether this process may signal a group it did not start by name. Deno asks
+ * for unscoped run permission for that; asked for it, a stop would wait on a
+ * prompt, and refused it, the group would never be stopped.
+ */
+function canSignalGroups(): boolean {
+  return !ON_DENO ||
+    Deno.permissions.querySync({ name: "run" }).state === "granted";
+}
+
 /** End the process `pid` and everything under it with `taskkill`. */
 async function endTree(pid: number): Promise<boolean> {
   const ended = await runProcess("taskkill", {
@@ -109,7 +129,8 @@ async function endTree(pid: number): Promise<boolean> {
  *
  * A child started as a {@link ProcessOptions.tree} is stopped with everything
  * it started, see `./process_tree.ts`: on POSIX it leads a process group of
- * its own, unless it reads the terminal; on Windows its tree is ended with
+ * its own, unless it reads the terminal or Deno lacks the run permission to
+ * signal a group; on Windows its tree is ended with
  * `taskkill`.
  *
  * @throws when the command cannot be started and the runtime knows at once,
@@ -128,8 +149,9 @@ export function spawnProcess(
       windows: WINDOWS,
       stdin: options.stdin,
       stdinIsTerminal: () => isatty(0),
+      canSignalGroups,
     },
-    { signal: signalGroup, end: endTree },
+    { signal: signalGroup, alive: groupAlive, end: endTree },
   );
   const group = stop.kind === "group";
   const child = ON_DENO

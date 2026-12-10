@@ -11,6 +11,7 @@ import { test } from "../../../tests/_testing.ts";
 import { assertEquals, assertThrows } from "../../../tests/_assert.ts";
 import type { ChildProcess } from "../src/process.ts";
 import {
+  killTrees,
   stopOnAbort,
   TreeChild,
   type TreeStop,
@@ -66,6 +67,7 @@ class FakeChild implements ChildProcess {
 function recordingGroup(
   sent: Array<[number, Signal]>,
   fails = false,
+  alive = false,
 ): TreeStop {
   return {
     kind: "group",
@@ -73,12 +75,14 @@ function recordingGroup(
       sent.push([pgid, signal]);
       if (fails) throw new Error("ESRCH");
     },
+    alive: () => alive,
   };
 }
 
 /** The stoppers {@link treeStop} picks from, recognisable by identity. */
 const STOPPERS = {
   signal: () => {},
+  alive: () => false,
   end: () => Promise.resolve(true),
 };
 
@@ -88,9 +92,16 @@ function kindFor(
   stdin: "piped" | "null" | "inherit" | undefined,
   terminal: boolean,
   windows = false,
+  canSignal = true,
 ): string {
   return treeStop(
-    { tree, windows, stdin, stdinIsTerminal: () => terminal },
+    {
+      tree,
+      windows,
+      stdin,
+      stdinIsTerminal: () => terminal,
+      canSignalGroups: () => canSignal,
+    },
     STOPPERS,
   ).kind;
 }
@@ -110,8 +121,19 @@ test("treeStop: on POSIX a child that cannot read the terminal gets a group of i
     windows: false,
     stdin: "null",
     stdinIsTerminal: () => false,
+    canSignalGroups: () => true,
   }, STOPPERS);
-  assertEquals(stop.kind === "group" && stop.signal === STOPPERS.signal, true);
+  assertEquals(
+    stop.kind === "group" && stop.signal === STOPPERS.signal &&
+      stop.alive === STOPPERS.alive,
+    true,
+  );
+});
+
+test("treeStop: a child is stopped alone where this process may not signal a group", () => {
+  assertEquals(kindFor(true, "null", false, false, false), "alone");
+  // Windows walks the tree with taskkill, which needs no group signal.
+  assertEquals(kindFor(true, "null", false, true, false), "tree");
 });
 
 test("treeStop: a child that reads the terminal stays in its group, stopped alone", () => {
@@ -126,28 +148,33 @@ test("treeStop: on Windows a tree is walked, whatever its stdin", () => {
     windows: true,
     stdin: "null",
     stdinIsTerminal: () => false,
+    canSignalGroups: () => true,
   }, STOPPERS);
   assertEquals(stop.kind === "tree" && stop.end === STOPPERS.end, true);
 });
 
-test("TreeChild: a group child's kill signals the group, then the child", () => {
+test("TreeChild: a group child's kill signals the group, which holds the child, once", async () => {
   const child = new FakeChild(7);
   const sent: Array<[number, Signal]> = [];
   const tree = new TreeChild(child, recordingGroup(sent));
   tree.kill("SIGTERM");
   assertEquals(sent, [[7, "SIGTERM"]]);
-  assertEquals(child.signals, ["SIGTERM"]);
+  // A second signal to the child would tell it twice: many tools read that
+  // as "skip the graceful shutdown".
+  assertEquals(child.signals, []);
   tree.kill();
   assertEquals(sent, [[7, "SIGTERM"], [7, "SIGTERM"]]);
+  await child.exit();
 });
 
-test("TreeChild: a group that has gone does not stop the child's own kill", () => {
+test("TreeChild: a group that has gone does not stop the child's own kill", async () => {
   const child = new FakeChild(7);
   const sent: Array<[number, Signal]> = [];
   const tree = new TreeChild(child, recordingGroup(sent, true));
   tree.kill("SIGKILL");
   assertEquals(sent, [[7, "SIGKILL"]]);
   assertEquals(child.signals, ["SIGKILL"]);
+  await child.exit();
 });
 
 test("TreeChild: once the child has exited, its group is signalled and kill still throws", async () => {
@@ -158,6 +185,47 @@ test("TreeChild: once the child has exited, its group is signalled and kill stil
   assertThrows(() => tree.kill(), TypeError, "already terminated");
   assertEquals(sent, [[7, "SIGTERM"]]);
   assertEquals(child.signals, []);
+});
+
+test("TreeChild: only a group lingers, and only while its group has a process", async () => {
+  const child = new FakeChild(7);
+  assertEquals(
+    new TreeChild(child, recordingGroup([], false, true)).lingers(),
+    true,
+  );
+  assertEquals(
+    new TreeChild(child, recordingGroup([], false, false)).lingers(),
+    false,
+  );
+  assertEquals(
+    new TreeChild(new FakeChild(-1), recordingGroup([], false, true)).lingers(),
+    false,
+  );
+  assertEquals(new TreeChild(child, { kind: "alone" }).lingers(), false);
+  assertEquals(
+    new TreeChild(child, { kind: "tree", end: () => Promise.resolve(true) })
+      .lingers(),
+    false,
+  );
+  await child.exit();
+});
+
+test("killTrees: kills the group of every running leader, and forgets those that exited", async () => {
+  const running = new FakeChild(11);
+  const exited = new FakeChild(12);
+  const alone = new FakeChild(13);
+  const sent: Array<[number, Signal]> = [];
+  new TreeChild(running, recordingGroup(sent));
+  new TreeChild(exited, recordingGroup(sent));
+  new TreeChild(alone, { kind: "alone" });
+  await exited.exit();
+  killTrees();
+  assertEquals(sent, [[11, "SIGKILL"]]);
+  assertEquals(alone.signals, []);
+  await running.exit();
+  killTrees();
+  assertEquals(sent, [[11, "SIGKILL"]]);
+  await alone.exit();
 });
 
 test("TreeChild: a child that never started signals no group", () => {

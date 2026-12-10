@@ -29,6 +29,9 @@ import type { CommandStatus, Signal } from "./signal.ts";
 /** Sends a signal to every process in the group `pgid` leads. */
 export type SignalGroup = (pgid: number, signal: Signal) => void;
 
+/** Whether any process of the group `pgid` leads is still running. */
+export type GroupAlive = (pgid: number) => boolean;
+
 /** Ends the process `pid` and every process under it, by force. */
 export type EndTree = (pid: number) => Promise<boolean>;
 
@@ -39,6 +42,8 @@ export type TreeStop =
     readonly kind: "group";
     /** How the group is signalled. */
     readonly signal: SignalGroup;
+    /** Whether the group still has a running process. */
+    readonly alive: GroupAlive;
   }
   | {
     /** The child's tree is ended by walking it: Windows. */
@@ -61,12 +66,19 @@ export interface TreeFacts {
   readonly stdin: ProcessStdio | undefined;
   /** Whether this process's own stdin is a terminal. */
   readonly stdinIsTerminal: () => boolean;
+  /**
+   * Whether this process may signal a group without asking: under Deno that
+   * takes unscoped run permission, and asking would stall a stop on a prompt.
+   */
+  readonly canSignalGroups: () => boolean;
 }
 
 /** The ways a tree is stopped, for {@link treeStop} to choose from. */
 export interface TreeStoppers {
   /** How a process group is signalled. */
   readonly signal: SignalGroup;
+  /** Whether a process group still has a running process. */
+  readonly alive: GroupAlive;
   /** How a Windows tree is ended. */
   readonly end: EndTree;
 }
@@ -75,7 +87,8 @@ export interface TreeStoppers {
  * How a child is stopped with what it starts. A child not asked to be is
  * stopped alone. On POSIX it gets a process group of its own, unless it
  * reads the terminal, which only a process in the terminal's foreground
- * group may; on Windows its tree is walked.
+ * group may, or this process may not signal a group; on Windows its tree is
+ * walked.
  *
  * @param facts The child and the platform.
  * @param stoppers The group signal and the tree walk to use.
@@ -85,9 +98,27 @@ export function treeStop(facts: TreeFacts, stoppers: TreeStoppers): TreeStop {
   if (facts.windows) return { kind: "tree", end: stoppers.end };
   const readsTerminal = facts.stdin !== "piped" && facts.stdin !== "null" &&
     facts.stdinIsTerminal();
-  return readsTerminal
+  return readsTerminal || !facts.canSignalGroups()
     ? { kind: "alone" }
-    : { kind: "group", signal: stoppers.signal };
+    : { kind: "group", signal: stoppers.signal, alive: stoppers.alive };
+}
+
+/** The children leading a group of their own, until they exit. */
+const LEADERS = new Set<TreeChild>();
+
+/**
+ * Kill every process group a running child leads, at once. For a process
+ * about to exit without waiting for its children to stop: they are in groups
+ * of their own, so nothing else would reach them.
+ */
+export function killTrees(): void {
+  for (const leader of LEADERS) {
+    try {
+      leader.kill("SIGKILL");
+    } catch {
+      // Exited in the meantime.
+    }
+  }
 }
 
 /**
@@ -114,10 +145,13 @@ export class TreeChild implements ChildProcess {
   constructor(child: ChildProcess, stop: TreeStop) {
     this.#child = child;
     this.#stop = stop;
-    child.status.then(
-      () => this.#exited = true,
-      () => this.#exited = true,
-    );
+    const leads = stop.kind === "group" && child.pid > 0;
+    if (leads) LEADERS.add(this);
+    const exited = () => {
+      this.#exited = true;
+      LEADERS.delete(this);
+    };
+    child.status.then(exited, exited);
   }
 
   /** The operating-system process id; `-1` for a child that never started. */
@@ -152,9 +186,11 @@ export class TreeChild implements ChildProcess {
   kill(signal: Signal = "SIGTERM"): void {
     const stop = this.#stop;
     const pid = this.#child.pid;
+    let signalled = false;
     if (stop.kind === "group" && pid > 0) {
       try {
         stop.signal(pid, signal);
+        signalled = true;
       } catch {
         // The group has gone; the child's own kill below says whether the
         // child went with it.
@@ -163,11 +199,25 @@ export class TreeChild implements ChildProcess {
     if (this.#exited) {
       throw new TypeError("Child process has already terminated");
     }
+    // The group's signal reached the child too: a second would read, to
+    // many tools, as being told twice to hurry.
+    if (signalled) return;
     if (stop.kind === "tree" && pid > 0) {
       this.#endTree(stop.end, pid, signal);
       return;
     }
     this.#child.kill(signal);
+  }
+
+  /**
+   * Whether a process the child started is still running in its group, which
+   * may outlive the child. Only a group can say: a child stopped alone, or a
+   * Windows tree, never lingers.
+   */
+  lingers(): boolean {
+    const stop = this.#stop;
+    const pid = this.#child.pid;
+    return stop.kind === "group" && pid > 0 && stop.alive(pid);
   }
 
   /**

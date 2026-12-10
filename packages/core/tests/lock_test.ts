@@ -268,9 +268,15 @@ test("a holder whose run is already settled is reported as stopping, not as one 
   }
 });
 
-test("a holder whose run is live, gone or unreadable gets the target's own advice", async () => {
+test("a holder whose run is live, finished, gone or unreadable gets the target's own advice", async () => {
   for (
-    const run of ["running", "suspended", undefined, "unreadable"] as const
+    const run of [
+      "running",
+      "suspended",
+      "succeeded",
+      undefined,
+      "unreadable",
+    ] as const
   ) {
     const store = new FakeStore(5);
     store.holderRun = run;

@@ -921,6 +921,7 @@ export async function settleExternally(
         undefined,
         gone,
       );
+      if (!gone) reporter.info(OWNER_STOPPING);
       return {
         runId,
         status: intended,

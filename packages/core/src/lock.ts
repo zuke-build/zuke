@@ -82,8 +82,9 @@ function stoppingHolderGuidance(
 }
 
 /**
- * The status of the run `runId` when it has already been settled while its
- * process may still be stopping, or `undefined` when the run is live, gone or
+ * The status of the run `runId` when a cancel, or a sweep past its deadline,
+ * may have settled it while its process is still stopping: cancelling,
+ * cancelled or failed. `undefined` when the run is live, gone, succeeded or
  * cannot be read: a store that cannot answer says nothing about the run.
  */
 async function settledStatus(
@@ -92,7 +93,10 @@ async function settledStatus(
 ): Promise<RunStatus | undefined> {
   try {
     const status = (await store.getRun(runId))?.record.status;
-    return status === "running" || status === "suspended" ? undefined : status;
+    return status === "cancelling" || status === "cancelled" ||
+        status === "failed"
+      ? status
+      : undefined;
   } catch {
     return undefined;
   }

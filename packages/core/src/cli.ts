@@ -7,6 +7,7 @@
  */
 
 import { runProcess } from "./process.ts";
+import { killTrees } from "./process_tree.ts";
 import process from "node:process";
 import { makeTempDir, remove, writeFile } from "./fs.ts";
 import { type Build, discoverGroups, discoverTargets } from "./build.ts";
@@ -1766,6 +1767,9 @@ function installCancelSignals(controller: AbortController): () => void {
   const onSignal = () => {
     if (cancelling) {
       flushInFlightOutput();
+      // The commands still running lead groups of their own, which the
+      // terminal's signal does not reach: kill them rather than orphan them.
+      killTrees();
       process.exit(130);
     }
     cancelling = true;
