@@ -17,6 +17,11 @@ const encoder = new TextEncoder();
  */
 const NO_ENV = {};
 
+/** A masked output to `to`, off a runner and with no environment credentials. */
+function masking(to: ReturnType<typeof streams>): MaskedOutput {
+  return new MaskedOutput((s) => s.to(to).runnerLog(false).env(NO_ENV));
+}
+
 /** A stdout and a stderr that record what reaches them. */
 function streams() {
   const stdout = recorder();
@@ -35,7 +40,7 @@ const StatusBuild = statusBuild(SECRET, STATUS);
 test("MaskedOutput masks a run's command and console output with its own redactor", async () => {
   const to = streams();
   const build = new StatusBuild();
-  const result = await new MaskedOutput(to, undefined, false, NO_ENV).run(() =>
+  const result = await masking(to).run(() =>
     execute(build, build.status, { silent: true })
   );
   assertEquals(result.ok, true);
@@ -48,7 +53,7 @@ test("MaskedOutput masks a run's command and console output with its own redacto
 
 test("MaskedOutput masks a secret split across two writes, the other stream between", async () => {
   const to = streams();
-  await new MaskedOutput(to, undefined, false, NO_ENV).run(() => {
+  await masking(to).run(() => {
     announceSecret("hunter2-secret");
     ambientOutput().stdout.writeSync(encoder.encode("token=hunter2-sec"));
     ambientOutput().stderr.writeSync(encoder.encode("a warning\n"));
@@ -61,7 +66,7 @@ test("MaskedOutput masks a secret split across two writes, the other stream betw
 
 test("MaskedOutput releases each stream's unfinished line when the run ends", async () => {
   const to = streams();
-  await new MaskedOutput(to, undefined, false, NO_ENV).run(() => {
+  await masking(to).run(() => {
     announceSecret("swordfish-pass");
     ambientOutput().stdout.writeSync(encoder.encode("out swordfish-pass"));
     ambientOutput().stderr.writeSync(encoder.encode("err"));
@@ -76,7 +81,7 @@ test("MaskedOutput releases what it holds when the run throws", async () => {
   const to = streams();
   let thrown: unknown;
   try {
-    await new MaskedOutput(to, undefined, false, NO_ENV).run(() => {
+    await masking(to).run(() => {
       ambientOutput().stdout.writeSync(encoder.encode("before the throw"));
       return Promise.reject(new Error("boom"));
     });
@@ -90,7 +95,7 @@ test("MaskedOutput releases what it holds when the run throws", async () => {
 test("MaskedOutput keeps masking a process that outlives the run", async () => {
   const to = streams();
   let late = (): void => {};
-  await new MaskedOutput(to, undefined, false, NO_ENV).run(() => {
+  await masking(to).run(() => {
     announceSecret("left-behind-secret");
     // A service the run started keeps the sink it was started with.
     const sink = ambientOutput();
@@ -105,7 +110,7 @@ test("MaskedOutput keeps masking a process that outlives the run", async () => {
 
 test("MaskedOutput applies an embedded run's redactor too", async () => {
   const to = streams();
-  await new MaskedOutput(to, undefined, false, NO_ENV).run(() => {
+  await masking(to).run(() => {
     announceSecret("outer-secret-1");
     // A body that embeds `execute` announces its run's redactor as well.
     announceSecret("inner-secret-2");
@@ -117,12 +122,14 @@ test("MaskedOutput applies an embedded run's redactor too", async () => {
 
 test("MaskedOutput leaves a runner's add-mask directive as printed, and masks the rest", async () => {
   const to = streams();
-  await new MaskedOutput(to, undefined, true, NO_ENV).run(() => {
-    announceSecret("runner-secret-3");
-    // The directive must carry the value, or the runner masks the placeholder.
-    console.log("::add-mask::runner-secret-3\nthen runner-secret-3");
-    return Promise.resolve();
-  });
+  await new MaskedOutput((s) => s.to(to).runnerLog(true).env(NO_ENV)).run(
+    () => {
+      announceSecret("runner-secret-3");
+      // The directive must carry the value, or the runner masks the placeholder.
+      console.log("::add-mask::runner-secret-3\nthen runner-secret-3");
+      return Promise.resolve();
+    },
+  );
   assertEquals(
     to.stdout.text(),
     "::add-mask::runner-secret-3\nthen [redacted]\n",
@@ -131,7 +138,7 @@ test("MaskedOutput leaves a runner's add-mask directive as printed, and masks th
 
 test("MaskedOutput masks an add-mask directive when the output is no runner's", async () => {
   const to = streams();
-  await new MaskedOutput(to, undefined, false, NO_ENV).run(() => {
+  await masking(to).run(() => {
     announceSecret("client-secret-4");
     console.log("::add-mask::client-secret-4");
     return Promise.resolve();
@@ -152,7 +159,9 @@ test("MaskedOutput passes output on to the enclosing sink by default", async () 
 
 test("MaskedOutput releases an unending line masked, never splitting a secret", async () => {
   const to = streams();
-  await new MaskedOutput(to, 10, false, NO_ENV).run(() => {
+  await new MaskedOutput((s) =>
+    s.to(to).maxLineChars(10).runnerLog(false).env(NO_ENV)
+  ).run(() => {
     announceSecret("secret-value-123");
     // Past twice the cap with no newline, the raw cut would fall inside the
     // secret and release its tail on its own.
@@ -165,7 +174,9 @@ test("MaskedOutput releases an unending line masked, never splitting a secret", 
 });
 
 test("MaskedOutput.redact masks text with every run's redactor", async () => {
-  const masked = new MaskedOutput(streams(), undefined, false, NO_ENV);
+  const masked = new MaskedOutput((s) =>
+    s.to(streams()).runnerLog(false).env(NO_ENV)
+  );
   await masked.run(() => {
     announceSecret("thrown-secret-9");
     return Promise.resolve();
@@ -175,9 +186,9 @@ test("MaskedOutput.redact masks text with every run's redactor", async () => {
 
 test("MaskedOutput masks the credentials of the environment it is given", async () => {
   const to = streams();
-  await new MaskedOutput(to, undefined, false, {
-    DEPLOY_TOKEN: "given-env-token-5",
-  }).run(() => {
+  await new MaskedOutput((s) =>
+    s.to(to).runnerLog(false).env({ DEPLOY_TOKEN: "given-env-token-5" })
+  ).run(() => {
     console.log("token given-env-token-5");
     return Promise.resolve();
   });

@@ -51,7 +51,8 @@ import {
   writeAll,
 } from "./ambient_output.ts";
 import { RunRedactors } from "./ambient_redactor.ts";
-import type { Environment } from "./credential_env.ts";
+import { MaskedOutputSettings } from "./masked_output_settings.ts";
+import type { Configure } from "./tooling.ts";
 import { DEFAULT_MAX_CAPTURED_BYTES } from "./capture.ts";
 import { detectCiHost } from "./host.ts";
 import {
@@ -77,26 +78,18 @@ export class MaskedOutput {
   readonly #runner: boolean;
 
   /**
-   * @param to Where masked output goes: by default where it would have gone
-   *   unmasked, the enclosing output sink or else the process's own streams.
-   * @param maxLineChars How much of an unfinished line is held: past twice
-   *   this, all but its newest `maxLineChars` characters are released, masked.
-   * @param runner Whether the output is a GitHub Actions runner's log, which
-   *   is so when the run is on Actions: there each `::add-mask::` line is
-   *   passed on as printed, for the runner to learn the value it masks.
-   * @param env The environment whose credentials are masked too (see
-   *   `./credential_env.ts`); the process's own by default.
+   * @param configure Where masked output goes and what it is masked against;
+   *   see {@link MaskedOutputSettings} for each setting and its default.
    */
-  constructor(
-    to: OutputSink = ambientOutput(),
-    maxLineChars: number = DEFAULT_MAX_CAPTURED_BYTES,
-    runner: boolean = detectCiHost() === "github",
-    env?: Environment,
-  ) {
-    this.#redactors = new RunRedactors(env);
-    this.#to = to;
-    this.#runner = runner;
-    this.#lines = wholeLinesPerStream(maxLineChars, (text) => this.#mask(text));
+  constructor(configure: Configure<MaskedOutputSettings> = (s) => s) {
+    const settings = configure(new MaskedOutputSettings());
+    this.#redactors = new RunRedactors(settings.env_);
+    this.#to = settings.to_ ?? ambientOutput();
+    this.#runner = settings.runnerLog_ ?? detectCiHost() === "github";
+    this.#lines = wholeLinesPerStream(
+      settings.maxLineChars_ ?? DEFAULT_MAX_CAPTURED_BYTES,
+      (text) => this.#mask(text),
+    );
   }
 
   /**

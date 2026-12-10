@@ -25,7 +25,7 @@ import { withTemp } from "../_temp.ts";
 import { withEnv } from "../_env.ts";
 import { isRecord } from "../_workflow.ts";
 import { statusBuild, statusBuildSource } from "../_status_build.ts";
-import { runCli } from "./_harness.ts";
+import { type CliResult, runCli } from "./_harness.ts";
 
 /** The secret the fixtures resolve, which no masked output may carry. */
 const SECRET = "s3cr3t-registry-key-0042";
@@ -46,16 +46,32 @@ const STATUS = "console.log('key', process.argv.at(-1)); " +
 
 const StatusBuild = statusBuild(SECRET, STATUS);
 
-/** Run `status` through `main()`, returning what its bodies printed. */
-async function bodyOutput(args: string[]): Promise<string> {
+/**
+ * Run `build`'s `status` through `main()` off a GitHub Actions runner, where
+ * `--mask-output` masks every line, even when the tests run on one; returns
+ * its result and what its bodies printed.
+ */
+async function offRunner(
+  build: typeof StatusBuild,
+  args: string[],
+): Promise<CliResult & { printed: string }> {
   const stdout = recorder();
   const stderr = recorder();
-  const result = await withAmbientOutput(
-    { stdout, stderr },
-    () => runCli(StatusBuild, ["status", ...args]),
-  );
+  let result: CliResult = { code: -1, out: "", err: "" };
+  await withEnv({ GITHUB_ACTIONS: undefined }, async () => {
+    result = await withAmbientOutput(
+      { stdout, stderr },
+      () => runCli(build, ["status", ...args]),
+    );
+  });
+  return { ...result, printed: stdout.text() + stderr.text() };
+}
+
+/** Run `status` through `main()`, returning what its bodies printed. */
+async function bodyOutput(args: string[]): Promise<string> {
+  const result = await offRunner(StatusBuild, args);
   assertEquals(result.code, 0, result.err);
-  return stdout.text() + stderr.text();
+  return result.printed;
 }
 
 test("--mask-output masks a CLI run's command and console output", async () => {
@@ -86,14 +102,9 @@ test("--mask-output reports an error that escapes the run masked", async () => {
       throw new Error(`finish failed with ${this.token.value}`);
     }
   }
-  const stdout = recorder();
-  const stderr = recorder();
-  const result = await withAmbientOutput(
-    { stdout, stderr },
-    () => runCli(FinishBuild, ["status", "--mask-output"]),
-  );
+  const result = await offRunner(FinishBuild, ["--mask-output"]);
   assertEquals(result.code, 1);
-  const printed = stdout.text() + stderr.text() + result.out + result.err;
+  const printed = result.printed + result.out + result.err;
   assertStringIncludes(printed, "finish failed with [redacted]");
   assertEquals(printed.includes(SECRET), false);
 });
