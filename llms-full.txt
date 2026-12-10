@@ -6541,7 +6541,10 @@ class CommandOutput
     The per-stream capture cap that applied, in bytes.
   text(): string
     Trimmed stdout, prefixed with a one-line notice when {@link truncated} — so
-    a caller reading the output cannot mistake a tail for the whole of it.
+    a caller reading the output cannot mistake a tail for the whole of it. A
+    truncated capture also loses its first line, which the cap cut part-way
+    (so output with no newline at all reads as the notice alone); read
+    {@link stdout} for the raw tail.
 
 class CommandTimeoutError extends Error
   Raised when a command is killed for exceeding its {@link Command.killAfter}

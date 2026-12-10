@@ -188,7 +188,10 @@ export class CommandOutput {
 
   /**
    * Trimmed stdout, prefixed with a one-line notice when {@link truncated} — so
-   * a caller reading the output cannot mistake a tail for the whole of it.
+   * a caller reading the output cannot mistake a tail for the whole of it. A
+   * truncated capture also loses its first line, which the cap cut part-way
+   * (so output with no newline at all reads as the notice alone); read
+   * {@link stdout} for the raw tail.
    */
   text(): string {
     return truncatedText(
