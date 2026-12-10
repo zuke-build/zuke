@@ -12,6 +12,7 @@ import { makeTempDir, remove, writeFile } from "./fs.ts";
 import { type Build, discoverGroups, discoverTargets } from "./build.ts";
 import { cliReporter, printJson } from "./reporter.ts";
 import { flushInFlightOutput } from "./scheduler.ts";
+import { MaskedOutput } from "./masked_output.ts";
 import { flushOutput } from "./stdio.ts";
 import { discoverCiFiles, syncCiFiles } from "./ci.ts";
 import { isEntryModule } from "./entry.ts";
@@ -171,6 +172,11 @@ export interface ParsedArgs {
    * leaves the decision to `ZUKE_PLAIN` and the terminal.
    */
   plain?: boolean;
+  /**
+   * Mask the run's secrets in what its target bodies print (`--mask-output`),
+   * not only in Zuke's own lines.
+   */
+  maskOutput?: boolean;
   /** Disable only the remote cache store (`--no-remote-cache`); undefined leaves it on. */
   remoteCache?: boolean;
   /** Restrict the run to targets affected since a git base (`--affected[=<base>]`). */
@@ -497,6 +503,8 @@ export function parseArgs(
       parsed.banner = false;
     } else if (arg === "--plain") {
       parsed.plain = true;
+    } else if (arg === "--mask-output") {
+      parsed.maskOutput = true;
     } else if (arg === "--no-remote-cache") {
       parsed.remoteCache = false;
     } else if (arg === "--affected") {
@@ -1705,7 +1713,7 @@ async function runCommand(
     ? installCancelSignals(controller)
     : undefined;
   try {
-    const result = await execute(build, root, {
+    const runBuild = () => execute(build, root, {
       skip: parsed.skip,
       params: parsed.values,
       parallel: parsed.parallel,
@@ -1724,6 +1732,12 @@ async function runCommand(
       ...(options.reporter === undefined ? {} : { reporter: options.reporter }),
       signal: cleanupSignals ? controller.signal : options.signal,
     });
+    // The reporter already masks Zuke's own lines; `--mask-output` masks the
+    // bodies' output too, for a caller that hands it on — `zuke mcp
+    // --registry`, which holds none of this build's secrets.
+    const result = parsed.maskOutput
+      ? await new MaskedOutput().run(runBuild)
+      : await runBuild();
     return result.ok ? 0 : 1;
   } finally {
     cleanupSignals?.();

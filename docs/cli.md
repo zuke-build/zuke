@@ -236,6 +236,7 @@ below) attach to whichever launcher word you install them for.
 | `zuke <target> --no-cache`                                                                          | Ignore the incremental cache; re-run every target.                                                              |
 | `zuke <target> --no-banner`                                                                         | Do not print the opening banner (also `ZUKE_NO_BANNER`).                                                        |
 | `zuke <target> --plain`                                                                             | Plain output: no banner or colour (also `ZUKE_PLAIN`). See [Rich and plain output](#rich-and-plain-output).     |
+| `zuke <target> --mask-output`                                                                       | Mask secrets in what target bodies print too, not only in Zuke's own lines. See [Secrets](./secrets.md#what-redaction-does--and-does-not--cover).|
 | `zuke <target> --affected[=<base>]`                                                                 | Run only targets affected by files changed since a git base.                                                    |
 | `zuke <target> --dry-run`                                                                           | Print the plan without executing any target body.                                                               |
 | `zuke <target> --preflight`                                                                         | Run only the validations' preflight checks (who may start the run) and stop; no target executes.                |
@@ -534,7 +535,8 @@ whole npm tree and writes an `npm` section a jsr-only lock never had.
 labelled groups with one short line each: `Commands:`, then the flags that apply
 to any run sorted by what they do — `Run options:` (how the run executes:
 `--skip <dep>`, `--parallel[=N]`, `--affected[=<base>]`, `--dry-run`, …), `Run
-record:` (`--state`, `--actor <name>`), `Output:` (`--no-banner`, `--plain`) and
+record:` (`--state`, `--actor <name>`), `Output:` (`--no-banner`, `--plain`,
+`--mask-output`) and
 `Info:` (`--list`, `--json`, `--help`, `--version`) — then `Targets:` and
 `Parameters:`. Each flag shows the value it takes. It ends by pointing at the
 per-command pages. Targets are listed alphabetically (in `--list` too), so a

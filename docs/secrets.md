@@ -90,6 +90,12 @@ to the terminal without passing through Zuke's reporter. Two mitigations apply:
   (zuke-python's `ctx.secret()`) registers through the engine. The directive is
   printed only when the run writes to the real console; an embedded `execute()`
   with its own reporter, or a silent one, never receives the raw value.
+- `--mask-output` routes what the target bodies print — their commands' output
+  and their `console.log` — through the run's redactor before it leaves the
+  process, a whole line at a time per stream. It masks the values the run knows
+  when the line is printed: a value registered later, or a secret re-encoded
+  (base64, URL-escaped), is not masked. `zuke mcp --registry` passes it to every
+  build it spawns (see [MCP](./mcp.md#registry-mode-dynamic-discovery)).
 - As a rule, don't pass secrets as command-line arguments (they show up in
   process listings) or echo them; pass them through the environment or stdin.
 

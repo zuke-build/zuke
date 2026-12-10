@@ -1591,6 +1591,13 @@ test("parseArgs reads --plain, and leaves it unset otherwise", () => {
   assertEquals(parseArgs(["build"]).plain, undefined);
 });
 
+test("parseArgs reads --mask-output, and leaves it unset otherwise", () => {
+  assertEquals(parseArgs(["build", "--mask-output"]).maskOutput, true);
+  assertEquals(parseArgs(["build"]).maskOutput, undefined);
+  // Reserved, so a build cannot declare a parameter that shadows it.
+  assertEquals(BUILTIN_FLAG_NAMES.includes("mask-output"), true);
+});
+
 test("--plain is a reserved flag, so a `plain` parameter is refused by name", () => {
   // The same trade `--version` made: a build that declared a `plain`
   // parameter now has it refused at discovery, loudly, rather than having

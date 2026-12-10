@@ -89,6 +89,7 @@ zuke <target> --skip <dep>    # run it but skip a named dependency (repeatable)
 zuke <target> --no-cache      # ignore the incremental cache
 zuke <target> --no-banner     # no opening banner (also ZUKE_NO_BANNER)
 zuke <target> --plain         # plain: no banner or colour (also ZUKE_PLAIN)
+zuke <target> --mask-output   # mask secrets in what target bodies print, too
 zuke <target> --state         # persist run state to .zuke/runs (durable state)
 zuke <target> --actor <who>   # attribute the run in its state record
 zuke runs list [--status s]   # list persisted runs (also --target, --since, --limit, --counts, --json)
