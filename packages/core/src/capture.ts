@@ -54,8 +54,7 @@ export function truncationNotice(maxBytes: number): string {
  * front, headed by {@link truncationNotice} and without the first line. The cut
  * is made at a byte, so that line is a fragment — of a word, a multi-byte
  * character, or a secret no redaction pattern would then match — and is
- * dropped whole. Used for the output an MCP run hands its client; a build's
- * own `CommandOutput.text()` keeps that line, as its caller already holds it.
+ * dropped whole. The one place a truncated capture is turned into text.
  *
  * @param text The captured text.
  * @param truncated Whether the cap was reached and leading bytes were lost.

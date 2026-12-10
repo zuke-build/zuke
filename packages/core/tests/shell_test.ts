@@ -192,20 +192,21 @@ test("$ caps captured output and keeps the tail", async () => {
   assertEquals(out.text().startsWith("[output truncated to last 4 KiB]"), true);
 });
 
-test("CommandOutput.text keeps all of a truncated capture under the notice", () => {
+test("CommandOutput.text drops a truncated capture's cut first line", () => {
   const notice = "[output truncated to last 4 KiB]";
-  // The cap cut the first line mid-word: it is kept, as it was captured.
+  // The cap cut the first line mid-word: it goes, the whole lines after it stay.
   const lines = new CommandOutput(
     0,
-    "-cut line\nwhole one\nwhole two\n",
+    "ial line\nwhole one\nwhole two\n",
     "",
     true,
     4096,
   );
-  assertEquals(lines.text(), `${notice}\n-cut line\nwhole one\nwhole two`);
-  // One long line with no newline is returned too, not just the notice.
+  assertEquals(lines.text(), `${notice}\nwhole one\nwhole two`);
+  // One long line has no whole line left: only the notice, the raw tail is stdout.
   const single = new CommandOutput(0, '{"a":1}', "", true, 4096);
-  assertEquals(single.text(), `${notice}\n{"a":1}`);
+  assertEquals(single.text(), notice);
+  assertEquals(single.stdout, '{"a":1}');
 });
 
 test("$ leaves output under the cap untouched and not truncated", async () => {

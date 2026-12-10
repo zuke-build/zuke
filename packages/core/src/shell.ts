@@ -37,7 +37,7 @@ import {
   checkMaxCapturedBytes,
   DEFAULT_MAX_CAPTURED_BYTES,
   drainStream,
-  truncationNotice,
+  truncatedText,
 } from "./capture.ts";
 import { WriteSettings } from "./file_settings.ts";
 import { openForWrite, type WritableFile } from "./fs.ts";
@@ -188,13 +188,17 @@ export class CommandOutput {
 
   /**
    * Trimmed stdout, prefixed with a one-line notice when {@link truncated} — so
-   * a caller reading the output cannot mistake a tail for the whole of it.
-   * Everything kept is returned, the first line the cap cut part-way included.
+   * a caller reading the output cannot mistake a tail for the whole of it. A
+   * truncated capture also loses its first line, which the cap cut part-way
+   * (so output with no newline at all reads as the notice alone); read
+   * {@link stdout} for the raw tail.
    */
   text(): string {
-    const text = this.stdout.trim();
-    if (!this.truncated) return text;
-    return `${truncationNotice(this.maxCapturedBytes)}\n${text}`;
+    return truncatedText(
+      this.stdout,
+      this.truncated,
+      this.maxCapturedBytes,
+    ).trim();
   }
 }
 
