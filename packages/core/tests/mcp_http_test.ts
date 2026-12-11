@@ -3,6 +3,7 @@
 
 import { test } from "../../../tests/_testing.ts";
 import { assertEquals, assertStringIncludes } from "../../../tests/_assert.ts";
+import { within } from "../../../tests/_until.ts";
 import {
   Build,
   FileTasks,
@@ -40,7 +41,11 @@ async function startHttp(
     ctx: McpRequestContext,
     identity?: ResolvedIdentity,
   ) => Promise<JsonRpcResponse | null>,
-  opts: { token?: string; authenticator?: McpAuthenticator } = {},
+  opts: {
+    token?: string;
+    authenticator?: McpAuthenticator;
+    unqueued?: (message: unknown) => boolean;
+  } = {},
 ): Promise<{ port: number; stop: () => Promise<void> }> {
   const ac = new AbortController();
   let setPort = (_: number) => {};
@@ -50,6 +55,7 @@ async function startHttp(
     port: 0,
     token: opts.token,
     authenticator: opts.authenticator,
+    unqueued: opts.unqueued,
     signal: ac.signal,
     onListen: (a) => setPort(a.port),
   });
@@ -79,6 +85,66 @@ test("http transport answers a POST JSON-RPC request", async () => {
   } finally {
     await s.stop();
   }
+});
+
+test("http transport answers an unqueued message beside its queue", async () => {
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  const order: string[] = [];
+  const s = await startHttp(async (m) => {
+    const method = typeof m === "object" && m !== null && "method" in m
+      ? String(m.method)
+      : "";
+    // The slow call waits for a later one, which a queue would never reach.
+    if (method === "slow") await held;
+    if (method === "fast") release();
+    order.push(method);
+    return { jsonrpc: "2.0", id: 1, result: {} };
+  }, { unqueued: (m) => JSON.stringify(m).includes('"slow"') });
+  try {
+    const post = (method: string) =>
+      fetch(`http://127.0.0.1:${s.port}/`, {
+        method: "POST",
+        body: rpc(method, 1),
+      }).then((res) => res.json());
+    const slow = post("slow");
+    await within(
+      5_000,
+      "the queued call, behind the unqueued one",
+      post("fast"),
+    );
+    await slow;
+    assertEquals(order, ["fast", "slow"]);
+  } finally {
+    release();
+    await s.stop();
+  }
+});
+
+test("http transport hands a call a signal that aborts when the server shuts down", async () => {
+  let inFlight = () => {};
+  const started = new Promise<void>((done) => (inFlight = done));
+  let gone = () => {};
+  const sawAbort = new Promise<void>((done) => (gone = done));
+  const s = await startHttp(async (_m, ctx) => {
+    inFlight();
+    // A long call that ends only when its caller is gone, as wait_run does.
+    await new Promise((done) => {
+      ctx.signal?.addEventListener("abort", done, { once: true });
+    });
+    gone();
+    return { jsonrpc: "2.0", id: 1, result: {} };
+  }, { unqueued: () => true });
+  // The response may never arrive: the shutdown can drop the connection.
+  const call = fetch(`http://127.0.0.1:${s.port}/`, {
+    method: "POST",
+    body: rpc("long", 1),
+  }).then((res) => res.body?.cancel(), () => {});
+  await within(5_000, "the long call to start", started);
+  const stopping = s.stop();
+  await within(5_000, "the call to see the shutdown", sawAbort);
+  await within(5_000, "the server to stop", stopping);
+  await call;
 });
 
 test("http transport rejects a non-POST with 405", async () => {

@@ -130,13 +130,27 @@ Read tools are always available:
 | `describe_build` | The full build surface — commands, flags, targets, parameters (the `--list --json` payload). |
 | `graph`          | Each target and the targets it depends on.                                                   |
 
-When a [state store](./state.md) resolves, two more read tools appear, so an
-agent can query runs it did not start:
+When a [state store](./state.md) resolves, three more read tools appear, so an
+agent can query runs it did not start, and wait on them:
 
-| Tool        | Returns                                                                                    |
-| ----------- | ------------------------------------------------------------------------------------------ |
-| `list_runs` | Persisted run summaries (optional `status`/`target`/`since` filters), newest first.        |
-| `show_run`  | One run's full record — status, per-target progress, and signals. Refuses the audit trail. |
+| Tool        | Returns                                                                                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `list_runs` | Persisted run summaries (optional `status`/`target`/`since` filters), newest first.                                                                          |
+| `show_run`  | One run's full record — status, per-target progress, and signals. Refuses the audit trail.                                                                   |
+| `wait_run`  | The run's status once it finishes, or once `timeoutSeconds` pass (default 45, at most 1800; 0 checks once), with `finished: false` and a note to call again. |
+
+`wait_run` only reads: whoever resumes a suspended run (a signal, a scheduler's
+`zuke resume --check`, `resume_check`) moves it on, and `wait_run` sees the
+result. It lets an agent wait out an approval in the session it is in, as a
+blocking script would. The server otherwise answers one call at a time, on stdio
+and HTTP alike, but a `wait_run` is answered beside the others, so the
+`signal_run` that finishes the run it waits on is not stuck behind it. Its
+default limit is under the minute many clients allow a tool call; ask for more
+only where the client waits that long. One server holds at most 16 waits open at
+once; one more is refused at once with `at_capacity`, and a slot frees when a
+wait ends. A wait also ends, with `finished: false`, once its caller is gone:
+the stdio input ends, the HTTP server shuts down, or the HTTP client disconnects
+where the runtime reports it.
 
 With `--allow-run`, the server also exposes one **`run:<target>`** tool per
 target (subject to the [allow-list](#authorization)). Its input schema is built
@@ -146,7 +160,11 @@ from the build's declared parameters — a `required` parameter is required,
 `destructiveHint` by default, or `readOnlyHint` when the target declares
 [`.readOnly()`](./authoring.md); a client can prompt accordingly. A run resolves
 parameters exactly like the CLI (MCP argument → the environment → the declared
-default) and returns the target's captured output with a pass/fail marker.
+default) and returns the target's captured output with a closing marker:
+succeeded, failed, or, for a run that suspended at a
+[`.waitsFor()`](./orchestration.md#declaring-a-wait--waitsfor) gate, not
+finished, with its run id and a pointer to `wait_run`. A suspended run has not
+succeeded, and the marker never says it has.
 
 That output is everything the run printed, in order: Zuke's own lines (each
 target's header and footer, the summary) **and** what the target bodies printed
@@ -245,7 +263,7 @@ The shipped default policy:
 
 | Call                                                                        | Needs                                                                                                                                        |
 | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_*` / `show_*` / `describe_*` / `graph`                                | `read`                                                                                                                                       |
+| `list_*` / `show_*` / `describe_*` / `graph` / `wait_run`                   | `read`                                                                                                                                       |
 | `run:<target>`                                                              | `run`, **and** every `requiresRole` declared anywhere in the plan it would run                                                               |
 | `cancel_run` / `signal_run` / `force_target`, and `resume_check` on one run | the run's [initiator](./state.md#actor-and-initiator--two-different-questions) or `operator`, **and** every `requiresRole` in the run's plan |
 | `resume_check` sweeping every run                                           | `operator`                                                                                                                                   |

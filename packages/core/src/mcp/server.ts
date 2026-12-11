@@ -42,8 +42,10 @@ import { operatorTokenDenial, targetMatcher } from "./authz.ts";
 import {
   callRunStateTool,
   isMutatingRunTool,
+  isWaitCall,
   runStateToolDefs,
   type RunToolDeps,
+  type WaitCount,
 } from "./runtools.ts";
 import {
   EMPTY_CONTEXT,
@@ -119,9 +121,9 @@ export interface McpServerOptions {
   log?: ByteWriter;
   /**
    * The durable {@link "../state/store.ts".StateStore}. When set, the
-   * store-backed run tools (`list_runs`/`show_run`, and — with {@link allowRun}
-   * — `signal_run`/`resume_check`) are exposed, and every mutating or denied
-   * tool call is written to the audit log.
+   * store-backed run tools (`list_runs`/`show_run`/`wait_run`, and — with
+   * {@link allowRun} — `signal_run`/`resume_check`) are exposed, and every
+   * mutating or denied tool call is written to the audit log.
    */
   stateStore?: StateStore;
   /** Who to attribute audited calls to (`--actor`); below {@link authenticator}. */
@@ -207,6 +209,8 @@ export class McpServer {
   readonly #operatorToken?: string;
   readonly #confirmDestructive: boolean;
   readonly #store?: StateStore;
+  /** The `wait_run` calls open now, across every transport and caller. */
+  readonly #waits: WaitCount = { active: 0 };
   readonly #actor?: string;
   readonly #authenticator?: McpAuthenticator;
   /** Whether the configured authenticator participates in the role policy. */
@@ -409,6 +413,15 @@ export class McpServer {
   }
 
   /**
+   * Whether a transport may handle `message` outside its queue: a `wait_run`,
+   * which only reads the store, when a store is there to read. Everything else
+   * this server handles one at a time, since a run mutates the shared build.
+   */
+  unqueued(message: unknown): boolean {
+    return this.#store !== undefined && isWaitCall(message);
+  }
+
+  /**
    * Handle one parsed JSON-RPC message. Returns the response to send, or `null`
    * for a notification (which takes no reply).
    */
@@ -421,7 +434,8 @@ export class McpServer {
       authenticator: this.#authenticator,
       initialize: (params) => this.#initialize(params),
       tools: () => this.tools(),
-      callTool: (id, params, caller) => this.#callTool(id, params, caller),
+      callTool: (id, params, caller) =>
+        this.#callTool(id, params, caller, ctx.signal),
     }, identity);
   }
 
@@ -443,6 +457,7 @@ export class McpServer {
     id: string | number | null,
     params: unknown,
     identity: ResolvedIdentity | undefined,
+    signal: AbortSignal | undefined,
   ): Promise<JsonRpcResponse> {
     const call = toolCall(params);
     if ("error" in call) return err(id, INVALID_PARAMS, call.error);
@@ -482,7 +497,12 @@ export class McpServer {
     if (name.startsWith(RUN_PREFIX)) {
       return await this.#run(id, name.slice(RUN_PREFIX.length), args, identity);
     }
-    const runStateResult = await this.#callRunStateTool(name, args, identity);
+    const runStateResult = await this.#callRunStateTool(
+      name,
+      args,
+      identity,
+      signal,
+    );
     if (runStateResult !== null) return ok(id, runStateResult);
     // An unknown tool is reported through the result (isError), per MCP, so the
     // model sees it rather than a transport-level failure.
@@ -490,15 +510,17 @@ export class McpServer {
   }
 
   /**
-   * Dispatch a store-backed run tool (`list_runs`/`show_run`/`signal_run`/
-   * `resume_check`), or return `null` when `name` is not one. Mutating tools are
-   * gated behind `--allow-run` and audited; a call to a store tool with no store
-   * configured falls through to the "unknown tool" result.
+   * Dispatch a store-backed run tool (`list_runs`/`show_run`/`wait_run`/
+   * `signal_run`/`resume_check`), or return `null` when `name` is not one.
+   * Mutating tools are gated behind `--allow-run` and audited; a call to a
+   * store tool with no store configured falls through to the "unknown tool"
+   * result.
    */
   async #callRunStateTool(
     name: string,
     args: Record<string, unknown>,
     identity: ResolvedIdentity | undefined,
+    signal: AbortSignal | undefined,
   ): Promise<Record<string, unknown> | null> {
     const store = this.#store;
     if (store === undefined) return null;
@@ -518,6 +540,8 @@ export class McpServer {
       build: this.build,
       actor,
       readEnv: this.#readEnv,
+      waits: this.#waits,
+      ...(signal === undefined ? {} : { signal }),
       authorize: (targetName, callArgs, run) => {
         const denial = this.#authorizeTarget(targetName, callArgs) ??
           this.#authorizePolicy(identity, callArgs, {
@@ -703,10 +727,13 @@ export class McpServer {
     // while it awaits lands in the result after the fact.
     const text = output.finish();
     await this.#audit(runName, args, result.ok ? "ok" : "error", actor);
-    const status = result.ok
-      ? `\n\n✔ ${targetName} succeeded.`
-      : `\n\n✘ ${targetName} failed.`;
-    return ok(id, textResult(text + status, !result.ok));
+    return ok(
+      id,
+      textResult(
+        text + outcomeLine(targetName, result, this.#store !== undefined),
+        !result.ok,
+      ),
+    );
   }
 
   /**
@@ -909,4 +936,26 @@ export class McpServer {
  */
 function clientDenial(reason: string): string {
   return reason === "unresolved_plan" ? "not_allowed" : reason;
+}
+
+/**
+ * The line a `run:` result ends with. A suspended run is `ok` but has not
+ * finished, so it must not read as a success: an agent told the target
+ * succeeded stops, and the work after the wait is left to nobody. `wait_run`
+ * is offered only by a server with a store, so only such a server names it.
+ */
+function outcomeLine(
+  targetName: string,
+  result: BuildResult,
+  canWait: boolean,
+): string {
+  if (!result.ok) return `\n\n✘ ${targetName} failed.`;
+  if (result.suspended !== true) return `\n\n✔ ${targetName} succeeded.`;
+  const { runId } = result;
+  const run = runId === undefined ? "the run" : `run ${runId}`;
+  const suspended = `\n\n⏸ ${targetName} has not finished: ${run} is ` +
+    "suspended, and goes on when what it waits for is met.";
+  return canWait && runId !== undefined
+    ? `${suspended} Call wait_run with its runId to wait for it to finish.`
+    : suspended;
 }

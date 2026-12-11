@@ -227,7 +227,7 @@ function defaultMcpAuthorize(identity: McpIdentity, call: McpCall): McpAuthoriza
 
   | Call | Needs |
   | --- | --- |
-  | `list_*` / `show_*` / `describe_*` | `read` |
+  | `list_*` / `show_*` / `describe_*` / `graph` / `wait_run` | `read` |
   | `run:<target>` | `run`, and the target's `requiresRole` when it declares one |
   | a run-scoped mutation | the run's initiator, or `operator` |
   | a sweep over every run | `operator` |
@@ -4752,6 +4752,10 @@ interface McpRequestContext
     Its body is deliberately empty: the body belongs to the transport, which
     reads it once to parse the JSON-RPC message, and a credential never lives
     there. Everything else — method, URL, headers — is the real request's.
+  readonly signal?: AbortSignal
+    Aborts when the caller is gone: the stdio input ended, the HTTP server is
+    shutting down, or the HTTP client went away where the runtime reports it.
+    A long call, such as `wait_run`, stops waiting when it aborts.
 
 interface NetConnection
   One TCP connection, accepted or opened.

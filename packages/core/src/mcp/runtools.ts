@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 /**
- * The store-backed MCP tools: `list_runs`/`show_run` (read-only, exposed
- * whenever a state store resolves) and `signal_run`/`resume_check` (mutating,
- * gated like the `run:` tools). They are thin wrappers over the same durable
- * surfaces the CLI uses — `StateStore.listRuns`/`getRun` and
+ * The store-backed MCP tools: `list_runs`/`show_run`/`wait_run` (read-only,
+ * exposed whenever a state store resolves) and `signal_run`/`resume_check`
+ * (mutating, gated like the `run:` tools). They are thin wrappers over the
+ * same durable surfaces the CLI uses — `StateStore.listRuns`/`getRun` and
  * `resumeRun`/`resumeCheck` — so a remote agent can query and advance runs it
  * did not start. Typed failures (a lost resume race, a lock conflict) come back
  * as structured JSON tool results rather than flattened strings.
@@ -13,7 +13,7 @@
  * @module
  */
 
-import { messageOf } from "../internal.ts";
+import { delay, messageOf } from "../internal.ts";
 import type { Build } from "../build.ts";
 import { cancelRun, OWNER_STOPPING } from "../cancel.ts";
 import { AlreadyResumedError, resumeCheck, resumeRun } from "../resume.ts";
@@ -22,6 +22,7 @@ import type { StateStore } from "../state/store.ts";
 import {
   FORCED_OUTCOMES,
   isRunStatus,
+  isTerminalRunStatus,
   RUN_STATUS_NAMES,
   type RunQuery,
   type RunSummary,
@@ -34,6 +35,43 @@ import { AUDIT_RUN_ID } from "./audit.ts";
 import { shownRunRecord } from "../state/record.ts";
 import type { McpTool } from "./protocol.ts";
 
+/** The time `wait_run` reads and waits on: real time, or a test's fake. */
+export interface RunToolClock {
+  /** Milliseconds since the epoch. */
+  now(): number;
+  /** Resolve after `ms` milliseconds. */
+  sleep(ms: number): Promise<void>;
+}
+
+/** Real time. */
+const REAL_CLOCK: RunToolClock = { now: () => Date.now(), sleep: delay };
+
+/** How often `wait_run` re-reads the run it waits on, in milliseconds. */
+const WAIT_POLL_MS = 1000;
+
+/**
+ * How long `wait_run` waits when the call names no limit, in seconds: under
+ * the minute many MCP clients give a tool call before they give up on it.
+ */
+const WAIT_DEFAULT_SECONDS = 45;
+
+/** The longest `wait_run` waits in one call, in seconds. */
+const WAIT_MAX_SECONDS = 1800;
+
+/**
+ * How many `wait_run` calls one server holds open at once. Each is answered
+ * beside the transport's queue and re-reads the store every second, so
+ * without a bound a caller could hold any number of them; one past it is
+ * refused at once as `at_capacity`.
+ */
+export const WAIT_MAX_CONCURRENT = 16;
+
+/** The `wait_run` calls a server is holding open, shared by all of them. */
+export interface WaitCount {
+  /** How many are waiting now. */
+  active: number;
+}
+
 /** What a run-state tool needs to reach the durable surfaces. */
 export interface RunToolDeps {
   /** The resolved state store the tools read and write. */
@@ -44,6 +82,12 @@ export interface RunToolDeps {
   actor?: string;
   /** Reads an environment variable (secrets re-resolve from here on a resume). */
   readEnv: (name: string) => string | undefined;
+  /** The clock `wait_run` uses; real time when absent. */
+  clock?: RunToolClock;
+  /** The server's open `wait_run` calls, bounded by `WAIT_MAX_CONCURRENT`. */
+  waits: WaitCount;
+  /** Aborts when the caller is gone; `wait_run` then stops waiting. */
+  signal?: AbortSignal;
   /**
    * Authorize resuming a run whose root target is `targetName`, applying the
    * same allow-list and operator-token gates as a `run:` tool (a resume runs
@@ -101,6 +145,27 @@ const READ_TOOLS: readonly McpTool[] = [
       type: "object",
       properties: {
         runId: { type: "string", description: "The run id to show." },
+      },
+      required: ["runId"],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "wait_run",
+    description:
+      "Wait until a run finishes (succeeded, failed or cancelled), or until " +
+      "timeoutSeconds pass, and return its status. A suspended run is " +
+      "waited on too: it goes on when what it waits for is met, whoever " +
+      "resumes it. Call again to keep waiting.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        runId: { type: "string", description: "The run to wait on." },
+        timeoutSeconds: {
+          type: "integer",
+          description:
+            `How long to wait, in seconds: 0 checks once (default ${WAIT_DEFAULT_SECONDS}, at most ${WAIT_MAX_SECONDS}).`,
+        },
       },
       required: ["runId"],
     },
@@ -217,6 +282,21 @@ export const RUN_STATE_TOOL_NAMES: readonly string[] = [
   ...MUTATING_TOOLS,
 ].map((t) => t.name);
 
+/**
+ * Whether a JSON-RPC message is a `wait_run` call. It only reads the store and
+ * may wait for minutes, so the transports handle it beside the calls they
+ * otherwise take one at a time: in their queue it would hold up the very
+ * `signal_run` or `resume_check` that finishes the run it waits on.
+ */
+export function isWaitCall(message: unknown): boolean {
+  if (typeof message !== "object" || message === null) return false;
+  if (!("method" in message) || message.method !== "tools/call") return false;
+  if (!("params" in message)) return false;
+  const params = message.params;
+  return typeof params === "object" && params !== null && "name" in params &&
+    params.name === "wait_run";
+}
+
 /** Whether `name` is one of the mutating run-state tools (audited, gated). */
 export function isMutatingRunTool(name: string): boolean {
   return name === "signal_run" || name === "resume_check" ||
@@ -309,6 +389,7 @@ export async function callRunStateTool(
 ): Promise<RunToolResult | null> {
   if (name === "list_runs") return await listRuns(deps, args);
   if (name === "show_run") return await showRun(deps, args);
+  if (name === "wait_run") return await waitRun(deps, args);
   if (name === "signal_run") return await signalRun(deps, args);
   if (name === "resume_check") return await resumeCheckTool(deps, args);
   if (name === "cancel_run") return await cancelRunTool(deps, args);
@@ -377,6 +458,90 @@ async function showRun(
   const loaded = await deps.store.getRun(runId);
   if (loaded === null) return jsonResult({ error: "no_run", runId }, true);
   return jsonResult(shownRunRecord(loaded.record));
+}
+
+/**
+ * `wait_run`: re-read a run until it reaches a terminal status or the time
+ * limit passes, and return where it stands. It only reads, like `show_run`:
+ * whatever moves the run on (a scheduler's `resume --check`, a signal, the
+ * process executing it) does so elsewhere.
+ */
+async function waitRun(
+  deps: RunToolDeps,
+  args: Record<string, unknown>,
+): Promise<RunToolResult> {
+  const runId = stringArg(args, "runId");
+  if (runId === undefined) {
+    return jsonResult({ error: "missing_argument", argument: "runId" }, true);
+  }
+  if (isAuditRun(runId)) {
+    return jsonResult({ error: "not_readable", runId }, true);
+  }
+  const limit = args.timeoutSeconds ?? WAIT_DEFAULT_SECONDS;
+  if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 0) {
+    return jsonResult(
+      { error: "invalid_argument", argument: "timeoutSeconds" },
+      true,
+    );
+  }
+  const { waits } = deps;
+  if (waits.active >= WAIT_MAX_CONCURRENT) {
+    return jsonResult({
+      error: "at_capacity",
+      limit: WAIT_MAX_CONCURRENT,
+      note: "Too many waits are open on this server. Try again shortly, " +
+        "or use show_run to check the run once.",
+    }, true);
+  }
+  waits.active++;
+  try {
+    return await pollRun(deps, runId, Math.min(limit, WAIT_MAX_SECONDS));
+  } finally {
+    waits.active--;
+  }
+}
+
+/**
+ * Re-read `runId` every second until it is terminal, `seconds` pass, or the
+ * caller is gone (`deps.signal` aborts).
+ */
+async function pollRun(
+  deps: RunToolDeps,
+  runId: string,
+  seconds: number,
+): Promise<RunToolResult> {
+  const { signal } = deps;
+  const clock = deps.clock ?? REAL_CLOCK;
+  const until = clock.now() + seconds * 1000;
+  let stop = (): void => {};
+  const stopped = new Promise<void>((done) => (stop = done));
+  signal?.addEventListener("abort", stop, { once: true });
+  try {
+    for (;;) {
+      const loaded = await deps.store.getRun(runId);
+      if (loaded === null) return jsonResult({ error: "no_run", runId }, true);
+      const status = loaded.record.status;
+      const finished = isTerminalRunStatus(status);
+      const left = until - clock.now();
+      const gone = signal?.aborted === true;
+      if (finished || left <= 0 || gone) {
+        return jsonResult({
+          runId,
+          status,
+          finished,
+          ...(finished ? {} : {
+            note: gone
+              ? `Stopped waiting while ${status}: the caller is gone.`
+              : `Still ${status} after ${seconds} s. Call wait_run again ` +
+                "to keep waiting, or show_run to see what it waits on.",
+          }),
+        });
+      }
+      await Promise.race([clock.sleep(Math.min(WAIT_POLL_MS, left)), stopped]);
+    }
+  } finally {
+    signal?.removeEventListener("abort", stop);
+  }
 }
 
 /** `signal_run`: deliver a signal and resume the run, exactly once. */

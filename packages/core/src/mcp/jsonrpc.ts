@@ -90,6 +90,12 @@ export interface McpRequestContext {
    * there. Everything else — method, URL, headers — is the real request's.
    */
   readonly request?: Request;
+  /**
+   * Aborts when the caller is gone: the stdio input ended, the HTTP server is
+   * shutting down, or the HTTP client went away where the runtime reports it.
+   * A long call, such as `wait_run`, stops waiting when it aborts.
+   */
+  readonly signal?: AbortSignal;
 }
 
 /**
@@ -116,7 +122,10 @@ export function messageId(message: unknown): string | number | null {
  * Read newline-delimited JSON-RPC messages from `input`, pass each parsed
  * message to `handle`, and write any non-null response back to `output`
  * (newline-framed). A line that is not valid JSON yields a parse-error response
- * with a null id, per JSON-RPC. Returns when the input stream ends.
+ * with a null id, per JSON-RPC. Messages are handled one at a time, in order,
+ * except those `unqueued` picks: each of those is handled beside the rest, its
+ * response sent when it is ready. Returns when the input stream ends and every
+ * message has been answered.
  */
 export async function serveStdio(
   handle: (
@@ -125,13 +134,44 @@ export async function serveStdio(
   ) => Promise<JsonRpcResponse | null>,
   input: ReadableStream<Uint8Array> = stdinBytes(),
   output: AwaitedWriter = stdoutWriter(),
+  unqueued: (message: unknown) => boolean = () => false,
 ): Promise<void> {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   const send = (response: JsonRpcResponse): Promise<number> =>
     output.write(encoder.encode(`${JSON.stringify(response)}\n`));
 
-  const handleLine = async (raw: string): Promise<void> => {
+  // Aborted when the input ends, so a wait still open stops rather than
+  // keeping the process alive for its client that is gone.
+  const ended = new AbortController();
+  const ctx: McpRequestContext = {
+    headers: new Headers(),
+    signal: ended.signal,
+  };
+  const handleMessage = async (message: unknown): Promise<void> => {
+    // Backstop, mirroring the one inside the server's tools/call: a dispatch
+    // that throws must not end the read loop, or one bad message silently
+    // kills the connection for every message after it.
+    let response: JsonRpcResponse | null;
+    try {
+      response = await handle(message, ctx);
+    } catch {
+      await send(err(messageId(message), INTERNAL_ERROR, "Internal error"));
+      return;
+    }
+    if (response !== null) await send(response);
+  };
+
+  // The unqueued messages still being handled; the input ending waits for them.
+  const aside = new Set<Promise<void>>();
+  // The first failure of one of them (a response that could not be written),
+  // which ends the loop as an awaited message's failure would.
+  let failed: { error: unknown } | undefined;
+  const rethrow = (): void => {
+    if (failed !== undefined) throw failed.error;
+  };
+  const take = async (raw: string): Promise<void> => {
+    rethrow();
     const line = raw.trim();
     if (line === "") return;
     let message: unknown;
@@ -141,17 +181,16 @@ export async function serveStdio(
       await send(err(null, PARSE_ERROR, "Parse error"));
       return;
     }
-    // Backstop, mirroring the one inside the server's tools/call: a dispatch
-    // that throws must not end the read loop, or one bad message silently
-    // kills the connection for every message after it.
-    let response: JsonRpcResponse | null;
-    try {
-      response = await handle(message, EMPTY_CONTEXT);
-    } catch {
-      await send(err(messageId(message), INTERNAL_ERROR, "Internal error"));
-      return;
-    }
-    if (response !== null) await send(response);
+    if (!unqueued(message)) return await handleMessage(message);
+    const handled = handleMessage(message);
+    aside.add(handled);
+    handled.then(
+      () => aside.delete(handled),
+      (error: unknown) => {
+        aside.delete(handled);
+        failed ??= { error };
+      },
+    );
   };
 
   let buffer = "";
@@ -159,7 +198,7 @@ export async function serveStdio(
     buffer += decoder.decode(chunk, { stream: true });
     let newline = buffer.indexOf("\n");
     while (newline !== -1) {
-      await handleLine(buffer.slice(0, newline));
+      await take(buffer.slice(0, newline));
       buffer = buffer.slice(newline + 1);
       newline = buffer.indexOf("\n");
     }
@@ -167,5 +206,8 @@ export async function serveStdio(
   // Flush any pending multi-byte character and process a final line that the
   // stream ended without terminating, so no message is silently dropped.
   buffer += decoder.decode();
-  await handleLine(buffer);
+  await take(buffer);
+  ended.abort();
+  await Promise.all(aside);
+  rethrow();
 }

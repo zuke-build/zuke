@@ -92,6 +92,12 @@ export interface HttpTransportOptions {
    */
   concurrent?: boolean;
   /**
+   * Which messages a serialising transport handles outside its queue: ones
+   * that only read and may take long, such as `wait_run`, which would
+   * otherwise hold every call behind it. Ignored when {@link concurrent}.
+   */
+  unqueued?: (message: unknown) => boolean;
+  /**
    * Authenticates every request before its body is read, when the server has
    * one. A refusal becomes a real HTTP status and `WWW-Authenticate` challenge
    * here rather than a JSON-RPC error inside a `200`, which is what lets an MCP
@@ -318,6 +324,7 @@ export async function serveHttp(
     signal,
     onListen,
     concurrent,
+    unqueued,
     allowedOrigins,
     authenticator,
     protectedResource,
@@ -333,6 +340,7 @@ export async function serveHttp(
     ctx: McpRequestContext,
     identity?: ResolvedIdentity,
   ): Promise<JsonRpcResponse | null> => {
+    if (unqueued?.(message) === true) return handle(message, ctx, identity);
     const result = queue.then(() => handle(message, ctx, identity));
     queue = result.then(() => {}, () => {});
     return result;
@@ -411,6 +419,9 @@ export async function serveHttp(
     const ctx: McpRequestContext = {
       headers: request.headers,
       request: authenticatorView(request),
+      signal: signal === undefined
+        ? request.signal
+        : AbortSignal.any([request.signal, signal]),
     };
     let identity: ResolvedIdentity | undefined;
     if (authenticator !== undefined) {

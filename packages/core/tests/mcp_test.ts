@@ -3,12 +3,17 @@
 
 import { test } from "../../../tests/_testing.ts";
 import type { AwaitedWriter } from "../src/stdio.ts";
-import { assertEquals, assertStringIncludes } from "../../../tests/_assert.ts";
+import {
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "../../../tests/_assert.ts";
 import { Build, parameter, RuntimeTasks, target } from "../mod.ts";
 import { $, type SpawnedProcess } from "../src/shell.ts";
 import { EVAL } from "../../../tests/_eval.ts";
 import { recorder } from "../../../tests/_fakes.ts";
-import { until } from "../../../tests/_until.ts";
+import { until, within } from "../../../tests/_until.ts";
+import { field } from "../../../tests/_mcp.ts";
 import {
   type JsonRpcResponse,
   METHOD_NOT_FOUND,
@@ -361,6 +366,116 @@ test("serveStdio frames messages and answers each request", async () => {
   const out = messages();
   assertEquals(out.length, 1); // only the request got a reply
   assertEquals((out[0] as { id: number }).id, 1);
+});
+
+test("serveStdio answers an unqueued message beside the queue, and waits for it at the end", async () => {
+  const { output, messages } = capturingWriter();
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await within(
+    5_000,
+    "serveStdio, with the slow message aside",
+    serveStdio(
+      async (message) => {
+        const raw = field(message, "id");
+        const id = typeof raw === "number" ? raw : null;
+        // The slow one waits for the message after it, which a queue would
+        // never reach while the slow one held it.
+        if (id === 1) await held;
+        if (id === 2) release();
+        return { jsonrpc: "2.0", id, result: {} };
+      },
+      streamOf(
+        '{"jsonrpc":"2.0","id":1,"method":"slow"}\n',
+        '{"jsonrpc":"2.0","id":2,"method":"fast"}\n',
+      ),
+      output,
+      (message) => field(message, "method") === "slow",
+    ),
+  );
+  assertEquals(
+    messages().map((m) => field(m, "id")),
+    [2, 1],
+  );
+});
+
+test("serveStdio ends with the error when an unqueued reply cannot be written, and reads no further", async () => {
+  const handled: unknown[] = [];
+  let failWrite = () => {};
+  const writeFailed = new Promise<void>((done) => (failWrite = done));
+  const output: AwaitedWriter = {
+    write() {
+      failWrite();
+      return Promise.reject(new Error("stdout closed"));
+    },
+  };
+  const enc = new TextEncoder();
+  const lines = [
+    '{"jsonrpc":"2.0","id":1,"method":"slow"}\n',
+    '{"jsonrpc":"2.0","id":2,"method":"fast"}\n',
+  ];
+  let sent = 0;
+  // The second line arrives only once the first one's reply has failed.
+  const input = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (sent === 1) {
+        await writeFailed;
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+      }
+      const line = lines[sent++];
+      if (line === undefined) controller.close();
+      else controller.enqueue(enc.encode(line));
+    },
+  });
+  await assertRejects(
+    () =>
+      serveStdio(
+        (message) => {
+          handled.push(field(message, "id"));
+          return Promise.resolve({ jsonrpc: "2.0", id: 1, result: {} });
+        },
+        input,
+        output,
+        (message) => field(message, "method") === "slow",
+      ),
+    Error,
+    "stdout closed",
+  );
+  assertEquals(handled, [1]);
+});
+
+test("serveStdio parses a line once for the queue choice and the handler, and lets a throwing choice surface", async () => {
+  const picked: unknown[] = [];
+  const handled: unknown[] = [];
+  const { output } = capturingWriter();
+  await serveStdio(
+    (message) => {
+      handled.push(message);
+      return Promise.resolve({ jsonrpc: "2.0", id: 1, result: {} });
+    },
+    streamOf('{"jsonrpc":"2.0","id":1,"method":"ping"}\n'),
+    output,
+    (message) => {
+      picked.push(message);
+      return false;
+    },
+  );
+  assertEquals(picked.length, 1);
+  // The very same object: one parse, not two.
+  assertEquals(picked[0] === handled[0], true);
+  await assertRejects(
+    () =>
+      serveStdio(
+        () => Promise.resolve(null),
+        streamOf('{"jsonrpc":"2.0","id":1,"method":"ping"}\n'),
+        capturingWriter().output,
+        () => {
+          throw new Error("bad queue choice");
+        },
+      ),
+    Error,
+    "bad queue choice",
+  );
 });
 
 test("serveStdio processes a final line the stream never terminated", async () => {

@@ -87,7 +87,7 @@ function deny(reason: string): McpAuthorization {
 /** The tools that only read, and so need no more than `read`. */
 function isReadOnlyTool(tool: string): boolean {
   return tool.startsWith("list_") || tool.startsWith("show_") ||
-    tool.startsWith("describe_") || tool === "graph";
+    tool.startsWith("describe_") || tool === "graph" || tool === "wait_run";
 }
 
 /**
@@ -105,7 +105,7 @@ function isRunScopedTool(tool: string): boolean {
  *
  * | Call | Needs |
  * | --- | --- |
- * | `list_*` / `show_*` / `describe_*` | `read` |
+ * | `list_*` / `show_*` / `describe_*` / `graph` / `wait_run` | `read` |
  * | `run:<target>` | `run`, **and** the target's `requiresRole` when it declares one |
  * | a run-scoped mutation | the run's initiator, or `operator` |
  * | a sweep over every run | `operator` |
