@@ -444,6 +444,40 @@ test("serveStdio ends with the error when an unqueued reply cannot be written, a
   assertEquals(handled, [1]);
 });
 
+test("serveStdio parses a line once for the queue choice and the handler, and lets a throwing choice surface", async () => {
+  const picked: unknown[] = [];
+  const handled: unknown[] = [];
+  const { output } = capturingWriter();
+  await serveStdio(
+    (message) => {
+      handled.push(message);
+      return Promise.resolve({ jsonrpc: "2.0", id: 1, result: {} });
+    },
+    streamOf('{"jsonrpc":"2.0","id":1,"method":"ping"}\n'),
+    output,
+    (message) => {
+      picked.push(message);
+      return false;
+    },
+  );
+  assertEquals(picked.length, 1);
+  // The very same object: one parse, not two.
+  assertEquals(picked[0] === handled[0], true);
+  await assertRejects(
+    () =>
+      serveStdio(
+        () => Promise.resolve(null),
+        streamOf('{"jsonrpc":"2.0","id":1,"method":"ping"}\n'),
+        capturingWriter().output,
+        () => {
+          throw new Error("bad queue choice");
+        },
+      ),
+    Error,
+    "bad queue choice",
+  );
+});
+
 test("serveStdio processes a final line the stream never terminated", async () => {
   const seen: unknown[] = [];
   const { output, messages } = capturingWriter();

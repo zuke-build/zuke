@@ -148,16 +148,7 @@ export async function serveStdio(
     headers: new Headers(),
     signal: ended.signal,
   };
-  const handleLine = async (raw: string): Promise<void> => {
-    const line = raw.trim();
-    if (line === "") return;
-    let message: unknown;
-    try {
-      message = JSON.parse(line);
-    } catch {
-      await send(err(null, PARSE_ERROR, "Parse error"));
-      return;
-    }
+  const handleMessage = async (message: unknown): Promise<void> => {
     // Backstop, mirroring the one inside the server's tools/call: a dispatch
     // that throws must not end the read loop, or one bad message silently
     // kills the connection for every message after it.
@@ -181,8 +172,17 @@ export async function serveStdio(
   };
   const take = async (raw: string): Promise<void> => {
     rethrow();
-    if (!isUnqueued(raw, unqueued)) return await handleLine(raw);
-    const handled = handleLine(raw);
+    const line = raw.trim();
+    if (line === "") return;
+    let message: unknown;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      await send(err(null, PARSE_ERROR, "Parse error"));
+      return;
+    }
+    if (!unqueued(message)) return await handleMessage(message);
+    const handled = handleMessage(message);
     aside.add(handled);
     handled.then(
       () => aside.delete(handled),
@@ -210,19 +210,4 @@ export async function serveStdio(
   ended.abort();
   await Promise.all(aside);
   rethrow();
-}
-
-/**
- * Whether a raw line is a message `unqueued` picks; an unparseable one is
- * not.
- */
-function isUnqueued(
-  raw: string,
-  unqueued: (message: unknown) => boolean,
-): boolean {
-  try {
-    return unqueued(JSON.parse(raw));
-  } catch {
-    return false;
-  }
 }
