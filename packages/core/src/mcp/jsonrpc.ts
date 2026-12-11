@@ -160,11 +160,24 @@ export async function serveStdio(
 
   // The unqueued messages still being handled; the input ending waits for them.
   const aside = new Set<Promise<void>>();
+  // The first failure of one of them (a response that could not be written),
+  // which ends the loop as an awaited message's failure would.
+  let failed: { error: unknown } | undefined;
+  const rethrow = (): void => {
+    if (failed !== undefined) throw failed.error;
+  };
   const take = async (raw: string): Promise<void> => {
+    rethrow();
     if (!isUnqueued(raw, unqueued)) return await handleLine(raw);
     const handled = handleLine(raw);
     aside.add(handled);
-    handled.then(() => aside.delete(handled), () => aside.delete(handled));
+    handled.then(
+      () => aside.delete(handled),
+      (error: unknown) => {
+        aside.delete(handled);
+        failed ??= { error };
+      },
+    );
   };
 
   let buffer = "";
@@ -182,6 +195,7 @@ export async function serveStdio(
   buffer += decoder.decode();
   await take(buffer);
   await Promise.all(aside);
+  rethrow();
 }
 
 /**

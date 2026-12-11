@@ -3,7 +3,11 @@
 
 import { test } from "../../../tests/_testing.ts";
 import type { AwaitedWriter } from "../src/stdio.ts";
-import { assertEquals, assertStringIncludes } from "../../../tests/_assert.ts";
+import {
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "../../../tests/_assert.ts";
 import { Build, parameter, RuntimeTasks, target } from "../mod.ts";
 import { $, type SpawnedProcess } from "../src/shell.ts";
 import { EVAL } from "../../../tests/_eval.ts";
@@ -398,6 +402,51 @@ test("serveStdio answers an unqueued message beside the queue, and waits for it 
     messages().map((m) => isRec(m) ? m.id : undefined),
     [2, 1],
   );
+});
+
+test("serveStdio ends with the error when an unqueued reply cannot be written, and reads no further", async () => {
+  const handled: unknown[] = [];
+  let failWrite = () => {};
+  const writeFailed = new Promise<void>((done) => (failWrite = done));
+  const output: AwaitedWriter = {
+    write() {
+      failWrite();
+      return Promise.reject(new Error("stdout closed"));
+    },
+  };
+  const enc = new TextEncoder();
+  const lines = [
+    '{"jsonrpc":"2.0","id":1,"method":"slow"}\n',
+    '{"jsonrpc":"2.0","id":2,"method":"fast"}\n',
+  ];
+  let sent = 0;
+  // The second line arrives only once the first one's reply has failed.
+  const input = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (sent === 1) {
+        await writeFailed;
+        for (let i = 0; i < 20; i++) await Promise.resolve();
+      }
+      const line = lines[sent++];
+      if (line === undefined) controller.close();
+      else controller.enqueue(enc.encode(line));
+    },
+  });
+  await assertRejects(
+    () =>
+      serveStdio(
+        (message) => {
+          handled.push(isRec(message) ? message.id : undefined);
+          return Promise.resolve({ jsonrpc: "2.0", id: 1, result: {} });
+        },
+        input,
+        output,
+        (message) => isRec(message) && message.method === "slow",
+      ),
+    Error,
+    "stdout closed",
+  );
+  assertEquals(handled, [1]);
 });
 
 test("serveStdio processes a final line the stream never terminated", async () => {
