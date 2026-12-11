@@ -58,6 +58,20 @@ const WAIT_DEFAULT_SECONDS = 45;
 /** The longest `wait_run` waits in one call, in seconds. */
 const WAIT_MAX_SECONDS = 1800;
 
+/**
+ * How many `wait_run` calls one server holds open at once. Each is answered
+ * beside the transport's queue and re-reads the store every second, so
+ * without a bound a caller could hold any number of them; one past it is
+ * refused at once as `at_capacity`.
+ */
+export const WAIT_MAX_CONCURRENT = 16;
+
+/** The `wait_run` calls a server is holding open, shared by all of them. */
+export interface WaitCount {
+  /** How many are waiting now. */
+  active: number;
+}
+
 /** What a run-state tool needs to reach the durable surfaces. */
 export interface RunToolDeps {
   /** The resolved state store the tools read and write. */
@@ -70,6 +84,8 @@ export interface RunToolDeps {
   readEnv: (name: string) => string | undefined;
   /** The clock `wait_run` uses; real time when absent. */
   clock?: RunToolClock;
+  /** The server's open `wait_run` calls, bounded by `WAIT_MAX_CONCURRENT`. */
+  waits: WaitCount;
   /**
    * Authorize resuming a run whose root target is `targetName`, applying the
    * same allow-list and operator-token gates as a `run:` tool (a resume runs
@@ -466,7 +482,29 @@ async function waitRun(
       true,
     );
   }
-  const seconds = Math.min(limit, WAIT_MAX_SECONDS);
+  const { waits } = deps;
+  if (waits.active >= WAIT_MAX_CONCURRENT) {
+    return jsonResult({
+      error: "at_capacity",
+      limit: WAIT_MAX_CONCURRENT,
+      note: "Too many waits are open on this server. Try again shortly, " +
+        "or use show_run to check the run once.",
+    }, true);
+  }
+  waits.active++;
+  try {
+    return await pollRun(deps, runId, Math.min(limit, WAIT_MAX_SECONDS));
+  } finally {
+    waits.active--;
+  }
+}
+
+/** Re-read `runId` every second until it is terminal or `seconds` pass. */
+async function pollRun(
+  deps: RunToolDeps,
+  runId: string,
+  seconds: number,
+): Promise<RunToolResult> {
   const clock = deps.clock ?? REAL_CLOCK;
   const until = clock.now() + seconds * 1000;
   for (;;) {

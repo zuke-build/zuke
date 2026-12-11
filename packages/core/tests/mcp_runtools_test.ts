@@ -14,7 +14,11 @@
  */
 
 import { test } from "../../../tests/_testing.ts";
-import { assertEquals, assertStringIncludes } from "../../../tests/_assert.ts";
+import {
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "../../../tests/_assert.ts";
 import { Build, discoverTargets } from "../src/build.ts";
 import { target, type TargetBuilder } from "../src/target.ts";
 import { execute } from "../src/executor.ts";
@@ -24,6 +28,8 @@ import {
   callRunStateTool,
   type RunToolClock,
   type RunToolDeps,
+  WAIT_MAX_CONCURRENT,
+  type WaitCount,
 } from "../src/mcp/runtools.ts";
 import { acquireLease, RUN_LEASE_PREFIX } from "../src/state/run_lease.ts";
 import { LockConflictError } from "../src/state/lock.ts";
@@ -375,6 +381,7 @@ test("a resume_check failure on one run is reported as structured run_failed", a
         throw "env backend offline";
       },
       authorize: () => null,
+      waits: { active: 0 },
     };
     const result = await callRunStateTool(deps, "resume_check", { runId });
     assertEquals(result?.isError, true);
@@ -619,6 +626,7 @@ function waitDeps(
   build: Build,
   store: StateStore,
   clock: RunToolClock,
+  waits: WaitCount = { active: 0 },
 ): RunToolDeps {
   return {
     store,
@@ -626,6 +634,7 @@ function waitDeps(
     readEnv: () => undefined,
     authorize: () => null,
     clock,
+    waits,
   };
 }
 
@@ -677,6 +686,53 @@ test("wait_run waits while a run is suspended and returns once another caller fi
       finished: true,
     });
     assertEquals(slept, [1000, 1000, 1000]);
+  });
+});
+
+test("wait_run holds a bounded number of waits open, and frees a slot when one ends", async () => {
+  await withStore(async (store) => {
+    const { build, root } = makePipeline();
+    const runId = await suspend(build, root, store);
+    const waits: WaitCount = { active: 0 };
+    let open = () => {};
+    const gate = new Promise<void>((done) => (open = done));
+    // Each wait parks in its first sleep until the gate opens.
+    const parked = () =>
+      waitDeps(build, store, fakeClock(() => gate).clock, waits);
+    const held = Array.from(
+      { length: WAIT_MAX_CONCURRENT },
+      () =>
+        callRunStateTool(parked(), "wait_run", { runId, timeoutSeconds: 1 }),
+    );
+    await Promise.resolve();
+    assertEquals(waits.active, WAIT_MAX_CONCURRENT);
+    const refused = await callRunStateTool(parked(), "wait_run", { runId });
+    assertEquals(refused?.isError, true);
+    const body = JSON.parse(refused?.text ?? "{}");
+    assertEquals(body.error, "at_capacity");
+    assertEquals(body.limit, WAIT_MAX_CONCURRENT);
+    assertEquals(waits.active, WAIT_MAX_CONCURRENT);
+    open();
+    for (const result of await Promise.all(held)) {
+      assertEquals(result?.isError, false);
+    }
+    assertEquals(waits.active, 0);
+    // A slot is also given back when the wait throws part-way.
+    const failing = fakeClock(() => Promise.reject(new Error("clock failed")));
+    await assertRejects(() =>
+      callRunStateTool(
+        waitDeps(build, store, failing.clock, waits),
+        "wait_run",
+        { runId },
+      )
+    );
+    assertEquals(waits.active, 0);
+    const again = await callRunStateTool(
+      waitDeps(build, store, fakeClock().clock, waits),
+      "wait_run",
+      { runId, timeoutSeconds: 0 },
+    );
+    assertEquals(again?.isError, false);
   });
 });
 

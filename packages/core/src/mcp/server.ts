@@ -45,6 +45,7 @@ import {
   isWaitCall,
   runStateToolDefs,
   type RunToolDeps,
+  type WaitCount,
 } from "./runtools.ts";
 import {
   EMPTY_CONTEXT,
@@ -208,6 +209,8 @@ export class McpServer {
   readonly #operatorToken?: string;
   readonly #confirmDestructive: boolean;
   readonly #store?: StateStore;
+  /** The `wait_run` calls open now, across every transport and caller. */
+  readonly #waits: WaitCount = { active: 0 };
   readonly #actor?: string;
   readonly #authenticator?: McpAuthenticator;
   /** Whether the configured authenticator participates in the role policy. */
@@ -529,6 +532,7 @@ export class McpServer {
       build: this.build,
       actor,
       readEnv: this.#readEnv,
+      waits: this.#waits,
       authorize: (targetName, callArgs, run) => {
         const denial = this.#authorizeTarget(targetName, callArgs) ??
           this.#authorizePolicy(identity, callArgs, {

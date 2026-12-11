@@ -18,7 +18,9 @@
   never "succeeded": the work after the gate has not happened. `wait_run`
   blocks until that run finishes or its `timeoutSeconds` (default 45, at most
   1800) pass, without holding up other calls; call it again to keep waiting,
-  rather than ending the session with the rest of the task undone. A `cancel_run` of a run another process is
+  rather than ending the session with the rest of the task undone. At most 16
+  waits are open per server; past that it answers `at_capacity` at once. A
+  `cancel_run` of a run another process is
   executing returns a `note`: that process stops the run's commands within its
   status poll and runs their cleanup itself, so `compensated: []` there is not a
   rollback that never happens. Wait a few seconds and check `show_run` or the

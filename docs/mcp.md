@@ -146,7 +146,9 @@ blocking script would. The server otherwise answers one call at a time, on stdio
 and HTTP alike, but a `wait_run` is answered beside the others, so the
 `signal_run` that finishes the run it waits on is not stuck behind it. Its
 default limit is under the minute many clients allow a tool call; ask for more
-only where the client waits that long.
+only where the client waits that long. One server holds at most 16 waits open at
+once; one more is refused at once with `at_capacity`, and a slot frees when a
+wait ends.
 
 With `--allow-run`, the server also exposes one **`run:<target>`** tool per
 target (subject to the [allow-list](#authorization)). Its input schema is built
