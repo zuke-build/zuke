@@ -372,24 +372,28 @@ test("serveStdio answers an unqueued message beside the queue, and waits for it 
   const { output, messages } = capturingWriter();
   let release = () => {};
   const held = new Promise<void>((done) => (release = done));
-  await within(5_000, "serveStdio, with the slow message aside", serveStdio(
-    async (message) => {
-      const id = isRec(message) && typeof message.id === "number"
-        ? message.id
-        : null;
-      // The slow one waits for the message after it, which a queue would
-      // never reach while the slow one held it.
-      if (id === 1) await held;
-      if (id === 2) release();
-      return { jsonrpc: "2.0", id, result: {} };
-    },
-    streamOf(
-      '{"jsonrpc":"2.0","id":1,"method":"slow"}\n',
-      '{"jsonrpc":"2.0","id":2,"method":"fast"}\n',
+  await within(
+    5_000,
+    "serveStdio, with the slow message aside",
+    serveStdio(
+      async (message) => {
+        const id = isRec(message) && typeof message.id === "number"
+          ? message.id
+          : null;
+        // The slow one waits for the message after it, which a queue would
+        // never reach while the slow one held it.
+        if (id === 1) await held;
+        if (id === 2) release();
+        return { jsonrpc: "2.0", id, result: {} };
+      },
+      streamOf(
+        '{"jsonrpc":"2.0","id":1,"method":"slow"}\n',
+        '{"jsonrpc":"2.0","id":2,"method":"fast"}\n',
+      ),
+      output,
+      (message) => isRec(message) && message.method === "slow",
     ),
-    output,
-    (message) => isRec(message) && message.method === "slow",
-  ));
+  );
   assertEquals(
     messages().map((m) => isRec(m) ? m.id : undefined),
     [2, 1],

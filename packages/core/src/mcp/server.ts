@@ -120,9 +120,9 @@ export interface McpServerOptions {
   log?: ByteWriter;
   /**
    * The durable {@link "../state/store.ts".StateStore}. When set, the
-   * store-backed run tools (`list_runs`/`show_run`/`wait_run`, and — with {@link allowRun}
-   * — `signal_run`/`resume_check`) are exposed, and every mutating or denied
-   * tool call is written to the audit log.
+   * store-backed run tools (`list_runs`/`show_run`/`wait_run`, and — with
+   * {@link allowRun} — `signal_run`/`resume_check`) are exposed, and every
+   * mutating or denied tool call is written to the audit log.
    */
   stateStore?: StateStore;
   /** Who to attribute audited calls to (`--actor`); below {@link authenticator}. */
@@ -501,9 +501,10 @@ export class McpServer {
 
   /**
    * Dispatch a store-backed run tool (`list_runs`/`show_run`/`wait_run`/
-   * `signal_run`/`resume_check`), or return `null` when `name` is not one. Mutating tools are
-   * gated behind `--allow-run` and audited; a call to a store tool with no store
-   * configured falls through to the "unknown tool" result.
+   * `signal_run`/`resume_check`), or return `null` when `name` is not one.
+   * Mutating tools are gated behind `--allow-run` and audited; a call to a
+   * store tool with no store configured falls through to the "unknown tool"
+   * result.
    */
   async #callRunStateTool(
     name: string,
@@ -937,10 +938,11 @@ function outcomeLine(
 ): string {
   if (!result.ok) return `\n\n✘ ${targetName} failed.`;
   if (result.suspended !== true) return `\n\n✔ ${targetName} succeeded.`;
-  const suspended = `\n\n⏸ ${targetName} has not finished: run ` +
-    `${result.runId ?? ""} is suspended, and goes on when what it waits for ` +
-    "is met.";
-  return canWait
+  const { runId } = result;
+  const run = runId === undefined ? "the run" : `run ${runId}`;
+  const suspended = `\n\n⏸ ${targetName} has not finished: ${run} is ` +
+    "suspended, and goes on when what it waits for is met.";
+  return canWait && runId !== undefined
     ? `${suspended} Call wait_run with its runId to wait for it to finish.`
     : suspended;
 }

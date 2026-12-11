@@ -31,15 +31,11 @@ import type { StateStore } from "../src/state/store.ts";
 import type { RunRecord } from "../src/state/types.ts";
 import { recorder, runRecord } from "../../../tests/_fakes.ts";
 import { withTempStore as withStore } from "../../../tests/_store.ts";
+import { type ToolReply, toolReply } from "../../../tests/_mcp.ts";
 
 /** A JSON-RPC request with id 1. */
 function req(method: string, params?: unknown): Record<string, unknown> {
   return { jsonrpc: "2.0", id: 1, method, ...(params ? { params } : {}) };
-}
-
-/** The `{ text, isError }` of a `tools/call` result (no casts). */
-function isRec(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Call a tool through the server and return its text block. */
@@ -47,21 +43,10 @@ async function call(
   server: McpServer,
   name: string,
   args: Record<string, unknown> = {},
-): Promise<{ text: string; isError: boolean }> {
-  const res = await server.handleMessage(
-    req("tools/call", { name, arguments: args }),
+): Promise<ToolReply> {
+  return toolReply(
+    await server.handleMessage(req("tools/call", { name, arguments: args })),
   );
-  if (!isRec(res) || !isRec(res.result)) {
-    throw new Error(`expected a result: ${JSON.stringify(res)}`);
-  }
-  const content = res.result.content;
-  if (
-    !Array.isArray(content) || !isRec(content[0]) ||
-    typeof content[0].text !== "string"
-  ) {
-    throw new Error("not a tool result");
-  }
-  return { text: content[0].text, isError: res.result.isError === true };
 }
 
 /** Execute `root` until it suspends at its gate, returning the run id. */
@@ -604,8 +589,13 @@ test("signal_run keeps the resumed body's output off the console", async () => {
   });
 });
 
-/** A fake clock: `sleep` advances `now` and runs `onSleep` first. */
-function fakeClock(onSleep: (slept: number) => Promise<void> = () => Promise.resolve()): {
+/**
+ * A fake clock: `sleep` records its duration in `slept`, advances `now`, then
+ * calls `onSleep` with how many sleeps there have been so far.
+ */
+function fakeClock(
+  onSleep: (sleeps: number) => Promise<void> = () => Promise.resolve(),
+): {
   clock: RunToolClock;
   slept: number[];
 } {
@@ -625,8 +615,18 @@ function fakeClock(onSleep: (slept: number) => Promise<void> = () => Promise.res
 }
 
 /** Run-tool deps over `store`, allowing everything, on `clock`. */
-function waitDeps(build: Build, store: StateStore, clock: RunToolClock): RunToolDeps {
-  return { store, build, readEnv: () => undefined, authorize: () => null, clock };
+function waitDeps(
+  build: Build,
+  store: StateStore,
+  clock: RunToolClock,
+): RunToolDeps {
+  return {
+    store,
+    build,
+    readEnv: () => undefined,
+    authorize: () => null,
+    clock,
+  };
 }
 
 test("a run: tool whose run suspends says it has not finished, not that it succeeded", async () => {
@@ -656,15 +656,26 @@ test("wait_run waits while a run is suspended and returns once another caller fi
     const { build, root } = makePipeline();
     const runId = await suspend(build, root, store);
     const resumer = waitDeps(build, store, fakeClock().clock);
-    const { clock, slept } = fakeClock(async (n) => {
+    const { clock, slept } = fakeClock(async (sleeps) => {
       // Elsewhere, after the third poll, the approval arrives.
-      if (n === 3) {
-        await callRunStateTool(resumer, "signal_run", { runId, signal: "approved" });
+      if (sleeps === 3) {
+        await callRunStateTool(resumer, "signal_run", {
+          runId,
+          signal: "approved",
+        });
       }
     });
-    const result = await callRunStateTool(waitDeps(build, store, clock), "wait_run", { runId });
+    const result = await callRunStateTool(
+      waitDeps(build, store, clock),
+      "wait_run",
+      { runId },
+    );
     assertEquals(result?.isError, false);
-    assertEquals(JSON.parse(result?.text ?? "{}"), { runId, status: "succeeded", finished: true });
+    assertEquals(JSON.parse(result?.text ?? "{}"), {
+      runId,
+      status: "succeeded",
+      finished: true,
+    });
     assertEquals(slept, [1000, 1000, 1000]);
   });
 });
@@ -675,26 +686,43 @@ test("wait_run gives up at its limit, capped, and says how to keep waiting", asy
     const runId = await suspend(build, root, store);
     const total = async (args: Record<string, unknown>) => {
       const { clock, slept } = fakeClock();
-      const result = await callRunStateTool(waitDeps(build, store, clock), "wait_run", { runId, ...args });
-      return { body: JSON.parse(result?.text ?? "{}"), waited: slept.reduce((a, b) => a + b, 0) };
+      const result = await callRunStateTool(
+        waitDeps(build, store, clock),
+        "wait_run",
+        { runId, ...args },
+      );
+      return {
+        body: JSON.parse(result?.text ?? "{}"),
+        waited: slept.reduce((a, b) => a + b, 0),
+      };
     };
     const byDefault = await total({});
     assertEquals(byDefault.waited, 45_000);
     assertEquals(byDefault.body.status, "suspended");
     assertEquals(byDefault.body.finished, false);
-    assertStringIncludes(byDefault.body.note, "Still suspended after 45 s. Call wait_run again");
+    assertStringIncludes(
+      byDefault.body.note,
+      "Still suspended after 45 s. Call wait_run again",
+    );
     assertEquals((await total({ timeoutSeconds: 86_400 })).waited, 1_800_000);
     // Zero checks once and returns.
     const once = await total({ timeoutSeconds: 0 });
     assertEquals(once.waited, 0);
     assertEquals(once.body.finished, false);
     for (const bad of [2.5, -1, "60"]) {
-      const refused = await callRunStateTool(waitDeps(build, store, fakeClock().clock), "wait_run", {
-        runId,
-        timeoutSeconds: bad,
-      });
+      const refused = await callRunStateTool(
+        waitDeps(build, store, fakeClock().clock),
+        "wait_run",
+        {
+          runId,
+          timeoutSeconds: bad,
+        },
+      );
       assertEquals(refused?.isError, true, String(bad));
-      assertEquals(JSON.parse(refused?.text ?? "{}"), { error: "invalid_argument", argument: "timeoutSeconds" });
+      assertEquals(JSON.parse(refused?.text ?? "{}"), {
+        error: "invalid_argument",
+        argument: "timeoutSeconds",
+      });
     }
   });
 });
@@ -702,13 +730,33 @@ test("wait_run gives up at its limit, capped, and says how to keep waiting", asy
 test("the server takes a wait_run out of its queue only when it has a store to wait on", async () => {
   await withStore((store) => {
     const { build } = makePipeline();
-    const wait = req("tools/call", { name: "wait_run", arguments: { runId: "r" } });
-    assertEquals(new McpServer(build, { stateStore: store }).unqueued(wait), true);
+    const wait = req("tools/call", {
+      name: "wait_run",
+      arguments: { runId: "r" },
+    });
+    assertEquals(
+      new McpServer(build, { stateStore: store }).unqueued(wait),
+      true,
+    );
     assertEquals(new McpServer(build).unqueued(wait), false);
-    const show = req("tools/call", { name: "show_run", arguments: { runId: "r" } });
-    assertEquals(new McpServer(build, { stateStore: store }).unqueued(show), false);
-    for (const other of [null, "wait_run", { method: "tools/call" }, { method: "tools/call", params: null }, req("tools/list")]) {
-      assertEquals(new McpServer(build, { stateStore: store }).unqueued(other), false);
+    const show = req("tools/call", {
+      name: "show_run",
+      arguments: { runId: "r" },
+    });
+    assertEquals(
+      new McpServer(build, { stateStore: store }).unqueued(show),
+      false,
+    );
+    for (
+      const other of [null, "wait_run", { method: "tools/call" }, {
+        method: "tools/call",
+        params: null,
+      }, req("tools/list")]
+    ) {
+      assertEquals(
+        new McpServer(build, { stateStore: store }).unqueued(other),
+        false,
+      );
     }
     return Promise.resolve();
   });
@@ -731,11 +779,23 @@ test("a server with no store says a run suspended without pointing to a wait_run
 test("wait_run returns a finished run at once, and refuses a missing, unknown or audit run", async () => {
   await withStore(async (store) => {
     const { build } = makePipeline();
-    await seedRun(store, "run-done", "promote", "failed", "2026-01-01T00:00:00.000Z");
+    await seedRun(
+      store,
+      "run-done",
+      "promote",
+      "failed",
+      "2026-01-01T00:00:00.000Z",
+    );
     const { clock, slept } = fakeClock();
     const deps = waitDeps(build, store, clock);
-    const done = await callRunStateTool(deps, "wait_run", { runId: "run-done" });
-    assertEquals(JSON.parse(done?.text ?? "{}"), { runId: "run-done", status: "failed", finished: true });
+    const done = await callRunStateTool(deps, "wait_run", {
+      runId: "run-done",
+    });
+    assertEquals(JSON.parse(done?.text ?? "{}"), {
+      runId: "run-done",
+      status: "failed",
+      finished: true,
+    });
     assertEquals(slept, []);
     for (
       const [args, error] of [
@@ -754,7 +814,13 @@ test("wait_run returns a finished run at once, and refuses a missing, unknown or
 test("wait_run is a read tool: listed and callable without execution enabled", async () => {
   await withStore(async (store) => {
     const { build } = makePipeline();
-    await seedRun(store, "run-done", "promote", "succeeded", "2026-01-01T00:00:00.000Z");
+    await seedRun(
+      store,
+      "run-done",
+      "promote",
+      "succeeded",
+      "2026-01-01T00:00:00.000Z",
+    );
     const server = new McpServer(build, { stateStore: store });
     const result = await call(server, "wait_run", { runId: "run-done" });
     assertEquals(result.isError, false);

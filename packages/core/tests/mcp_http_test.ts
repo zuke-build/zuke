@@ -108,7 +108,11 @@ test("http transport answers an unqueued message beside its queue", async () => 
         body: rpc(method, 1),
       }).then((res) => res.json());
     const slow = post("slow");
-    await within(5_000, "the queued call, behind the unqueued one", post("fast"));
+    await within(
+      5_000,
+      "the queued call, behind the unqueued one",
+      post("fast"),
+    );
     await slow;
     assertEquals(order, ["fast", "slow"]);
   } finally {

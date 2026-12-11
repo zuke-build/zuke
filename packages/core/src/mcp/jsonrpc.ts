@@ -184,7 +184,10 @@ export async function serveStdio(
   await Promise.all(aside);
 }
 
-/** Whether a raw line is a message `unqueued` picks; unparseable lines are not. */
+/**
+ * Whether a raw line is a message `unqueued` picks; an unparseable one is
+ * not.
+ */
 function isUnqueued(
   raw: string,
   unqueued: (message: unknown) => boolean,

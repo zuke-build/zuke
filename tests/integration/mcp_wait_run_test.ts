@@ -22,6 +22,7 @@ import {
 } from "../../packages/core/mod.ts";
 import { McpServer } from "../../packages/core/src/mcp/server.ts";
 import { serveMcp } from "../../packages/core/src/mcp/command.ts";
+import { type ToolReply, toolReply } from "../_mcp.ts";
 import { runCli, withStateDir } from "./_harness.ts";
 
 /** A release that waits for an approval before it ships. */
@@ -33,8 +34,14 @@ class Release extends Build {
   );
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+/** A JSON-RPC `tools/call` request for `name`. */
+function toolCall(name: string, args: Record<string, unknown>) {
+  return {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name, arguments: args },
+  };
 }
 
 /** Call an MCP tool on `server`, returning its text and error flag. */
@@ -42,20 +49,8 @@ async function call(
   server: McpServer,
   name: string,
   args: Record<string, unknown>,
-): Promise<{ text: string; isError: boolean }> {
-  const res = await server.handleMessage({
-    jsonrpc: "2.0",
-    id: 1,
-    method: "tools/call",
-    params: { name, arguments: args },
-  });
-  const result = isRecord(res) ? res.result : undefined;
-  const content = isRecord(result) ? result.content : undefined;
-  const first = Array.isArray(content) ? content[0] : undefined;
-  if (!isRecord(result) || !isRecord(first) || typeof first.text !== "string") {
-    throw new Error(`not a tool result: ${JSON.stringify(res)}`);
-  }
-  return { text: first.text, isError: result.isError === true };
+): Promise<ToolReply> {
+  return toolReply(await server.handleMessage(toolCall(name, args)));
 }
 
 test("a suspended release reads as unfinished, and wait_run returns once the CLI resumes it", async () => {
@@ -104,20 +99,9 @@ test("over zuke mcp's HTTP, a signal_run is answered while a wait_run on the sam
     const post = async (name: string, args: Record<string, unknown>) => {
       const res = await fetch(`http://127.0.0.1:${port}/`, {
         method: "POST",
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name, arguments: args },
-        }),
+        body: JSON.stringify(toolCall(name, args)),
       });
-      const body: unknown = await res.json();
-      const result = isRecord(body) ? body.result : undefined;
-      const content = isRecord(result) ? result.content : undefined;
-      const first = Array.isArray(content) ? content[0] : undefined;
-      return isRecord(first) && typeof first.text === "string"
-        ? first.text
-        : "";
+      return toolReply(await res.json()).text;
     };
     try {
       const started = await post("run:ship", {});

@@ -63,7 +63,13 @@ test("the built-in roles are ordered, and custom names are exact", () => {
 test("read tools need read, and running needs run", () => {
   const reader = caller("ada", ["read"]);
   for (
-    const tool of ["list_runs", "show_run", "describe_build", "graph", "wait_run"]
+    const tool of [
+      "list_runs",
+      "show_run",
+      "describe_build",
+      "graph",
+      "wait_run",
+    ]
   ) {
     assertEquals(allows(reader, { tool }), true, tool);
   }

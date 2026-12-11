@@ -4,8 +4,8 @@
 /**
  * The store-backed MCP tools: `list_runs`/`show_run`/`wait_run` (read-only,
  * exposed whenever a state store resolves) and `signal_run`/`resume_check`
- * (mutating, gated like the `run:` tools). They are thin wrappers over the same durable
- * surfaces the CLI uses — `StateStore.listRuns`/`getRun` and
+ * (mutating, gated like the `run:` tools). They are thin wrappers over the
+ * same durable surfaces the CLI uses — `StateStore.listRuns`/`getRun` and
  * `resumeRun`/`resumeCheck` — so a remote agent can query and advance runs it
  * did not start. Typed failures (a lost resume race, a lock conflict) come back
  * as structured JSON tool results rather than flattened strings.
