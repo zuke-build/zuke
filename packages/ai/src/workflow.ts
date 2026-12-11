@@ -97,6 +97,23 @@ const PREFLIGHT_JOB_ID = "commandPreflight";
 const COMMAND_JOB = { id: "commandReview", name: "AI review on command" };
 
 /**
+ * The push job's id and name, on every host and in both GitHub modes. A
+ * branch ruleset requires the check by this name: one value, never copies.
+ */
+const PUSH_JOB = { id: "review", name: "AI review" };
+
+/** The name of the step that runs the review, in every job and on every host. */
+const REVIEW_STEP_NAME = "AI review with Zuke";
+
+/**
+ * The push job's gate: the event that started the run, and the head
+ * repository is this one. A fork's pull request never gets a push review.
+ */
+function pushGate(event: "pull_request" | "pull_request_target"): string {
+  return `github.event_name == '${event}' && ${SAME_REPO}`;
+}
+
+/**
  * The concurrency group every command job queues in: the pull request's
  * number from the comment event, never cancelling what is in flight. One
  * value, so the preflight and the review can never land in different groups.
@@ -873,7 +890,7 @@ class AiReviewWorkflow extends CiFile {
       // a reply or command run queues behind whatever is running and starts
       // from the state it posted. With a trusted push review the command's
       // review cancels too, so a command never adds a second model run to a
-      // pull request that already has one in flight; see `#preflightJobs`.
+      // pull request that already has one in flight; see `#trustedCommandJobs`.
       ...(group !== undefined
         ? {
           concurrency: {
@@ -982,7 +999,7 @@ class AiReviewWorkflow extends CiFile {
     when?: string,
   ): NonNullable<CiJob["steps"]>[number] {
     return {
-      name: "AI review with Zuke",
+      name: REVIEW_STEP_NAME,
       ...(when !== undefined ? { if: when } : {}),
       run: `./zuke ${target}`,
       env,
@@ -1026,104 +1043,100 @@ class AiReviewWorkflow extends CiFile {
    * private key carry whatever the App's installations grant, which this
    * split cannot narrow.
    *
-   * With `rerun`, the command can re-run the pull request's own review: the
-   * preflight job alone holds `actions: write`, which the re-run needs, and
-   * the review job's workflow token has no `actions` scope. For a
-   * same-repository pull request the preflight re-runs the pull request's own
-   * review, which puts the verdict on the check the pull request shows, and
-   * hands back `rerun=true` so the review job does not review it twice. A
-   * fork's pull request is never re-run, so the review job reviews it. Both
-   * jobs share the review's concurrency group, so a command waits behind a
-   * review in flight and re-runs it once it has completed, instead of
-   * re-running a finished run whose re-run would cancel the command's own
-   * review mid-post. The re-run's job may cancel the preflight; that skips
-   * the review job, and the re-run reviews.
-   *
-   * Without it — the trusted push review's flow — the push job is the one
-   * that can approve and there is nothing to re-run. The preflight job stays
-   * out of the concurrency group, so a refused commenter's run never touches
-   * it, and the review job enters it newest-wins: an admitted command
-   * cancels a review of the pull request that is running or queued instead
-   * of running a second one after it.
+   * Here the command can re-run the pull request's own review: the preflight
+   * job alone holds `actions: write`, which the re-run needs, and the review
+   * job's workflow token has no `actions` scope. For a same-repository pull
+   * request the preflight re-runs the pull request's own review, which puts
+   * the verdict on the check the pull request shows, and hands back
+   * `rerun=true` so the review job does not review it twice. A fork's pull
+   * request is never re-run, so the review job reviews it. Both jobs share
+   * the review's concurrency group, so a command waits behind a review in
+   * flight and re-runs it once it has completed, instead of re-running a
+   * finished run whose re-run would cancel the command's own review
+   * mid-post. The re-run's job may cancel the preflight; that skips the
+   * review job, and the re-run reviews.
    */
-  #preflightJobs(
+  #rerunCommandJobs(
     texts: readonly string[],
     target: string,
     caller: Record<string, string>,
     env: Record<string, string>,
     comments: boolean,
-    rerun: boolean,
   ): CiJob[] {
     const step = `steps.${CALLERS_STEP_ID}`;
     const needs = `needs.${PREFLIGHT_JOB_ID}.outputs`;
-    const allowed = `${needs}.${ALLOWED_OUTPUT} == 'true'`;
     return [
       this.#githubJob({
         id: PREFLIGHT_JOB_ID,
-        name: rerun
-          ? "AI review on command: check and re-run"
-          : "AI review on command: check",
+        name: "AI review on command: check and re-run",
         gate: AiReviewWorkflow.#commandGate(texts),
-        steps: [AiReviewWorkflow.#preflightStep(target, caller, rerun)],
+        steps: [AiReviewWorkflow.#preflightStep(target, caller, true)],
         comments,
-        actionsWrite: rerun,
-        group: rerun ? COMMAND_GROUP : undefined,
+        actionsWrite: true,
+        group: COMMAND_GROUP,
         outputs: {
           [ALLOWED_OUTPUT]: `\${{ ${CALLER_ADMITTED} }}`,
-          ...(rerun
-            ? { [RERUN_OUTPUT]: `\${{ ${step}.outputs.${RERUN_OUTPUT} }}` }
-            : {}),
+          [RERUN_OUTPUT]: `\${{ ${step}.outputs.${RERUN_OUTPUT} }}`,
         },
       }),
       this.#githubJob({
         ...COMMAND_JOB,
         needs: [PREFLIGHT_JOB_ID],
-        gate: rerun
-          ? `${allowed} && ${needs}.${RERUN_OUTPUT} != 'true'`
-          : allowed,
+        gate:
+          `${needs}.${ALLOWED_OUTPUT} == 'true' && ${needs}.${RERUN_OUTPUT} != 'true'`,
         steps: [AiReviewWorkflow.#commandReviewStep(target, env)],
         comments,
-        group: rerun ? COMMAND_GROUP : NEWEST_COMMAND_GROUP,
+        group: COMMAND_GROUP,
       }),
     ];
   }
 
   /**
-   * The job a push starts. Untrusted, the default: a `pull_request` job that
-   * runs the pull request's own checkout, fork-gated, diffing against the
-   * base it fetches. Trusted: a `pull_request_target` job that runs the base
-   * branch's checkout and reviews the pull request as data through
-   * `ZUKE_REVIEW_PR`, with `env` — the command's secrets included.
+   * The command flow beside a trusted push review, in the same two jobs and
+   * for the same reasons as {@link #rerunCommandJobs}. The push job is the
+   * one that can approve, so there is nothing to re-run and the preflight
+   * holds no `actions: write`. The preflight job stays out of the concurrency
+   * group, so a refused commenter's run never touches it, and the review job
+   * enters it newest-wins: an admitted command cancels a review of the pull
+   * request that is running or queued instead of running a second one after
+   * it.
    */
-  #pushJob(
-    trusted: boolean,
+  #trustedCommandJobs(
+    texts: readonly string[],
+    target: string,
+    caller: Record<string, string>,
+    env: Record<string, string>,
+    comments: boolean,
+  ): CiJob[] {
+    return [
+      this.#githubJob({
+        id: PREFLIGHT_JOB_ID,
+        name: "AI review on command: check",
+        gate: AiReviewWorkflow.#commandGate(texts),
+        steps: [AiReviewWorkflow.#preflightStep(target, caller, false)],
+        comments,
+        outputs: { [ALLOWED_OUTPUT]: `\${{ ${CALLER_ADMITTED} }}` },
+      }),
+      this.#githubJob({
+        ...COMMAND_JOB,
+        needs: [PREFLIGHT_JOB_ID],
+        gate: `needs.${PREFLIGHT_JOB_ID}.outputs.${ALLOWED_OUTPUT} == 'true'`,
+        steps: [AiReviewWorkflow.#commandReviewStep(target, env)],
+        comments,
+        group: NEWEST_COMMAND_GROUP,
+      }),
+    ];
+  }
+
+  /**
+   * The job a push starts by default: a `pull_request` job that runs the pull
+   * request's own checkout, fork-gated, diffing against the base it fetches.
+   */
+  #untrustedPushJob(
     target: string,
     env: Record<string, string>,
     comments: boolean,
   ): CiJob {
-    const run = `./zuke ${target}`;
-    if (trusted) {
-      // No base fetch and no `ZUKE_REVIEW_BASE`, as for the command: the
-      // reviewers fetch the pull request's merge and diff it against its
-      // first parent. The number is GitHub's, from the event, and reaches the
-      // build as env. The head-repository gate keeps a fork's pull request
-      // out: `pull_request_target` would hand it the secrets.
-      return this.#githubJob({
-        id: "review",
-        name: "AI review",
-        gate: `github.event_name == 'pull_request_target' && ${SAME_REPO}`,
-        steps: [{
-          name: "AI review with Zuke",
-          run,
-          env: {
-            ...env,
-            [REVIEW_PR_ENV]: "${{ github.event.pull_request.number }}",
-          },
-        }],
-        comments,
-        group: PUSH_GROUP,
-      });
-    }
     const baseBranch = this.#spec.baseBranch ?? DEFAULT_BASE_BRANCH;
     // Only when this workflow is the thing that fetched the base: pointing the
     // reviewers at FETCH_HEAD would otherwise override a base the build resolves
@@ -1135,9 +1148,8 @@ class AiReviewWorkflow extends CiFile {
     // no `pull_request` payload, and a missing field compares as `false`
     // would — so it is stated rather than relied on.
     return this.#githubJob({
-      id: "review",
-      name: "AI review",
-      gate: `github.event_name == 'pull_request' && ${SAME_REPO}`,
+      ...PUSH_JOB,
+      gate: pushGate("pull_request"),
       steps: [
         ...(fetchBase
           ? [{
@@ -1146,11 +1158,43 @@ class AiReviewWorkflow extends CiFile {
           }]
           : []),
         {
-          name: "AI review with Zuke",
-          run,
+          name: REVIEW_STEP_NAME,
+          run: `./zuke ${target}`,
           env: fetchBase ? { ...env, ZUKE_REVIEW_BASE: "FETCH_HEAD" } : env,
         },
       ],
+      comments,
+      group: PUSH_GROUP,
+    });
+  }
+
+  /**
+   * The job a push starts with `push: "trusted"`: a `pull_request_target` job
+   * that runs the base branch's checkout and reviews the pull request as
+   * data through `ZUKE_REVIEW_PR`, with `env` — the command's secrets
+   * included, so it can approve.
+   */
+  #trustedPushJob(
+    target: string,
+    env: Record<string, string>,
+    comments: boolean,
+  ): CiJob {
+    // No base fetch and no `ZUKE_REVIEW_BASE`, as for the command: the
+    // reviewers fetch the pull request's merge and diff it against its first
+    // parent. The number is GitHub's, from the event, and reaches the build as
+    // env. The head-repository gate keeps a fork's pull request out:
+    // `pull_request_target` would hand it the secrets.
+    return this.#githubJob({
+      ...PUSH_JOB,
+      gate: pushGate("pull_request_target"),
+      steps: [{
+        name: REVIEW_STEP_NAME,
+        run: `./zuke ${target}`,
+        env: {
+          ...env,
+          [REVIEW_PR_ENV]: "${{ github.event.pull_request.number }}",
+        },
+      }],
       comments,
       group: PUSH_GROUP,
     });
@@ -1178,12 +1222,9 @@ class AiReviewWorkflow extends CiFile {
       commandSecrets[name] = githubRef(name);
     }
     const jobs = [
-      this.#pushJob(
-        trusted,
-        target,
-        trusted ? commandSecrets : env,
-        reviewers.commentEnabled,
-      ),
+      trusted
+        ? this.#trustedPushJob(target, commandSecrets, reviewers.commentEnabled)
+        : this.#untrustedPushJob(target, env, reviewers.commentEnabled),
     ];
     if (command !== undefined) {
       // No base fetch and no `ZUKE_REVIEW_BASE`: the reviewers fetch the pull
@@ -1214,25 +1255,19 @@ class AiReviewWorkflow extends CiFile {
       // which already reviews with the command's secrets.
       const canRerun = !trusted &&
         command.secrets.every((name) => name in env);
+      const args = [
+        command.texts,
+        target,
+        caller,
+        commandEnv,
+        reviewers.commentEnabled,
+      ] as const;
       jobs.push(
-        ...(trusted || canRerun
-          ? this.#preflightJobs(
-            command.texts,
-            target,
-            caller,
-            commandEnv,
-            reviewers.commentEnabled,
-            canRerun,
-          )
-          : [
-            this.#commandJob(
-              command.texts,
-              target,
-              caller,
-              commandEnv,
-              reviewers.commentEnabled,
-            ),
-          ]),
+        ...(trusted
+          ? this.#trustedCommandJobs(...args)
+          : canRerun
+          ? this.#rerunCommandJobs(...args)
+          : [this.#commandJob(...args)]),
       );
     }
     return {
@@ -1265,12 +1300,11 @@ class AiReviewWorkflow extends CiFile {
       name: this.#spec.name ?? DEFAULT_NAME,
       triggers: { pullRequest: [] }, // MR-only via workflow rules
       jobs: [{
-        id: "review",
-        name: "AI review",
+        ...PUSH_JOB,
         runsOn: REVIEW_IMAGE,
         timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
         steps: [
-          { name: "AI review with Zuke", run: `./zuke ${target}` },
+          { name: REVIEW_STEP_NAME, run: `./zuke ${target}` },
         ],
       }],
     };
@@ -1289,12 +1323,11 @@ class AiReviewWorkflow extends CiFile {
       name: this.#spec.name ?? DEFAULT_NAME,
       triggers: { pullRequest: [] }, // every branch's PRs
       jobs: [{
-        id: "review",
-        name: "AI review",
+        ...PUSH_JOB,
         runsOn: REVIEW_IMAGE,
         timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
         steps: [
-          { name: "AI review with Zuke", run: `./zuke ${target}` },
+          { name: REVIEW_STEP_NAME, run: `./zuke ${target}` },
         ],
       }],
     };
@@ -1317,12 +1350,11 @@ class AiReviewWorkflow extends CiFile {
       name: this.#spec.name ?? DEFAULT_NAME,
       triggers: { pullRequest: [] }, // every branch
       jobs: [{
-        id: "review",
-        name: "AI review",
+        ...PUSH_JOB,
         runsOn: "ubuntu-latest",
         timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
         steps: [
-          { name: "AI review with Zuke", run: `./zuke ${target}`, env },
+          { name: REVIEW_STEP_NAME, run: `./zuke ${target}`, env },
         ],
       }],
     };
