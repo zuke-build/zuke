@@ -133,10 +133,10 @@ Read tools are always available:
 When a [state store](./state.md) resolves, three more read tools appear, so an
 agent can query runs it did not start, and wait on them:
 
-| Tool        | Returns                                                                                                                                        |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_runs` | Persisted run summaries (optional `status`/`target`/`since` filters), newest first.                                                            |
-| `show_run`  | One run's full record — status, per-target progress, and signals. Refuses the audit trail.                                                     |
+| Tool        | Returns                                                                                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `list_runs` | Persisted run summaries (optional `status`/`target`/`since` filters), newest first.                                                                          |
+| `show_run`  | One run's full record — status, per-target progress, and signals. Refuses the audit trail.                                                                   |
 | `wait_run`  | The run's status once it finishes, or once `timeoutSeconds` pass (default 45, at most 1800; 0 checks once), with `finished: false` and a note to call again. |
 
 `wait_run` only reads: whoever resumes a suspended run (a signal, a scheduler's
@@ -160,9 +160,9 @@ from the build's declared parameters — a `required` parameter is required,
 parameters exactly like the CLI (MCP argument → the environment → the declared
 default) and returns the target's captured output with a closing marker:
 succeeded, failed, or, for a run that suspended at a
-[`.waitsFor()`](./orchestration.md#declaring-a-wait--waitsfor) gate, not finished, with its run id and a
-pointer to `wait_run`. A suspended run has not succeeded, and the marker never
-says it has.
+[`.waitsFor()`](./orchestration.md#declaring-a-wait--waitsfor) gate, not
+finished, with its run id and a pointer to `wait_run`. A suspended run has not
+succeeded, and the marker never says it has.
 
 That output is everything the run printed, in order: Zuke's own lines (each
 target's header and footer, the summary) **and** what the target bodies printed
