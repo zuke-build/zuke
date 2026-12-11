@@ -1,6 +1,6 @@
 {
   "name": "@zuke/core",
-  "version": "1.91.1",
+  "version": "1.92.0",
   "license": "MIT",
   "description": "Core of Zuke: code-first, strongly-typed build automation. Write your build as a TypeScript class and run it on Node or Deno — one engine runs the graph, generates your CI YAML, and serves it to AI agents. Zero runtime dependencies.",
   "exports": {

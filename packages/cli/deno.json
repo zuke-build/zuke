@@ -1,6 +1,6 @@
 {
   "name": "@zuke/cli",
-  "version": "2.16.1",
+  "version": "2.17.0",
   "license": "MIT",
   "description": "The zuke command-line tool — scaffold a Zuke project with `zuke setup`, including a starter build, launchers, and tasks.",
   "exports": {
