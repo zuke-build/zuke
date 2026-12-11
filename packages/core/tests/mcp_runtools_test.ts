@@ -673,26 +673,58 @@ test("wait_run gives up at its limit, capped, and says how to keep waiting", asy
   await withStore(async (store) => {
     const { build, root } = makePipeline();
     const runId = await suspend(build, root, store);
-    const short = fakeClock();
-    const two = await callRunStateTool(waitDeps(build, store, short.clock), "wait_run", {
-      runId,
-      timeoutSeconds: 2.5,
+    const total = async (args: Record<string, unknown>) => {
+      const { clock, slept } = fakeClock();
+      const result = await callRunStateTool(waitDeps(build, store, clock), "wait_run", { runId, ...args });
+      return { body: JSON.parse(result?.text ?? "{}"), waited: slept.reduce((a, b) => a + b, 0) };
+    };
+    const byDefault = await total({});
+    assertEquals(byDefault.waited, 45_000);
+    assertEquals(byDefault.body.status, "suspended");
+    assertEquals(byDefault.body.finished, false);
+    assertStringIncludes(byDefault.body.note, "Still suspended after 45 s. Call wait_run again");
+    assertEquals((await total({ timeoutSeconds: 86_400 })).waited, 1_800_000);
+    // Zero checks once and returns.
+    const once = await total({ timeoutSeconds: 0 });
+    assertEquals(once.waited, 0);
+    assertEquals(once.body.finished, false);
+    for (const bad of [2.5, -1, "60"]) {
+      const refused = await callRunStateTool(waitDeps(build, store, fakeClock().clock), "wait_run", {
+        runId,
+        timeoutSeconds: bad,
+      });
+      assertEquals(refused?.isError, true, String(bad));
+      assertEquals(JSON.parse(refused?.text ?? "{}"), { error: "invalid_argument", argument: "timeoutSeconds" });
+    }
+  });
+});
+
+test("the server takes a wait_run out of its queue only when it has a store to wait on", async () => {
+  await withStore((store) => {
+    const { build } = makePipeline();
+    const wait = req("tools/call", { name: "wait_run", arguments: { runId: "r" } });
+    assertEquals(new McpServer(build, { stateStore: store }).unqueued(wait), true);
+    assertEquals(new McpServer(build).unqueued(wait), false);
+    const show = req("tools/call", { name: "show_run", arguments: { runId: "r" } });
+    assertEquals(new McpServer(build, { stateStore: store }).unqueued(show), false);
+    for (const other of [null, "wait_run", { method: "tools/call" }, { method: "tools/call", params: null }, req("tools/list")]) {
+      assertEquals(new McpServer(build, { stateStore: store }).unqueued(other), false);
+    }
+    return Promise.resolve();
+  });
+});
+
+test("a server with no store says a run suspended without pointing to a wait_run it lacks", async () => {
+  await withStore(async (_store, dir) => {
+    const { build } = makePipeline();
+    const server = new McpServer(build, {
+      allowRun: true,
+      readEnv: (name) => name === "ZUKE_STATE_DIR" ? `${dir}/runs` : undefined,
     });
-    // A limit that is not a positive integer falls back to the default.
-    assertEquals(short.slept.reduce((a, b) => a + b, 0), 300_000);
-    const body = JSON.parse(two?.text ?? "{}");
-    assertEquals(body.status, "suspended");
-    assertEquals(body.finished, false);
-    assertStringIncludes(body.note, "Still suspended after 300 s. Call wait_run again");
-    const long = fakeClock();
-    await callRunStateTool(waitDeps(build, store, long.clock), "wait_run", {
-      runId,
-      timeoutSeconds: 86_400,
-    });
-    assertEquals(long.slept.reduce((a, b) => a + b, 0), 1_800_000);
-    const odd = fakeClock();
-    await callRunStateTool(waitDeps(build, store, odd.clock), "wait_run", { runId, timeoutSeconds: 1 });
-    assertEquals(odd.slept, [1000]);
+    const result = await call(server, "run:promote");
+    assertStringIncludes(result.text, "⏸ promote has not finished");
+    assertEquals(result.text.includes("wait_run"), false);
+    assertEquals(result.text.includes("succeeded"), false);
   });
 });
 

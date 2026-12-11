@@ -49,8 +49,11 @@ const REAL_CLOCK: RunToolClock = { now: () => Date.now(), sleep: delay };
 /** How often `wait_run` re-reads the run it waits on, in milliseconds. */
 const WAIT_POLL_MS = 1000;
 
-/** How long `wait_run` waits when the call names no limit, in seconds. */
-const WAIT_DEFAULT_SECONDS = 300;
+/**
+ * How long `wait_run` waits when the call names no limit, in seconds: under
+ * the minute many MCP clients give a tool call before they give up on it.
+ */
+const WAIT_DEFAULT_SECONDS = 45;
 
 /** The longest `wait_run` waits in one call, in seconds. */
 const WAIT_MAX_SECONDS = 1800;
@@ -143,7 +146,7 @@ const READ_TOOLS: readonly McpTool[] = [
         timeoutSeconds: {
           type: "integer",
           description:
-            `How long to wait, in seconds (default ${WAIT_DEFAULT_SECONDS}, at most ${WAIT_MAX_SECONDS}).`,
+            `How long to wait, in seconds: 0 checks once (default ${WAIT_DEFAULT_SECONDS}, at most ${WAIT_MAX_SECONDS}).`,
         },
       },
       required: ["runId"],
@@ -260,6 +263,21 @@ export const RUN_STATE_TOOL_NAMES: readonly string[] = [
   ...READ_TOOLS,
   ...MUTATING_TOOLS,
 ].map((t) => t.name);
+
+/**
+ * Whether a JSON-RPC message is a `wait_run` call. It only reads the store and
+ * may wait for minutes, so the transports handle it beside the calls they
+ * otherwise take one at a time: in their queue it would hold up the very
+ * `signal_run` or `resume_check` that finishes the run it waits on.
+ */
+export function isWaitCall(message: unknown): boolean {
+  if (typeof message !== "object" || message === null) return false;
+  if (!("method" in message) || message.method !== "tools/call") return false;
+  if (!("params" in message)) return false;
+  const params = message.params;
+  return typeof params === "object" && params !== null && "name" in params &&
+    params.name === "wait_run";
+}
 
 /** Whether `name` is one of the mutating run-state tools (audited, gated). */
 export function isMutatingRunTool(name: string): boolean {
@@ -441,10 +459,14 @@ async function waitRun(
   if (isAuditRun(runId)) {
     return jsonResult({ error: "not_readable", runId }, true);
   }
-  const seconds = Math.min(
-    positiveIntArg(args, "timeoutSeconds") ?? WAIT_DEFAULT_SECONDS,
-    WAIT_MAX_SECONDS,
-  );
+  const limit = args.timeoutSeconds ?? WAIT_DEFAULT_SECONDS;
+  if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 0) {
+    return jsonResult(
+      { error: "invalid_argument", argument: "timeoutSeconds" },
+      true,
+    );
+  }
+  const seconds = Math.min(limit, WAIT_MAX_SECONDS);
   const clock = deps.clock ?? REAL_CLOCK;
   const until = clock.now() + seconds * 1000;
   for (;;) {

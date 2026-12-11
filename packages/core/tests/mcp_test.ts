@@ -8,7 +8,7 @@ import { Build, parameter, RuntimeTasks, target } from "../mod.ts";
 import { $, type SpawnedProcess } from "../src/shell.ts";
 import { EVAL } from "../../../tests/_eval.ts";
 import { recorder } from "../../../tests/_fakes.ts";
-import { until } from "../../../tests/_until.ts";
+import { until, within } from "../../../tests/_until.ts";
 import {
   type JsonRpcResponse,
   METHOD_NOT_FOUND,
@@ -310,6 +310,11 @@ test("notifications never get a reply", async () => {
 
 // --- transport (serveStdio / serveMcp) ---
 
+/** A plain object, narrowed without a cast. */
+function isRec(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 /** A ReadableStream that emits the given string chunks, then closes. */
 function streamOf(...chunks: string[]): ReadableStream<Uint8Array> {
   const enc = new TextEncoder();
@@ -361,6 +366,34 @@ test("serveStdio frames messages and answers each request", async () => {
   const out = messages();
   assertEquals(out.length, 1); // only the request got a reply
   assertEquals((out[0] as { id: number }).id, 1);
+});
+
+test("serveStdio answers an unqueued message beside the queue, and waits for it at the end", async () => {
+  const { output, messages } = capturingWriter();
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await within(5_000, "serveStdio, with the slow message aside", serveStdio(
+    async (message) => {
+      const id = isRec(message) && typeof message.id === "number"
+        ? message.id
+        : null;
+      // The slow one waits for the message after it, which a queue would
+      // never reach while the slow one held it.
+      if (id === 1) await held;
+      if (id === 2) release();
+      return { jsonrpc: "2.0", id, result: {} };
+    },
+    streamOf(
+      '{"jsonrpc":"2.0","id":1,"method":"slow"}\n',
+      '{"jsonrpc":"2.0","id":2,"method":"fast"}\n',
+    ),
+    output,
+    (message) => isRec(message) && message.method === "slow",
+  ));
+  assertEquals(
+    messages().map((m) => isRec(m) ? m.id : undefined),
+    [2, 1],
+  );
 });
 
 test("serveStdio processes a final line the stream never terminated", async () => {

@@ -42,6 +42,7 @@ import { operatorTokenDenial, targetMatcher } from "./authz.ts";
 import {
   callRunStateTool,
   isMutatingRunTool,
+  isWaitCall,
   runStateToolDefs,
   type RunToolDeps,
 } from "./runtools.ts";
@@ -119,7 +120,7 @@ export interface McpServerOptions {
   log?: ByteWriter;
   /**
    * The durable {@link "../state/store.ts".StateStore}. When set, the
-   * store-backed run tools (`list_runs`/`show_run`, and — with {@link allowRun}
+   * store-backed run tools (`list_runs`/`show_run`/`wait_run`, and — with {@link allowRun}
    * — `signal_run`/`resume_check`) are exposed, and every mutating or denied
    * tool call is written to the audit log.
    */
@@ -409,6 +410,15 @@ export class McpServer {
   }
 
   /**
+   * Whether a transport may handle `message` outside its queue: a `wait_run`,
+   * which only reads the store, when a store is there to read. Everything else
+   * this server handles one at a time, since a run mutates the shared build.
+   */
+  unqueued(message: unknown): boolean {
+    return this.#store !== undefined && isWaitCall(message);
+  }
+
+  /**
    * Handle one parsed JSON-RPC message. Returns the response to send, or `null`
    * for a notification (which takes no reply).
    */
@@ -490,8 +500,8 @@ export class McpServer {
   }
 
   /**
-   * Dispatch a store-backed run tool (`list_runs`/`show_run`/`signal_run`/
-   * `resume_check`), or return `null` when `name` is not one. Mutating tools are
+   * Dispatch a store-backed run tool (`list_runs`/`show_run`/`wait_run`/
+   * `signal_run`/`resume_check`), or return `null` when `name` is not one. Mutating tools are
    * gated behind `--allow-run` and audited; a call to a store tool with no store
    * configured falls through to the "unknown tool" result.
    */
@@ -703,7 +713,13 @@ export class McpServer {
     // while it awaits lands in the result after the fact.
     const text = output.finish();
     await this.#audit(runName, args, result.ok ? "ok" : "error", actor);
-    return ok(id, textResult(text + outcomeLine(targetName, result), !result.ok));
+    return ok(
+      id,
+      textResult(
+        text + outcomeLine(targetName, result, this.#store !== undefined),
+        !result.ok,
+      ),
+    );
   }
 
   /**
@@ -911,12 +927,20 @@ function clientDenial(reason: string): string {
 /**
  * The line a `run:` result ends with. A suspended run is `ok` but has not
  * finished, so it must not read as a success: an agent told the target
- * succeeded stops, and the work after the wait is left to nobody.
+ * succeeded stops, and the work after the wait is left to nobody. `wait_run`
+ * is offered only by a server with a store, so only such a server names it.
  */
-function outcomeLine(targetName: string, result: BuildResult): string {
+function outcomeLine(
+  targetName: string,
+  result: BuildResult,
+  canWait: boolean,
+): string {
   if (!result.ok) return `\n\n✘ ${targetName} failed.`;
   if (result.suspended !== true) return `\n\n✔ ${targetName} succeeded.`;
-  return `\n\n⏸ ${targetName} has not finished: run ${result.runId ?? ""} ` +
-    "is suspended, and goes on when what it waits for is met. Call " +
-    "wait_run with its runId to wait for it to finish.";
+  const suspended = `\n\n⏸ ${targetName} has not finished: run ` +
+    `${result.runId ?? ""} is suspended, and goes on when what it waits for ` +
+    "is met.";
+  return canWait
+    ? `${suspended} Call wait_run with its runId to wait for it to finish.`
+    : suspended;
 }

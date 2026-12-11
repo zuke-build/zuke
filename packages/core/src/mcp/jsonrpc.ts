@@ -116,7 +116,10 @@ export function messageId(message: unknown): string | number | null {
  * Read newline-delimited JSON-RPC messages from `input`, pass each parsed
  * message to `handle`, and write any non-null response back to `output`
  * (newline-framed). A line that is not valid JSON yields a parse-error response
- * with a null id, per JSON-RPC. Returns when the input stream ends.
+ * with a null id, per JSON-RPC. Messages are handled one at a time, in order,
+ * except those `unqueued` picks: each of those is handled beside the rest, its
+ * response sent when it is ready. Returns when the input stream ends and every
+ * message has been answered.
  */
 export async function serveStdio(
   handle: (
@@ -125,6 +128,7 @@ export async function serveStdio(
   ) => Promise<JsonRpcResponse | null>,
   input: ReadableStream<Uint8Array> = stdinBytes(),
   output: AwaitedWriter = stdoutWriter(),
+  unqueued: (message: unknown) => boolean = () => false,
 ): Promise<void> {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
@@ -154,12 +158,21 @@ export async function serveStdio(
     if (response !== null) await send(response);
   };
 
+  // The unqueued messages still being handled; the input ending waits for them.
+  const aside = new Set<Promise<void>>();
+  const take = async (raw: string): Promise<void> => {
+    if (!isUnqueued(raw, unqueued)) return await handleLine(raw);
+    const handled = handleLine(raw);
+    aside.add(handled);
+    handled.then(() => aside.delete(handled), () => aside.delete(handled));
+  };
+
   let buffer = "";
   for await (const chunk of input) {
     buffer += decoder.decode(chunk, { stream: true });
     let newline = buffer.indexOf("\n");
     while (newline !== -1) {
-      await handleLine(buffer.slice(0, newline));
+      await take(buffer.slice(0, newline));
       buffer = buffer.slice(newline + 1);
       newline = buffer.indexOf("\n");
     }
@@ -167,5 +180,18 @@ export async function serveStdio(
   // Flush any pending multi-byte character and process a final line that the
   // stream ended without terminating, so no message is silently dropped.
   buffer += decoder.decode();
-  await handleLine(buffer);
+  await take(buffer);
+  await Promise.all(aside);
+}
+
+/** Whether a raw line is a message `unqueued` picks; unparseable lines are not. */
+function isUnqueued(
+  raw: string,
+  unqueued: (message: unknown) => boolean,
+): boolean {
+  try {
+    return unqueued(JSON.parse(raw));
+  } catch {
+    return false;
+  }
 }

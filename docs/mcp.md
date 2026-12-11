@@ -137,13 +137,16 @@ agent can query runs it did not start, and wait on them:
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `list_runs` | Persisted run summaries (optional `status`/`target`/`since` filters), newest first.                                                            |
 | `show_run`  | One run's full record — status, per-target progress, and signals. Refuses the audit trail.                                                     |
-| `wait_run`  | The run's status once it finishes, or once `timeoutSeconds` pass (default 300, at most 1800), with `finished: false` and a note to call again. |
+| `wait_run`  | The run's status once it finishes, or once `timeoutSeconds` pass (default 45, at most 1800; 0 checks once), with `finished: false` and a note to call again. |
 
 `wait_run` only reads: whoever resumes a suspended run (a signal, a scheduler's
 `zuke resume --check`, `resume_check`) moves it on, and `wait_run` sees the
 result. It lets an agent wait out an approval in the session it is in, as a
-blocking script would. Over stdio the server answers one call at a time, so a
-wait holds the calls after it until it returns.
+blocking script would. The server otherwise answers one call at a time, on stdio
+and HTTP alike, but a `wait_run` is answered beside the others, so the
+`signal_run` that finishes the run it waits on is not stuck behind it. Its
+default limit is under the minute many clients allow a tool call; ask for more
+only where the client waits that long.
 
 With `--allow-run`, the server also exposes one **`run:<target>`** tool per
 target (subject to the [allow-list](#authorization)). Its input schema is built
@@ -256,7 +259,7 @@ The shipped default policy:
 
 | Call                                                                        | Needs                                                                                                                                        |
 | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_*` / `show_*` / `describe_*` / `graph`                                | `read`                                                                                                                                       |
+| `list_*` / `show_*` / `describe_*` / `graph` / `wait_run`                   | `read`                                                                                                                                       |
 | `run:<target>`                                                              | `run`, **and** every `requiresRole` declared anywhere in the plan it would run                                                               |
 | `cancel_run` / `signal_run` / `force_target`, and `resume_check` on one run | the run's [initiator](./state.md#actor-and-initiator--two-different-questions) or `operator`, **and** every `requiresRole` in the run's plan |
 | `resume_check` sweeping every run                                           | `operator`                                                                                                                                   |

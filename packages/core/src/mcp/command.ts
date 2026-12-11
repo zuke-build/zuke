@@ -55,6 +55,12 @@ interface McpHandler {
    * the HTTP transport serialises its handling.
    */
   readonly concurrent?: boolean;
+  /**
+   * Which messages a serialising transport handles outside its queue (see
+   * {@link "./http.ts".HttpTransportOptions.unqueued}). The single-build server
+   * sets this for `wait_run`.
+   */
+  unqueued?(message: unknown): boolean;
 }
 
 /** A parsed `--http` bind address. */
@@ -244,6 +250,7 @@ export async function serveMcp(
     (message, ctx) => server.handleMessage(message, ctx),
     options.input,
     options.output,
+    (message) => server.unqueued?.(message) === true,
   );
   return 0;
 }
@@ -305,6 +312,7 @@ async function serveMcpHttp(
       signal: options.signal,
       onListen: options.onListen,
       concurrent: server.concurrent,
+      unqueued: (message) => server.unqueued?.(message) === true,
       authenticator,
       protectedResource,
     },

@@ -285,7 +285,7 @@ function defaultMcpAuthorize(identity: McpIdentity, call: McpCall): McpAuthoriza
 
   | Call | Needs |
   | --- | --- |
-  | `list_*` / `show_*` / `describe_*` | `read` |
+  | `list_*` / `show_*` / `describe_*` / `graph` / `wait_run` | `read` |
   | `run:<target>` | `run`, and the target's `requiresRole` when it declares one |
   | a run-scoped mutation | the run's initiator, or `operator` |
   | a sweep over every run | `operator` |
