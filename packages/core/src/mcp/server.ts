@@ -434,7 +434,8 @@ export class McpServer {
       authenticator: this.#authenticator,
       initialize: (params) => this.#initialize(params),
       tools: () => this.tools(),
-      callTool: (id, params, caller) => this.#callTool(id, params, caller),
+      callTool: (id, params, caller) =>
+        this.#callTool(id, params, caller, ctx.signal),
     }, identity);
   }
 
@@ -456,6 +457,7 @@ export class McpServer {
     id: string | number | null,
     params: unknown,
     identity: ResolvedIdentity | undefined,
+    signal: AbortSignal | undefined,
   ): Promise<JsonRpcResponse> {
     const call = toolCall(params);
     if ("error" in call) return err(id, INVALID_PARAMS, call.error);
@@ -495,7 +497,12 @@ export class McpServer {
     if (name.startsWith(RUN_PREFIX)) {
       return await this.#run(id, name.slice(RUN_PREFIX.length), args, identity);
     }
-    const runStateResult = await this.#callRunStateTool(name, args, identity);
+    const runStateResult = await this.#callRunStateTool(
+      name,
+      args,
+      identity,
+      signal,
+    );
     if (runStateResult !== null) return ok(id, runStateResult);
     // An unknown tool is reported through the result (isError), per MCP, so the
     // model sees it rather than a transport-level failure.
@@ -513,6 +520,7 @@ export class McpServer {
     name: string,
     args: Record<string, unknown>,
     identity: ResolvedIdentity | undefined,
+    signal: AbortSignal | undefined,
   ): Promise<Record<string, unknown> | null> {
     const store = this.#store;
     if (store === undefined) return null;
@@ -533,6 +541,7 @@ export class McpServer {
       actor,
       readEnv: this.#readEnv,
       waits: this.#waits,
+      ...(signal === undefined ? {} : { signal }),
       authorize: (targetName, callArgs, run) => {
         const denial = this.#authorizeTarget(targetName, callArgs) ??
           this.#authorizePolicy(identity, callArgs, {

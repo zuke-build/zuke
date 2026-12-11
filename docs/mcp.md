@@ -148,7 +148,9 @@ and HTTP alike, but a `wait_run` is answered beside the others, so the
 default limit is under the minute many clients allow a tool call; ask for more
 only where the client waits that long. One server holds at most 16 waits open at
 once; one more is refused at once with `at_capacity`, and a slot frees when a
-wait ends.
+wait ends. A wait also ends, with `finished: false`, once its caller is gone:
+the stdio input ends, the HTTP server shuts down, or the HTTP client disconnects
+where the runtime reports it.
 
 With `--allow-run`, the server also exposes one **`run:<target>`** tool per
 target (subject to the [allow-list](#authorization)). Its input schema is built

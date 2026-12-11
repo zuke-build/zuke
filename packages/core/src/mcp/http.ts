@@ -419,6 +419,9 @@ export async function serveHttp(
     const ctx: McpRequestContext = {
       headers: request.headers,
       request: authenticatorView(request),
+      signal: signal === undefined
+        ? request.signal
+        : AbortSignal.any([request.signal, signal]),
     };
     let identity: ResolvedIdentity | undefined;
     if (authenticator !== undefined) {

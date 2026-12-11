@@ -736,6 +736,33 @@ test("wait_run holds a bounded number of waits open, and frees a slot when one e
   });
 });
 
+test("wait_run stops waiting, mid-sleep, once the caller is gone", async () => {
+  await withStore(async (store) => {
+    const { build, root } = makePipeline();
+    const runId = await suspend(build, root, store);
+    const caller = new AbortController();
+    const waits: WaitCount = { active: 0 };
+    // The sleep never ends on its own: only the abort can end the wait.
+    const { clock } = fakeClock(() => {
+      caller.abort();
+      return new Promise<void>(() => {});
+    });
+    const result = await callRunStateTool(
+      { ...waitDeps(build, store, clock, waits), signal: caller.signal },
+      "wait_run",
+      { runId, timeoutSeconds: 1800 },
+    );
+    assertEquals(result?.isError, false);
+    assertEquals(JSON.parse(result?.text ?? "{}"), {
+      runId,
+      status: "suspended",
+      finished: false,
+      note: "Stopped waiting while suspended: the caller is gone.",
+    });
+    assertEquals(waits.active, 0);
+  });
+});
+
 test("wait_run gives up at its limit, capped, and says how to keep waiting", async () => {
   await withStore(async (store) => {
     const { build, root } = makePipeline();

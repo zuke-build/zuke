@@ -121,6 +121,32 @@ test("http transport answers an unqueued message beside its queue", async () => 
   }
 });
 
+test("http transport hands a call a signal that aborts when the server shuts down", async () => {
+  let inFlight = () => {};
+  const started = new Promise<void>((done) => (inFlight = done));
+  let gone = () => {};
+  const sawAbort = new Promise<void>((done) => (gone = done));
+  const s = await startHttp(async (_m, ctx) => {
+    inFlight();
+    // A long call that ends only when its caller is gone, as wait_run does.
+    await new Promise((done) => {
+      ctx.signal?.addEventListener("abort", done, { once: true });
+    });
+    gone();
+    return { jsonrpc: "2.0", id: 1, result: {} };
+  }, { unqueued: () => true });
+  // The response may never arrive: the shutdown can drop the connection.
+  const call = fetch(`http://127.0.0.1:${s.port}/`, {
+    method: "POST",
+    body: rpc("long", 1),
+  }).then((res) => res.body?.cancel(), () => {});
+  await within(5_000, "the long call to start", started);
+  const stopping = s.stop();
+  await within(5_000, "the call to see the shutdown", sawAbort);
+  await within(5_000, "the server to stop", stopping);
+  await call;
+});
+
 test("http transport rejects a non-POST with 405", async () => {
   const server = new McpServer(new Demo());
   const s = await startHttp((m) => server.handleMessage(m));

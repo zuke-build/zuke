@@ -86,6 +86,8 @@ export interface RunToolDeps {
   clock?: RunToolClock;
   /** The server's open `wait_run` calls, bounded by `WAIT_MAX_CONCURRENT`. */
   waits: WaitCount;
+  /** Aborts when the caller is gone; `wait_run` then stops waiting. */
+  signal?: AbortSignal;
   /**
    * Authorize resuming a run whose root target is `targetName`, applying the
    * same allow-list and operator-token gates as a `run:` tool (a resume runs
@@ -499,32 +501,46 @@ async function waitRun(
   }
 }
 
-/** Re-read `runId` every second until it is terminal or `seconds` pass. */
+/**
+ * Re-read `runId` every second until it is terminal, `seconds` pass, or the
+ * caller is gone (`deps.signal` aborts).
+ */
 async function pollRun(
   deps: RunToolDeps,
   runId: string,
   seconds: number,
 ): Promise<RunToolResult> {
+  const { signal } = deps;
   const clock = deps.clock ?? REAL_CLOCK;
   const until = clock.now() + seconds * 1000;
-  for (;;) {
-    const loaded = await deps.store.getRun(runId);
-    if (loaded === null) return jsonResult({ error: "no_run", runId }, true);
-    const status = loaded.record.status;
-    const finished = isTerminalRunStatus(status);
-    const left = until - clock.now();
-    if (finished || left <= 0) {
-      return jsonResult({
-        runId,
-        status,
-        finished,
-        ...(finished ? {} : {
-          note: `Still ${status} after ${seconds} s. Call wait_run again ` +
-            "to keep waiting, or show_run to see what it waits on.",
-        }),
-      });
+  let stop = (): void => {};
+  const stopped = new Promise<void>((done) => (stop = done));
+  signal?.addEventListener("abort", stop, { once: true });
+  try {
+    for (;;) {
+      const loaded = await deps.store.getRun(runId);
+      if (loaded === null) return jsonResult({ error: "no_run", runId }, true);
+      const status = loaded.record.status;
+      const finished = isTerminalRunStatus(status);
+      const left = until - clock.now();
+      const gone = signal?.aborted === true;
+      if (finished || left <= 0 || gone) {
+        return jsonResult({
+          runId,
+          status,
+          finished,
+          ...(finished ? {} : {
+            note: gone
+              ? `Stopped waiting while ${status}: the caller is gone.`
+              : `Still ${status} after ${seconds} s. Call wait_run again ` +
+                "to keep waiting, or show_run to see what it waits on.",
+          }),
+        });
+      }
+      await Promise.race([clock.sleep(Math.min(WAIT_POLL_MS, left)), stopped]);
     }
-    await clock.sleep(Math.min(WAIT_POLL_MS, left));
+  } finally {
+    signal?.removeEventListener("abort", stop);
   }
 }
 

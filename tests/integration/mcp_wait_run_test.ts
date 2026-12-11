@@ -22,6 +22,8 @@ import {
 } from "../../packages/core/mod.ts";
 import { McpServer } from "../../packages/core/src/mcp/server.ts";
 import { serveMcp } from "../../packages/core/src/mcp/command.ts";
+import { serveStdio } from "../../packages/core/src/mcp/jsonrpc.ts";
+import { within } from "../_until.ts";
 import { type ToolReply, toolReply } from "../_mcp.ts";
 import { runCli, withStateDir } from "./_harness.ts";
 
@@ -120,5 +122,48 @@ test("over zuke mcp's HTTP, a signal_run is answered while a wait_run on the sam
       ac.abort();
       await served;
     }
+  });
+});
+
+test("over stdio, a wait_run still open when the input ends stops instead of holding the process", async () => {
+  await withStateDir(async (dir) => {
+    const server = new McpServer(new Release(), {
+      allowRun: true,
+      stateStore: new FileSystemStateStore(dir, defaultStateHost),
+      readEnv: (name) => name === "ZUKE_STATE_DIR" ? dir : undefined,
+    });
+    const started = await call(server, "run:ship", {});
+    const runId = /run (\S+) is suspended/.exec(started.text)?.[1] ?? "";
+    const enc = new TextEncoder();
+    const input = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const line = JSON.stringify(
+          toolCall("wait_run", { runId, timeoutSeconds: 1800 }),
+        );
+        controller.enqueue(enc.encode(`${line}\n`));
+        controller.close();
+      },
+    });
+    const written: string[] = [];
+    const dec = new TextDecoder();
+    await within(
+      10_000,
+      "serveStdio, with the input ended under an open wait",
+      serveStdio(
+        (message, ctx) => server.handleMessage(message, ctx),
+        input,
+        {
+          write(bytes) {
+            written.push(dec.decode(bytes));
+            return Promise.resolve(bytes.length);
+          },
+        },
+        (message) => server.unqueued(message),
+      ),
+    );
+    const body = JSON.parse(toolReply(JSON.parse(written.join(""))).text);
+    assertEquals(body.finished, false);
+    assertEquals(body.status, "suspended");
+    assertStringIncludes(body.note, "the caller is gone");
   });
 });

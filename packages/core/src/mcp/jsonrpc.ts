@@ -90,6 +90,12 @@ export interface McpRequestContext {
    * there. Everything else — method, URL, headers — is the real request's.
    */
   readonly request?: Request;
+  /**
+   * Aborts when the caller is gone: the stdio input ended, the HTTP server is
+   * shutting down, or the HTTP client went away where the runtime reports it.
+   * A long call, such as `wait_run`, stops waiting when it aborts.
+   */
+  readonly signal?: AbortSignal;
 }
 
 /**
@@ -135,6 +141,13 @@ export async function serveStdio(
   const send = (response: JsonRpcResponse): Promise<number> =>
     output.write(encoder.encode(`${JSON.stringify(response)}\n`));
 
+  // Aborted when the input ends, so a wait still open stops rather than
+  // keeping the process alive for its client that is gone.
+  const ended = new AbortController();
+  const ctx: McpRequestContext = {
+    headers: new Headers(),
+    signal: ended.signal,
+  };
   const handleLine = async (raw: string): Promise<void> => {
     const line = raw.trim();
     if (line === "") return;
@@ -150,7 +163,7 @@ export async function serveStdio(
     // kills the connection for every message after it.
     let response: JsonRpcResponse | null;
     try {
-      response = await handle(message, EMPTY_CONTEXT);
+      response = await handle(message, ctx);
     } catch {
       await send(err(messageId(message), INTERNAL_ERROR, "Internal error"));
       return;
@@ -194,6 +207,7 @@ export async function serveStdio(
   // stream ended without terminating, so no message is silently dropped.
   buffer += decoder.decode();
   await take(buffer);
+  ended.abort();
   await Promise.all(aside);
   rethrow();
 }
