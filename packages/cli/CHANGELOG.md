@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.17.0](https://github.com/zuke-build/zuke/compare/cli-v2.16.1...cli-v2.17.0) (2026-12-11)
+
+
+### Features
+
+* **core:** add wait_run, and stop calling a suspended MCP run succeeded ([#1314](https://github.com/zuke-build/zuke/issues/1314)) ([e526275](https://github.com/zuke-build/zuke/commit/e5262758c7721c75a76fbe019c7968f5ee7abd8d))
+
 ## [2.16.1](https://github.com/zuke-build/zuke/compare/cli-v2.16.0...cli-v2.16.1) (2026-12-10)
 
 
