@@ -10,6 +10,7 @@ import {
 import { Build, discoverParameters, parameter, target } from "@zuke/core";
 import {
   aiReviewWorkflow,
+  type AiReviewWorkflowSpec,
   genericReviewer,
   type ReviewCommandSettings,
   type Reviewer,
@@ -1132,5 +1133,191 @@ test("no host adds an install step ahead of the review", () => {
     const yaml = subscriptionBuild({ host });
     assertEquals(yaml.includes("claude-code@"), false);
     assertEquals(yaml.includes("npm install"), false);
+  }
+});
+
+// ─── push: "trusted": the push-started review that can approve ──────────────
+
+/**
+ * A build whose push-started review is trusted, with the App's credentials on
+ * the command, or `untrusted`/unset for the default; `command` off drops the
+ * command flow.
+ */
+function trustedBuild(
+  spec: Partial<AiReviewWorkflowSpec> = {},
+  command = true,
+): string {
+  class B extends Build {
+    key = parameter("Key").secret().env("ANTHROPIC_API_KEY");
+    appKey = parameter("App key").secret().env("APP_KEY");
+    security = securityReviewer((r) =>
+      r.provider("claude").apiKey(this.key).comment()
+    );
+    review = target().validateBefore(this.security).executes(() => {});
+    wf = aiReviewWorkflow({
+      reviewers: [this.security],
+      push: "trusted",
+      ...(command
+        ? {
+          command: (c: ReviewCommandSettings) =>
+            c.text("@acme-bot review").also("@acme-bot accept").secrets(
+              this.appKey,
+              "APP_ID",
+            ),
+        }
+        : {}),
+      ...spec,
+    });
+  }
+  const b = new B();
+  discoverParameters(b);
+  return b.wf.render();
+}
+
+test("a trusted push review runs on pull_request_target for same-repository heads only", () => {
+  const yaml = trustedBuild();
+  assertStringIncludes(
+    yaml,
+    '"on":\n  pull_request_target:\n    types:\n      - opened\n' +
+      "      - synchronize\n      - reopened\n      - ready_for_review\n",
+  );
+  // The `pull_request` trigger is gone: the trusted job replaces that job.
+  assertEquals(yaml.includes("pull_request: "), false);
+  assertEquals(yaml.includes("event_name == 'pull_request' "), false);
+  const review = jobTexts(yaml).get("review") ?? "";
+  assertStringIncludes(
+    review,
+    "if: \"${{ github.event_name == 'pull_request_target' && " +
+      'github.event.pull_request.head.repo.full_name == github.repository }}"',
+  );
+  // Same id and name, so a required check keeps its name.
+  assertStringIncludes(review, "  review:\n    name: AI review\n");
+});
+
+test("a trusted push review checks out the base and reads the pull request as data", () => {
+  // `baseBranch` and `fetchBase` belong to the untrusted job; they must not
+  // turn into a fetch of anything here.
+  const yaml = trustedBuild({ baseBranch: "main", fetchBase: true });
+  const review = jobTexts(yaml).get("review") ?? "";
+  // The prelude names no ref, so the checkout follows the event: on
+  // `pull_request_target` that is the base branch, never the head.
+  assertStringIncludes(review, "uses: zuke-build/zuke@");
+  assertEquals(review.includes("ref:"), false);
+  assertEquals(yaml.includes("head.sha"), false);
+  assertEquals(yaml.includes("head.ref"), false);
+  assertEquals(yaml.includes("github.head_ref"), false);
+  // The review fetches the pull request's merge itself: no base fetch, no
+  // base hint, just the number from the event.
+  assertEquals(review.includes("Fetch the base branch"), false);
+  assertEquals(review.includes("git fetch"), false);
+  assertEquals(review.includes("ZUKE_REVIEW_BASE"), false);
+  assertStringIncludes(
+    review,
+    'ZUKE_REVIEW_PR: "${{ github.event.pull_request.number }}"',
+  );
+  assertStringIncludes(review, "run: ./zuke review\n");
+  assertEquals(review.includes("ZUKE_REVIEW_COMMENT"), false);
+  assertEquals(review.includes("ZUKE_REVIEW_ACTOR"), false);
+});
+
+test("a trusted push review holds the command's secrets, so it can approve", () => {
+  const jobs = jobTexts(trustedBuild());
+  const review = jobs.get("review") ?? "";
+  const command = jobs.get("commandReview") ?? "";
+  for (const line of [
+    'ANTHROPIC_API_KEY: "${{ secrets.ANTHROPIC_API_KEY }}"',
+    'GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"',
+    'APP_KEY: "${{ secrets.APP_KEY }}"',
+    'APP_ID: "${{ secrets.APP_ID }}"',
+  ]) {
+    assertStringIncludes(review, line);
+    assertStringIncludes(command, line);
+  }
+  // Spec secrets reach it too, as they reach every review step.
+  const shared = jobTexts(trustedBuild({ secrets: ["EXTRA"] }));
+  assertStringIncludes(
+    shared.get("review") ?? "",
+    'EXTRA: "${{ secrets.EXTRA }}"',
+  );
+  // No `actions: write` anywhere: nothing re-runs a trusted push review.
+  assertEquals([...jobs.values()].some((j) => j.includes("actions:")), false);
+});
+
+test("with a trusted push, the commenter is checked outside the concurrency group and the review wins newest", () => {
+  const yaml = trustedBuild();
+  const jobs = jobTexts(yaml);
+  assertEquals(
+    [...jobs.keys()],
+    ["review", "commandPreflight", "commandReview"],
+  );
+  const preflight = jobs.get("commandPreflight") ?? "";
+  const command = jobs.get("commandReview") ?? "";
+  // The check holds the job token alone, re-runs nothing, and enters no
+  // group: a stranger's command is refused without cancelling a review.
+  assertStringIncludes(preflight, 'name: "AI review on command: check"');
+  assertStringIncludes(preflight, "run: ./zuke review --preflight");
+  assertEquals(preflight.includes("concurrency:"), false);
+  assertEquals(preflight.includes("ZUKE_REVIEW_RERUN"), false);
+  assertEquals(preflight.includes("APP_KEY"), false);
+  assertEquals(preflight.includes("ANTHROPIC_API_KEY"), false);
+  assertStringIncludes(
+    preflight,
+    "    outputs:\n" +
+      "      allowed: \"${{ steps.callers.outcome == 'success' }}\"\n" +
+      "    steps:",
+  );
+  // The review runs only for an admitted commenter.
+  assertStringIncludes(command, "    needs:\n      - commandPreflight\n");
+  assertStringIncludes(
+    command,
+    "if: \"${{ needs.commandPreflight.outputs.allowed == 'true' }}\"",
+  );
+  // One group per pull request across both reviews, and both cancel what is
+  // in flight: a push supersedes a command's review, and an admitted command
+  // supersedes a running or queued review instead of adding a second run.
+  assertStringIncludes(
+    jobs.get("review") ?? "",
+    '    concurrency:\n      group: "ai-review-${{ github.workflow }}-' +
+      '${{ github.event.pull_request.number }}"\n      cancel-in-progress: true',
+  );
+  assertStringIncludes(
+    command,
+    '    concurrency:\n      group: "ai-review-${{ github.workflow }}-' +
+      '${{ github.event.issue.number }}"\n      cancel-in-progress: true',
+  );
+  // `accept` still starts the flow, under the same gate.
+  assertStringIncludes(
+    preflight,
+    "startsWith(github.event.comment.body, '@acme-bot accept')",
+  );
+});
+
+test("a trusted push review without a command is the only job, with no comment trigger", () => {
+  const yaml = trustedBuild({}, false);
+  assertEquals([...jobTexts(yaml).keys()], ["review"]);
+  assertEquals(yaml.includes("issue_comment"), false);
+  assertStringIncludes(yaml, "pull_request_target:");
+});
+
+test("push: untrusted renders exactly what leaving it out does", () => {
+  for (const command of [true, false]) {
+    assertEquals(
+      trustedBuild({ push: "untrusted" }, command),
+      trustedBuild({ push: undefined }, command),
+    );
+  }
+  const yaml = trustedBuild({ push: "untrusted" });
+  assertEquals(yaml.includes("pull_request_target"), false);
+  assertStringIncludes(yaml, "pull_request: {}");
+});
+
+test("push: trusted is refused on a host without pull_request_target", () => {
+  const rev = securityReviewer((r) => r.provider("openai").apiKey("k"));
+  for (const host of ["gitlab", "azure", "bitbucket"] as const) {
+    assertThrows(
+      () => aiReviewWorkflow({ reviewers: [rev], host, push: "trusted" }),
+      Error,
+      'push: "trusted" is GitHub only',
+    );
   }
 });

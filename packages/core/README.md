@@ -3977,6 +3977,18 @@ interface CiTriggers
     filter — GitHub's default is `opened`, `synchronize`, `reopened`. Add
     `edited` when a gate reads the pull request's own description, since editing
     it changes what a check should see without pushing a commit. GitHub only.
+  pullRequestTarget?: string[]
+    Base branches whose pull requests trigger the pipeline through
+    `pull_request_target`: the run uses the base branch's workflow and
+    checkout, never the pull request's, and holds the repository's secrets —
+    for a fork's pull request too. A job behind it must never execute the pull
+    request's code; read it as data, and gate the job on the head repository
+    when it must not run for forks. An empty array means every branch; omit
+    the field to disable the trigger. GitHub only.
+  pullRequestTargetTypes?: string[]
+    Which pull-request activity types fire the {@link pullRequestTarget}
+    trigger — GitHub's default is `opened`, `synchronize`, `reopened`. GitHub
+    only.
   manual?: boolean
     Allow manual runs (workflow dispatch / web).
   issueComment?: string[]

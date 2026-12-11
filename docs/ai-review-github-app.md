@@ -236,6 +236,12 @@ To check the identity took, look at the author of the summary comment: it is
   so only the comment-started job holds them. The trade-offs, including why such
   a command reviews in its own job, are in
   [Who the reviews post as](./ai-review.md#who-the-reviews-post-as).
+- **Approving on push.** `push: "trusted"` on the spec gives the push-started
+  review the command's credentials without ever running the pull request's code:
+  it runs on `pull_request_target` from the base branch's checkout, reviews the
+  pull request as data, and never runs for a fork's pull request. The push
+  review can then approve, so a fix round needs no command. See
+  [Approving on push](./ai-review.md#approving-on-push-a-trusted-push-review).
 - **Forks.** A fork's pull request receives no secrets from GitHub at all, and
   the pull-request job's gate skips it besides. The command job covers forks
   safely because the pull request is fetched as data and never executed.

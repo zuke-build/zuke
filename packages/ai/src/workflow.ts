@@ -101,13 +101,60 @@ const COMMAND_JOB = { id: "commandReview", name: "AI review on command" };
  * number from the comment event, never cancelling what is in flight. One
  * value, so the preflight and the review can never land in different groups.
  */
-const COMMAND_GROUP: GithubJobShape["group"] = {
+const COMMAND_GROUP: ConcurrencyGroup = {
   pull: "github.event.issue.number",
   cancelInProgress: false,
 };
 
+/**
+ * The concurrency group a command's review queues in when the push-started
+ * review is the trusted one ({@link AiReviewWorkflowSpec.push}): the same
+ * group, but the newest run wins. A command that arrives while a review of the
+ * pull request is running or queued cancels it rather than starting a second
+ * model run beside it, so the run that finishes is the one that read the
+ * latest threads and `accept` commands. Only the review job enters it, after
+ * the preflight admitted the commenter, so a stranger's comment cannot cancel
+ * anything.
+ */
+const NEWEST_COMMAND_GROUP: ConcurrencyGroup = {
+  pull: "github.event.issue.number",
+  cancelInProgress: true,
+};
+
+/**
+ * The concurrency group of the job a push starts: the pull request's number
+ * from the event, and a newer push cancels a superseded head's review.
+ */
+const PUSH_GROUP: ConcurrencyGroup = {
+  pull: "github.event.pull_request.number",
+  cancelInProgress: true,
+};
+
+/**
+ * The pull-request activity that starts a trusted push review — GitHub's
+ * default three, plus a draft marked ready for review.
+ */
+const TRUSTED_PUSH_TYPES = [
+  "opened",
+  "synchronize",
+  "reopened",
+  "ready_for_review",
+];
+
 /** The preflight job's output saying the commenter may start a review. */
 const ALLOWED_OUTPUT = "allowed";
+
+/**
+ * The concurrency group the jobs that read and write the review's state share:
+ * where the pull request's number is in the event, and whether a newer run
+ * cancels this job.
+ */
+interface ConcurrencyGroup {
+  /** The event field that holds the pull request's number. */
+  pull: string;
+  /** Whether a newer run in the group cancels this one. */
+  cancelInProgress: boolean;
+}
 
 /**
  * What differs from one GitHub job of the review workflow to the next, as
@@ -126,10 +173,9 @@ interface GithubJobShape {
   comments: boolean;
   /**
    * The concurrency group the jobs that read and write the review's state
-   * share: where the pull request's number is in the event, and whether a
-   * newer run cancels this job.
+   * share, or none for a job that neither reads nor writes it.
    */
-  group: { pull: string; cancelInProgress: boolean };
+  group?: ConcurrencyGroup;
   /** Whether the job may re-run a workflow run: `actions: write`. */
   actionsWrite?: boolean;
   /** The jobs this one runs after. */
@@ -190,6 +236,22 @@ const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** A repository secret named to a workflow: the build's parameter, or its name. */
 export type ReviewSecret = AnyParameter | string;
+
+/**
+ * Which code the GitHub review a push starts runs, set by
+ * {@link AiReviewWorkflowSpec.push}:
+ *
+ *   - `"untrusted"` (the default) — a `pull_request` job that runs the pull
+ *     request's own checkout and build. It holds the reviewers' keys and
+ *     {@link AiReviewWorkflowSpec.secrets}, never the command's own secrets,
+ *     so it cannot hold a GitHub App key and cannot approve.
+ *   - `"trusted"` — a `pull_request_target` job that runs the base branch's
+ *     checkout and build, never the pull request's, reviews the pull request
+ *     as data through `ZUKE_REVIEW_PR`, and holds the same secrets as the
+ *     command's review job, so a reviewer's `.approve(...)` applies on push.
+ *     Same-repository pull requests only: a fork's is never reviewed on push.
+ */
+export type ReviewPushMode = "untrusted" | "trusted";
 
 /**
  * The comment command that runs the review on demand, configured through
@@ -271,7 +333,9 @@ export class ReviewCommandSettings {
    * the build's parameters, whose env names the workflow reads off them, or
    * plain names. Only the command's review job receives them; the
    * `pull_request` job is unchanged. Secrets both jobs should hold go on
-   * {@link AiReviewWorkflowSpec.secrets} instead.
+   * {@link AiReviewWorkflowSpec.secrets} instead. With
+   * {@link AiReviewWorkflowSpec.push} set to `"trusted"` the push job runs the
+   * base branch's code, not the pull request's, and receives these too.
    *
    * A command that adds a secret the `pull_request` job lacks reviews in its
    * own job on every pull request, and that job holds no `actions: write`.
@@ -433,6 +497,36 @@ export interface AiReviewWorkflowSpec {
    * ```
    */
   command?: Configure<ReviewCommandSettings>;
+  /**
+   * Which code the review a push starts runs — see {@link ReviewPushMode}.
+   * Defaults to `"untrusted"`, the pull request's own checkout. GitHub only.
+   *
+   * `"trusted"` makes the push-started review the one that can approve. It
+   * listens on `pull_request_target` (opened, synchronize, reopened,
+   * ready_for_review) and runs only for a pull request whose head is a branch
+   * of this repository. It checks out the base branch — never the pull
+   * request's head — runs that build, and reviews the pull request as data
+   * through `ZUKE_REVIEW_PR`, exactly as the command's review does; so
+   * {@link fetchBase} and {@link baseBranch} do not apply to it. It holds the
+   * command's secrets too, the App key `.approve(...)` needs included. A fork's
+   * pull request gets no push review; a maintainer's command reviews it.
+   *
+   * It also makes a command's review the newest-wins run: an admitted command
+   * that arrives while a review of the pull request is running or queued
+   * cancels that review instead of queueing a second model run behind it, and
+   * a push still cancels whatever review is in flight. The commenter is
+   * checked in a job of its own first, outside the concurrency group, so a
+   * refused command cancels nothing.
+   *
+   * ```ts
+   * aiReviewWorkflow({
+   *   reviewers: [this.security],
+   *   push: "trusted",
+   *   command: (c) => c.secrets(this.appId, this.appKey),
+   * });
+   * ```
+   */
+  push?: ReviewPushMode;
 }
 
 /**
@@ -651,6 +745,12 @@ class AiReviewWorkflow extends CiFile {
       assertSafeRef(spec.baseBranch, "baseBranch");
     }
     if (spec.target !== undefined) assertSafeRef(spec.target, "target");
+    if (spec.push === "trusted" && host !== "github") {
+      throw new Error(
+        `aiReviewWorkflow: push: "trusted" is GitHub only — it runs on ` +
+          `pull_request_target, which ${host} has no equivalent of.`,
+      );
+    }
     this.#spec = spec;
   }
 
@@ -771,11 +871,17 @@ class AiReviewWorkflow extends CiFile {
       // what is in flight — a superseded head is not worth finishing, and a
       // reply or command run reads the same threads on the new head — while
       // a reply or command run queues behind whatever is running and starts
-      // from the state it posted.
-      concurrency: {
-        group: `ai-review-\${{ github.workflow }}-\${{ ${group.pull} }}`,
-        cancelInProgress: group.cancelInProgress,
-      },
+      // from the state it posted. With a trusted push review the command's
+      // review cancels too, so a command never adds a second model run to a
+      // pull request that already has one in flight; see `#preflightJobs`.
+      ...(group !== undefined
+        ? {
+          concurrency: {
+            group: `ai-review-\${{ github.workflow }}-\${{ ${group.pull} }}`,
+            cancelInProgress: group.cancelInProgress,
+          },
+        }
+        : {}),
       // The write scope sits on the job that posts, not on the workflow: with
       // two jobs, a workflow-level write is broader than either needs, and
       // zizmor's excessive-permissions audit says so.
@@ -912,110 +1018,173 @@ class AiReviewWorkflow extends CiFile {
   }
 
   /**
-   * The command flow when it can re-run the pull request's own review: two
-   * jobs, because GitHub grants permissions per job, not per step. The
-   * preflight job alone holds `actions: write`, which the re-run needs, and
-   * it holds no secret but `GITHUB_TOKEN`; the review job holds the
-   * reviewers' secrets and a workflow token with no `actions` scope. Secrets
-   * such as a GitHub App's private key carry whatever the App's installations
-   * grant, which this split cannot narrow.
+   * The command flow in two jobs, because GitHub grants permissions per job,
+   * not per step, and because a job enters its concurrency group before its
+   * first step runs. The preflight job checks the commenter holding no secret
+   * but `GITHUB_TOKEN`; the review job, which runs only when it admitted the
+   * commenter, holds the reviewers' secrets. Secrets such as a GitHub App's
+   * private key carry whatever the App's installations grant, which this
+   * split cannot narrow.
    *
-   * For a same-repository pull request the preflight re-runs the pull
-   * request's own review, which puts the verdict on the check the pull
-   * request shows, and hands back `rerun=true` so the review job does not
-   * review it twice. A fork's pull request is never re-run, so the review job
-   * reviews it. Both jobs share the review's concurrency group, so a command
-   * waits behind a review in flight and re-runs it once it has completed,
-   * instead of re-running a finished run whose re-run would cancel the
-   * command's own review mid-post. The re-run's job may cancel the
-   * preflight; that skips the review job, and the re-run reviews.
+   * With `rerun`, the command can re-run the pull request's own review: the
+   * preflight job alone holds `actions: write`, which the re-run needs, and
+   * the review job's workflow token has no `actions` scope. For a
+   * same-repository pull request the preflight re-runs the pull request's own
+   * review, which puts the verdict on the check the pull request shows, and
+   * hands back `rerun=true` so the review job does not review it twice. A
+   * fork's pull request is never re-run, so the review job reviews it. Both
+   * jobs share the review's concurrency group, so a command waits behind a
+   * review in flight and re-runs it once it has completed, instead of
+   * re-running a finished run whose re-run would cancel the command's own
+   * review mid-post. The re-run's job may cancel the preflight; that skips
+   * the review job, and the re-run reviews.
+   *
+   * Without it — the trusted push review's flow — the push job is the one
+   * that can approve and there is nothing to re-run. The preflight job stays
+   * out of the concurrency group, so a refused commenter's run never touches
+   * it, and the review job enters it newest-wins: an admitted command
+   * cancels a review of the pull request that is running or queued instead
+   * of running a second one after it.
    */
-  #rerunJobs(
+  #preflightJobs(
     texts: readonly string[],
     target: string,
     caller: Record<string, string>,
     env: Record<string, string>,
     comments: boolean,
+    rerun: boolean,
   ): CiJob[] {
     const step = `steps.${CALLERS_STEP_ID}`;
     const needs = `needs.${PREFLIGHT_JOB_ID}.outputs`;
+    const allowed = `${needs}.${ALLOWED_OUTPUT} == 'true'`;
     return [
       this.#githubJob({
         id: PREFLIGHT_JOB_ID,
-        name: "AI review on command: check and re-run",
+        name: rerun
+          ? "AI review on command: check and re-run"
+          : "AI review on command: check",
         gate: AiReviewWorkflow.#commandGate(texts),
-        steps: [AiReviewWorkflow.#preflightStep(target, caller, true)],
+        steps: [AiReviewWorkflow.#preflightStep(target, caller, rerun)],
         comments,
-        actionsWrite: true,
-        group: COMMAND_GROUP,
+        actionsWrite: rerun,
+        group: rerun ? COMMAND_GROUP : undefined,
         outputs: {
           [ALLOWED_OUTPUT]: `\${{ ${CALLER_ADMITTED} }}`,
-          [RERUN_OUTPUT]: `\${{ ${step}.outputs.${RERUN_OUTPUT} }}`,
+          ...(rerun
+            ? { [RERUN_OUTPUT]: `\${{ ${step}.outputs.${RERUN_OUTPUT} }}` }
+            : {}),
         },
       }),
       this.#githubJob({
         ...COMMAND_JOB,
         needs: [PREFLIGHT_JOB_ID],
-        gate:
-          `${needs}.${ALLOWED_OUTPUT} == 'true' && ${needs}.${RERUN_OUTPUT} != 'true'`,
+        gate: rerun
+          ? `${allowed} && ${needs}.${RERUN_OUTPUT} != 'true'`
+          : allowed,
         steps: [AiReviewWorkflow.#commandReviewStep(target, env)],
         comments,
-        group: COMMAND_GROUP,
+        group: rerun ? COMMAND_GROUP : NEWEST_COMMAND_GROUP,
       }),
     ];
   }
 
   /**
-   * GitHub: a fork-gated PR workflow with harden-runner + pinned checkout —
-   * plus, with a command, the on-demand job it starts.
+   * The job a push starts. Untrusted, the default: a `pull_request` job that
+   * runs the pull request's own checkout, fork-gated, diffing against the
+   * base it fetches. Trusted: a `pull_request_target` job that runs the base
+   * branch's checkout and reviews the pull request as data through
+   * `ZUKE_REVIEW_PR`, with `env` — the command's secrets included.
    */
-  #github(): CiPipeline {
+  #pushJob(
+    trusted: boolean,
+    target: string,
+    env: Record<string, string>,
+    comments: boolean,
+  ): CiJob {
+    const run = `./zuke ${target}`;
+    if (trusted) {
+      // No base fetch and no `ZUKE_REVIEW_BASE`, as for the command: the
+      // reviewers fetch the pull request's merge and diff it against its
+      // first parent. The number is GitHub's, from the event, and reaches the
+      // build as env. The head-repository gate keeps a fork's pull request
+      // out: `pull_request_target` would hand it the secrets.
+      return this.#githubJob({
+        id: "review",
+        name: "AI review",
+        gate: `github.event_name == 'pull_request_target' && ${SAME_REPO}`,
+        steps: [{
+          name: "AI review with Zuke",
+          run,
+          env: {
+            ...env,
+            [REVIEW_PR_ENV]: "${{ github.event.pull_request.number }}",
+          },
+        }],
+        comments,
+        group: PUSH_GROUP,
+      });
+    }
     const baseBranch = this.#spec.baseBranch ?? DEFAULT_BASE_BRANCH;
-    const target = this.#spec.target ?? DEFAULT_TARGET;
-    const reviewers = reviewerEnv(this.#spec.reviewers);
-    const env = this.#secretEnv(reviewers, githubRef, "GITHUB_TOKEN");
     // Only when this workflow is the thing that fetched the base: pointing the
     // reviewers at FETCH_HEAD would otherwise override a base the build resolves
     // for itself.
     const fetchBase = this.#spec.fetchBase ?? true;
-    const reviewEnv = fetchBase
-      ? { ...env, ZUKE_REVIEW_BASE: "FETCH_HEAD" }
-      : env;
-
     // Fork PRs must never see the secrets (pwn-request); they also receive
     // no secrets, so the reviewers would skip there anyway. The event check
     // matters once the command job shares the workflow: a comment event has
     // no `pull_request` payload, and a missing field compares as `false`
     // would — so it is stated rather than relied on.
-    const reviewSteps: CiJob["steps"] = [
-      ...(fetchBase
-        ? [{
-          name: "Fetch the base branch",
-          run: `git fetch --no-tags --depth=1 origin ${baseBranch}`,
-        }]
-        : []),
-      {
-        name: "AI review with Zuke",
-        run: `./zuke ${target}`,
-        env: reviewEnv,
-      },
-    ];
-    const review = this.#githubJob({
+    return this.#githubJob({
       id: "review",
       name: "AI review",
       gate: `github.event_name == 'pull_request' && ${SAME_REPO}`,
-      steps: reviewSteps,
-      comments: reviewers.commentEnabled,
-      group: {
-        pull: "github.event.pull_request.number",
-        cancelInProgress: true,
-      },
+      steps: [
+        ...(fetchBase
+          ? [{
+            name: "Fetch the base branch",
+            run: `git fetch --no-tags --depth=1 origin ${baseBranch}`,
+          }]
+          : []),
+        {
+          name: "AI review with Zuke",
+          run,
+          env: fetchBase ? { ...env, ZUKE_REVIEW_BASE: "FETCH_HEAD" } : env,
+        },
+      ],
+      comments,
+      group: PUSH_GROUP,
     });
-    const jobs = [review];
+  }
+
+  /**
+   * GitHub: a fork-gated PR workflow with harden-runner + pinned checkout —
+   * plus, with a command, the on-demand job it starts. With a trusted push
+   * the push job runs on `pull_request_target` instead (see
+   * {@link AiReviewWorkflowSpec.push}).
+   */
+  #github(): CiPipeline {
+    const target = this.#spec.target ?? DEFAULT_TARGET;
+    const trusted = this.#spec.push === "trusted";
+    const reviewers = reviewerEnv(this.#spec.reviewers);
+    const env = this.#secretEnv(reviewers, githubRef, "GITHUB_TOKEN");
     const command = resolveCommand(
       this.#spec.command,
       derivedCommands(this.#spec.reviewers),
     );
+    // What the command's review holds beyond the push job's: its own
+    // secrets. A trusted push job holds them too, so it can approve.
+    const commandSecrets: Record<string, string> = { ...env };
+    for (const name of command?.secrets ?? []) {
+      commandSecrets[name] = githubRef(name);
+    }
+    const jobs = [
+      this.#pushJob(
+        trusted,
+        target,
+        trusted ? commandSecrets : env,
+        reviewers.commentEnabled,
+      ),
+    ];
     if (command !== undefined) {
       // No base fetch and no `ZUKE_REVIEW_BASE`: the reviewers fetch the pull
       // request `ZUKE_REVIEW_PR` names and diff its merge against the base it
@@ -1032,23 +1201,28 @@ class AiReviewWorkflow extends CiFile {
           ? { [REVIEW_USERS_ENV]: command.users.join(",") }
           : {}),
       };
-      const commandEnv: Record<string, string> = { ...env };
-      for (const name of command.secrets) commandEnv[name] = githubRef(name);
-      Object.assign(commandEnv, caller);
+      const commandEnv: Record<string, string> = {
+        ...commandSecrets,
+        ...caller,
+      };
       // The re-run runs the push job, which never holds a secret given to the
       // command alone (the App credentials that let the command resolve
       // threads, for one): re-running it would drop what the command's own
       // review applies. So the re-run is only generated when the push job
-      // holds every secret the command adds.
-      const canRerun = command.secrets.every((name) => name in env);
+      // holds every secret the command adds — and never for a trusted push
+      // job, which is not a `pull_request` run the re-run could find, and
+      // which already reviews with the command's secrets.
+      const canRerun = !trusted &&
+        command.secrets.every((name) => name in env);
       jobs.push(
-        ...(canRerun
-          ? this.#rerunJobs(
+        ...(trusted || canRerun
+          ? this.#preflightJobs(
             command.texts,
             target,
             caller,
             commandEnv,
             reviewers.commentEnabled,
+            canRerun,
           )
           : [
             this.#commandJob(
@@ -1064,7 +1238,12 @@ class AiReviewWorkflow extends CiFile {
     return {
       name: this.#spec.name ?? DEFAULT_NAME,
       triggers: {
-        pullRequest: [], // every branch
+        ...(trusted
+          ? {
+            pullRequestTarget: [], // every base branch
+            pullRequestTargetTypes: TRUSTED_PUSH_TYPES,
+          }
+          : { pullRequest: [] }), // every branch
         ...(command !== undefined ? { issueComment: ["created"] } : {}),
       },
       permissions: { contents: "read" },

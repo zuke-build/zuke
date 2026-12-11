@@ -131,6 +131,15 @@ Actions token is not; such a job should also set `egress` to block, with
 `allowedEndpoints` for the launcher, and the generator adds each reviewer's
 provider host itself.
 
+`push: "trusted"` on `aiReviewWorkflow` lets the review a push starts approve.
+It runs on `pull_request_target` for same-repository pull requests only, checks
+out the base branch, never the pull request's head, reviews the pull request as
+data through `ZUKE_REVIEW_PR`, and holds the command's secrets. A fork's pull
+request is never reviewed on push. A command's review then cancels a review of
+the same pull request that is running or queued, so one model run per pull
+request is in flight at a time. See
+[Approving on push](https://github.com/zuke-build/zuke/blob/master/docs/ai-review.md#approving-on-push-a-trusted-push-review).
+
 ## From another SDK: `AiTasks`
 
 A build another SDK hosts, the Python SDK say, cannot plug a validation into a
@@ -739,7 +748,9 @@ class ReviewCommandSettings
     the build's parameters, whose env names the workflow reads off them, or
     plain names. Only the command's review job receives them; the
     `pull_request` job is unchanged. Secrets both jobs should hold go on
-    {@link AiReviewWorkflowSpec.secrets} instead.
+    {@link AiReviewWorkflowSpec.secrets} instead. With
+    {@link AiReviewWorkflowSpec.push} set to `"trusted"` the push job runs the
+    base branch's code, not the pull request's, and receives these too.
 
     A command that adds a secret the `pull_request` job lacks reviews in its
     own job on every pull request, and that job holds no `actions: write`.
@@ -1198,6 +1209,34 @@ interface AiReviewWorkflowSpec
       command: (c) => c.text("@zuke-build review"),
     });
     ```
+  push?: ReviewPushMode
+    Which code the review a push starts runs — see {@link ReviewPushMode}.
+    Defaults to `"untrusted"`, the pull request's own checkout. GitHub only.
+
+    `"trusted"` makes the push-started review the one that can approve. It
+    listens on `pull_request_target` (opened, synchronize, reopened,
+    ready_for_review) and runs only for a pull request whose head is a branch
+    of this repository. It checks out the base branch — never the pull
+    request's head — runs that build, and reviews the pull request as data
+    through `ZUKE_REVIEW_PR`, exactly as the command's review does; so
+    {@link fetchBase} and {@link baseBranch} do not apply to it. It holds the
+    command's secrets too, the App key `.approve(...)` needs included. A fork's
+    pull request gets no push review; a maintainer's command reviews it.
+
+    It also makes a command's review the newest-wins run: an admitted command
+    that arrives while a review of the pull request is running or queued
+    cancels that review instead of queueing a second model run behind it, and
+    a push still cancels whatever review is in flight. The commenter is
+    checked in a job of its own first, outside the concurrency group, so a
+    refused command cancels nothing.
+
+    ```ts
+    aiReviewWorkflow({
+      reviewers: [this.security],
+      push: "trusted",
+      command: (c) => c.secrets(this.appId, this.appKey),
+    });
+    ```
 
 interface AiTasksApi
   The tasks of {@link AiTasks}.
@@ -1415,6 +1454,20 @@ type Provider = "claude" | "openai" | "gemini" | "claude-code"
   A supported model provider. `claude`, `openai` and `gemini` call the vendor's
   HTTP API with an API key; `claude-code` runs the Claude Code CLI with a
   Claude subscription's token (`claude setup-token`) instead of API credits.
+
+type ReviewPushMode = "untrusted" | "trusted"
+  Which code the GitHub review a push starts runs, set by
+  {@link AiReviewWorkflowSpec.push}:
+
+  - `"untrusted"` (the default) — a `pull_request` job that runs the pull
+    request's own checkout and build. It holds the reviewers' keys and
+    {@link AiReviewWorkflowSpec.secrets}, never the command's own secrets,
+    so it cannot hold a GitHub App key and cannot approve.
+  - `"trusted"` — a `pull_request_target` job that runs the base branch's
+    checkout and build, never the pull request's, reviews the pull request
+    as data through `ZUKE_REVIEW_PR`, and holds the same secrets as the
+    command's review job, so a reviewer's `.approve(...)` applies on push.
+    Same-repository pull requests only: a fork's is never reviewed on push.
 
 type ReviewSecret = AnyParameter | string
   A repository secret named to a workflow: the build's parameter, or its name.

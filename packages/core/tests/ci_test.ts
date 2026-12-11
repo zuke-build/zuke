@@ -898,6 +898,37 @@ test("issueComment renders an issue_comment trigger with its activity types", ()
   }
 });
 
+test("pullRequestTarget renders a pull_request_target trigger with its branches and types", () => {
+  const yaml = generateCi({
+    triggers: {
+      pullRequestTarget: [],
+      pullRequestTargetTypes: ["opened", "synchronize"],
+    },
+    jobs: [{ steps: [{ run: "x" }] }],
+  }, "github");
+  assertStringIncludes(
+    yaml,
+    "pull_request_target:\n    types:\n      - opened\n      - synchronize",
+  );
+  assertEquals(yaml.includes("pull_request:"), false);
+  const main = generateCi({
+    triggers: { pullRequestTarget: ["main"] },
+    jobs: [{ steps: [{ run: "x" }] }],
+  }, "github");
+  assertStringIncludes(
+    main,
+    "pull_request_target:\n    branches:\n      - main",
+  );
+  // GitHub only: the other hosts have no equivalent and emit nothing for it.
+  for (const provider of ["gitlab", "azure", "bitbucket"] as const) {
+    const other = generateCi({
+      triggers: { pullRequest: [], pullRequestTarget: [] },
+      jobs: [{ steps: [{ run: "x" }] }],
+    }, provider);
+    assertEquals(other.includes("pull_request_target"), false);
+  }
+});
+
 test("invokes: one job per target, wired from the build graph", () => {
   // The point of the feature: naming targets is the whole declaration. Ids,
   // display names, commands, and needs edges all come from the graph.
