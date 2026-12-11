@@ -20,7 +20,11 @@ import { target, type TargetBuilder } from "../src/target.ts";
 import { execute } from "../src/executor.ts";
 import { externalSignal } from "../src/wait.ts";
 import { McpServer } from "../src/mcp/server.ts";
-import { callRunStateTool, type RunToolDeps } from "../src/mcp/runtools.ts";
+import {
+  callRunStateTool,
+  type RunToolClock,
+  type RunToolDeps,
+} from "../src/mcp/runtools.ts";
 import { acquireLease, RUN_LEASE_PREFIX } from "../src/state/run_lease.ts";
 import { LockConflictError } from "../src/state/lock.ts";
 import type { StateStore } from "../src/state/store.ts";
@@ -102,7 +106,7 @@ async function seedRun(
   store: StateStore,
   id: string,
   rootTarget: string,
-  status: "suspended" | "failed" | "running",
+  status: "suspended" | "failed" | "running" | "succeeded",
   createdAt: string,
 ): Promise<string> {
   const record = runRecord({
@@ -597,5 +601,131 @@ test("signal_run keeps the resumed body's output off the console", async () => {
     // the server's log instead.
     assertEquals(printed.includes("resumed body output"), false);
     assertStringIncludes(log.text(), "resumed body output");
+  });
+});
+
+/** A fake clock: `sleep` advances `now` and runs `onSleep` first. */
+function fakeClock(onSleep: (slept: number) => Promise<void> = () => Promise.resolve()): {
+  clock: RunToolClock;
+  slept: number[];
+} {
+  let now = 0;
+  const slept: number[] = [];
+  return {
+    slept,
+    clock: {
+      now: () => now,
+      sleep: async (ms) => {
+        slept.push(ms);
+        now += ms;
+        await onSleep(slept.length);
+      },
+    },
+  };
+}
+
+/** Run-tool deps over `store`, allowing everything, on `clock`. */
+function waitDeps(build: Build, store: StateStore, clock: RunToolClock): RunToolDeps {
+  return { store, build, readEnv: () => undefined, authorize: () => null, clock };
+}
+
+test("a run: tool whose run suspends says it has not finished, not that it succeeded", async () => {
+  await withStore(async (store, dir) => {
+    const { build } = makePipeline();
+    const server = new McpServer(build, {
+      allowRun: true,
+      stateStore: store,
+      // The run resolves its own store from the environment: the same one.
+      readEnv: (name) => name === "ZUKE_STATE_DIR" ? `${dir}/runs` : undefined,
+    });
+    const result = await call(server, "run:promote");
+    assertEquals(result.isError, false);
+    assertEquals(result.text.includes("succeeded"), false);
+    const runId = /Run (\S+) suspended/.exec(result.text)?.[1] ?? "?";
+    assertEquals((await store.getRun(runId))?.record.status, "suspended");
+    assertStringIncludes(
+      result.text,
+      `⏸ promote has not finished: run ${runId} is suspended`,
+    );
+    assertStringIncludes(result.text, "wait_run");
+  });
+});
+
+test("wait_run waits while a run is suspended and returns once another caller finishes it", async () => {
+  await withStore(async (store) => {
+    const { build, root } = makePipeline();
+    const runId = await suspend(build, root, store);
+    const resumer = waitDeps(build, store, fakeClock().clock);
+    const { clock, slept } = fakeClock(async (n) => {
+      // Elsewhere, after the third poll, the approval arrives.
+      if (n === 3) {
+        await callRunStateTool(resumer, "signal_run", { runId, signal: "approved" });
+      }
+    });
+    const result = await callRunStateTool(waitDeps(build, store, clock), "wait_run", { runId });
+    assertEquals(result?.isError, false);
+    assertEquals(JSON.parse(result?.text ?? "{}"), { runId, status: "succeeded", finished: true });
+    assertEquals(slept, [1000, 1000, 1000]);
+  });
+});
+
+test("wait_run gives up at its limit, capped, and says how to keep waiting", async () => {
+  await withStore(async (store) => {
+    const { build, root } = makePipeline();
+    const runId = await suspend(build, root, store);
+    const short = fakeClock();
+    const two = await callRunStateTool(waitDeps(build, store, short.clock), "wait_run", {
+      runId,
+      timeoutSeconds: 2.5,
+    });
+    // A limit that is not a positive integer falls back to the default.
+    assertEquals(short.slept.reduce((a, b) => a + b, 0), 300_000);
+    const body = JSON.parse(two?.text ?? "{}");
+    assertEquals(body.status, "suspended");
+    assertEquals(body.finished, false);
+    assertStringIncludes(body.note, "Still suspended after 300 s. Call wait_run again");
+    const long = fakeClock();
+    await callRunStateTool(waitDeps(build, store, long.clock), "wait_run", {
+      runId,
+      timeoutSeconds: 86_400,
+    });
+    assertEquals(long.slept.reduce((a, b) => a + b, 0), 1_800_000);
+    const odd = fakeClock();
+    await callRunStateTool(waitDeps(build, store, odd.clock), "wait_run", { runId, timeoutSeconds: 1 });
+    assertEquals(odd.slept, [1000]);
+  });
+});
+
+test("wait_run returns a finished run at once, and refuses a missing, unknown or audit run", async () => {
+  await withStore(async (store) => {
+    const { build } = makePipeline();
+    await seedRun(store, "run-done", "promote", "failed", "2026-01-01T00:00:00.000Z");
+    const { clock, slept } = fakeClock();
+    const deps = waitDeps(build, store, clock);
+    const done = await callRunStateTool(deps, "wait_run", { runId: "run-done" });
+    assertEquals(JSON.parse(done?.text ?? "{}"), { runId: "run-done", status: "failed", finished: true });
+    assertEquals(slept, []);
+    for (
+      const [args, error] of [
+        [{}, "missing_argument"],
+        [{ runId: "nope" }, "no_run"],
+        [{ runId: "MCP-audit" }, "not_readable"],
+      ] as const
+    ) {
+      const refused = await callRunStateTool(deps, "wait_run", args);
+      assertEquals(refused?.isError, true);
+      assertEquals(JSON.parse(refused?.text ?? "{}").error, error);
+    }
+  });
+});
+
+test("wait_run is a read tool: listed and callable without execution enabled", async () => {
+  await withStore(async (store) => {
+    const { build } = makePipeline();
+    await seedRun(store, "run-done", "promote", "succeeded", "2026-01-01T00:00:00.000Z");
+    const server = new McpServer(build, { stateStore: store });
+    const result = await call(server, "wait_run", { runId: "run-done" });
+    assertEquals(result.isError, false);
+    assertEquals(JSON.parse(result.text).finished, true);
   });
 });

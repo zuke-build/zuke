@@ -12,8 +12,13 @@
   stdio, or over HTTP with `--http <host:port>` (loopback by default; a
   non-loopback bind needs a `ZUKE_MCP_TOKEN` bearer token **or** an
   `mcpAuth()`/`mcpIdentity()` authenticator, else the server exits 1). With a
-  state store it also exposes `list_runs`/`show_run` (+ `signal_run`,
-  `resume_check` and `cancel_run`). A `cancel_run` of a run another process is
+  state store it also exposes `list_runs`/`show_run`/`wait_run` (+
+  `signal_run`, `resume_check` and `cancel_run`). A `run:<target>` that
+  suspends at a `.waitsFor()` gate ends "has not finished", with its run id,
+  never "succeeded": the work after the gate has not happened. `wait_run`
+  blocks until that run finishes or its `timeoutSeconds` (default 300, at most
+  1800) pass; call it again to keep waiting, rather than ending the session
+  with the rest of the task undone. A `cancel_run` of a run another process is
   executing returns a `note`: that process stops the run's commands within its
   status poll and runs their cleanup itself, so `compensated: []` there is not a
   rollback that never happens. Wait a few seconds and check `show_run` or the

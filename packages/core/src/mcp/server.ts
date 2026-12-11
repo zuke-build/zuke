@@ -703,10 +703,7 @@ export class McpServer {
     // while it awaits lands in the result after the fact.
     const text = output.finish();
     await this.#audit(runName, args, result.ok ? "ok" : "error", actor);
-    const status = result.ok
-      ? `\n\n✔ ${targetName} succeeded.`
-      : `\n\n✘ ${targetName} failed.`;
-    return ok(id, textResult(text + status, !result.ok));
+    return ok(id, textResult(text + outcomeLine(targetName, result), !result.ok));
   }
 
   /**
@@ -909,4 +906,17 @@ export class McpServer {
  */
 function clientDenial(reason: string): string {
   return reason === "unresolved_plan" ? "not_allowed" : reason;
+}
+
+/**
+ * The line a `run:` result ends with. A suspended run is `ok` but has not
+ * finished, so it must not read as a success: an agent told the target
+ * succeeded stops, and the work after the wait is left to nobody.
+ */
+function outcomeLine(targetName: string, result: BuildResult): string {
+  if (!result.ok) return `\n\n✘ ${targetName} failed.`;
+  if (result.suspended !== true) return `\n\n✔ ${targetName} succeeded.`;
+  return `\n\n⏸ ${targetName} has not finished: run ${result.runId ?? ""} ` +
+    "is suspended, and goes on when what it waits for is met. Call " +
+    "wait_run with its runId to wait for it to finish.";
 }

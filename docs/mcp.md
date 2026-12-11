@@ -130,13 +130,20 @@ Read tools are always available:
 | `describe_build` | The full build surface — commands, flags, targets, parameters (the `--list --json` payload). |
 | `graph`          | Each target and the targets it depends on.                                                   |
 
-When a [state store](./state.md) resolves, two more read tools appear, so an
-agent can query runs it did not start:
+When a [state store](./state.md) resolves, three more read tools appear, so an
+agent can query runs it did not start, and wait on them:
 
-| Tool        | Returns                                                                                    |
-| ----------- | ------------------------------------------------------------------------------------------ |
-| `list_runs` | Persisted run summaries (optional `status`/`target`/`since` filters), newest first.        |
-| `show_run`  | One run's full record — status, per-target progress, and signals. Refuses the audit trail. |
+| Tool        | Returns                                                                                                                                        |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_runs` | Persisted run summaries (optional `status`/`target`/`since` filters), newest first.                                                            |
+| `show_run`  | One run's full record — status, per-target progress, and signals. Refuses the audit trail.                                                     |
+| `wait_run`  | The run's status once it finishes, or once `timeoutSeconds` pass (default 300, at most 1800), with `finished: false` and a note to call again. |
+
+`wait_run` only reads: whoever resumes a suspended run (a signal, a scheduler's
+`zuke resume --check`, `resume_check`) moves it on, and `wait_run` sees the
+result. It lets an agent wait out an approval in the session it is in, as a
+blocking script would. Over stdio the server answers one call at a time, so a
+wait holds the calls after it until it returns.
 
 With `--allow-run`, the server also exposes one **`run:<target>`** tool per
 target (subject to the [allow-list](#authorization)). Its input schema is built
@@ -146,7 +153,11 @@ from the build's declared parameters — a `required` parameter is required,
 `destructiveHint` by default, or `readOnlyHint` when the target declares
 [`.readOnly()`](./authoring.md); a client can prompt accordingly. A run resolves
 parameters exactly like the CLI (MCP argument → the environment → the declared
-default) and returns the target's captured output with a pass/fail marker.
+default) and returns the target's captured output with a closing marker:
+succeeded, failed, or, for a run that suspended at a
+[`.waitsFor()`](./orchestration.md#declaring-a-wait--waitsfor) gate, not finished, with its run id and a
+pointer to `wait_run`. A suspended run has not succeeded, and the marker never
+says it has.
 
 That output is everything the run printed, in order: Zuke's own lines (each
 target's header and footer, the summary) **and** what the target bodies printed
