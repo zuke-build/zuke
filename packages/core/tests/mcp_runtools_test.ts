@@ -804,10 +804,13 @@ test("the server takes a wait_run out of its queue only when it has a store to w
       false,
     );
     for (
-      const other of [null, "wait_run", { method: "tools/call" }, {
-        method: "tools/call",
-        params: null,
-      }, req("tools/list")]
+      const other of [
+        null,
+        "wait_run",
+        { method: "tools/call" },
+        { method: "tools/call", params: null },
+        req("tools/list"),
+      ]
     ) {
       assertEquals(
         new McpServer(build, { stateStore: store }).unqueued(other),
