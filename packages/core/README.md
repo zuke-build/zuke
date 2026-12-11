@@ -5604,6 +5604,13 @@ interface RuntimeTasksApi
     stdin is not a terminal nothing is asked and the answer is `false`, on
     every runtime, so piped input is never taken as consent. The question is
     shown as given.
+  prompt(message: string): string | null
+    Show `message` and return the line typed in answer, without its line
+    break; `null` when stdin ends first. When stdin is not a terminal nothing
+    is shown or read and the answer is `null`, on every runtime, so a piped or
+    closed stdin never blocks and is never taken as an answer. Works on Node,
+    which has no global `prompt`, as well as Deno. The message is shown as
+    given.
   exit(code: number): never
     End the process with exit `code`.
 

@@ -140,18 +140,25 @@ export interface Prompter {
   confirm(question: string): boolean;
 }
 
-/** The real {@link Prompter}, backed by Deno's `prompt`/`confirm`. */
+/**
+ * The real {@link Prompter}, backed by core's `RuntimeTasks.prompt` and
+ * `RuntimeTasks.confirm`, which read the terminal on Node as well as Deno.
+ */
 export const defaultPrompter: Prompter = {
   interactive(): boolean {
     return RuntimeTasks.isTerminal("stdin");
   },
   ask(question: string, fallback: string): string {
-    // The default is shown in the question rather than prefilled: `prompt`
-    // writes its text to the terminal itself, past the package's sink, and the
-    // default is what the user typed on the command line (`--name`). Shown
-    // neutralised, so the line cannot open a workflow command on a runner;
-    // the value itself stays what was typed.
-    const answer = prompt(neutralise(`${question} [${fallback}]`));
+    // Core's prompt, which works on Node as well as Deno; not a terminal
+    // means no answer, so the default. The default is shown in the question
+    // rather than prefilled: the prompt writes its text to the terminal
+    // itself, past the package's sink, and the default is what the user typed
+    // on the command line (`--name`). Shown neutralised, so the line cannot
+    // open a workflow command on a runner; the value itself stays what was
+    // typed.
+    const answer = RuntimeTasks.prompt(
+      neutralise(`${question} [${fallback}]`),
+    );
     return answer === null || answer === "" ? fallback : answer;
   },
   confirm(question: string): boolean {

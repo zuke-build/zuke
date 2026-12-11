@@ -4,7 +4,12 @@
 import { test } from "../../../tests/_testing.ts";
 import { assertEquals } from "../../../tests/_assert.ts";
 import { EnvTasks } from "../src/env.ts";
-import { confirmWith, isYes, RuntimeTasks } from "../src/runtime_tasks.ts";
+import {
+  confirmWith,
+  isYes,
+  promptWith,
+  RuntimeTasks,
+} from "../src/runtime_tasks.ts";
 import { FileTasks, ProcessTasks } from "../mod.ts";
 import { withTempCwd } from "../../../tests/_temp.ts";
 import { EVAL } from "../../../tests/_eval.ts";
@@ -114,4 +119,34 @@ test("RuntimeTasks.confirm says no when stdin is not a terminal", () => {
   // this neither blocks nor reads anything.
   if (RuntimeTasks.isTerminal("stdin")) return;
   assertEquals(RuntimeTasks.confirm("Install?"), false);
+});
+
+test("promptWith shows the message as given and returns the line typed", () => {
+  const asked: string[] = [];
+  const answering = (answer: string | null) => (message: string) => {
+    asked.push(message);
+    return answer;
+  };
+  assertEquals(promptWith(true, answering("typed"), "Name [Acme]"), "typed");
+  assertEquals(promptWith(true, answering(null), "Name [Acme]"), null);
+  assertEquals(asked, ["Name [Acme]", "Name [Acme]"]);
+});
+
+test("promptWith answers nothing without asking when stdin is not a terminal", () => {
+  let asked = 0;
+  assertEquals(
+    promptWith(false, () => {
+      asked++;
+      return "piped";
+    }, "Name [Acme]"),
+    null,
+  );
+  assertEquals(asked, 0);
+});
+
+test("RuntimeTasks.prompt answers nothing when stdin is not a terminal", () => {
+  // On Node there is no global `prompt`: this ran it and threw before core
+  // had its own. The suite's stdin is not a terminal, so nothing blocks.
+  if (RuntimeTasks.isTerminal("stdin")) return;
+  assertEquals(RuntimeTasks.prompt("Name [Acme]"), null);
 });

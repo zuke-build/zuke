@@ -84,7 +84,8 @@ const WorkerTasks: WorkerTasksApi
   What starts a hosted build's worker: finding (or installing) its program.
 
 const defaultPrompter: Prompter
-  The real {@link Prompter}, backed by Deno's `prompt`/`confirm`.
+  The real {@link Prompter}, backed by core's `RuntimeTasks.prompt` and
+  `RuntimeTasks.confirm`, which read the terminal on Node as well as Deno.
 
 class UvNotFoundError extends Error
   Thrown when a build's worker runs uv and none was found or installed.
