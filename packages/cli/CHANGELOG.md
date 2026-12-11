@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.17.1](https://github.com/zuke-build/zuke/compare/cli-v2.17.0...cli-v2.17.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **cli:** ask setup's questions on Node, not only on Deno ([#1317](https://github.com/zuke-build/zuke/issues/1317)) ([4f11efb](https://github.com/zuke-build/zuke/commit/4f11efb3903eee4b3477f847d529e9c92d2c450a))
+
 ## [2.17.0](https://github.com/zuke-build/zuke/compare/cli-v2.16.1...cli-v2.17.0) (2026-12-11)
 
 
