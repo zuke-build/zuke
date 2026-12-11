@@ -818,20 +818,23 @@ test("main uses default host/prompter when omitted", async () => {
   );
 });
 
-test("defaultPrompter wraps prompt, and confirms through core's prompt", () => {
+test("defaultPrompter asks and confirms through core's prompt", () => {
   assertEquals(typeof defaultPrompter.interactive(), "boolean");
 
-  const realPrompt = globalThis.prompt;
+  // Core's prompt, never the global one, which Node does not have: a stub of
+  // the global here would hide a call to it on Deno and pass on Node only by
+  // the stub defining it.
+  const realPrompt = RuntimeTasks.prompt;
   try {
-    globalThis.prompt = () => "typed";
+    RuntimeTasks.prompt = () => "typed";
     assertEquals(defaultPrompter.ask("q", "fallback"), "typed");
     // An empty answer and an end of input both mean "the default".
-    globalThis.prompt = () => "";
+    RuntimeTasks.prompt = () => "";
     assertEquals(defaultPrompter.ask("q", "fallback"), "fallback");
-    globalThis.prompt = () => null;
+    RuntimeTasks.prompt = () => null;
     assertEquals(defaultPrompter.ask("q", "fallback"), "fallback");
   } finally {
-    globalThis.prompt = realPrompt;
+    RuntimeTasks.prompt = realPrompt;
   }
   // confirm goes through RuntimeTasks.confirm, which works on Node too:
   // the question is passed on as asked, and its answer returned.
@@ -852,15 +855,15 @@ test("defaultPrompter wraps prompt, and confirms through core's prompt", () => {
 });
 
 test("defaultPrompter shows the default in the question, neutralised on a runner", async () => {
-  // `prompt` writes to the terminal past the package's sink, and the default
+  // The prompt writes to the terminal past the package's sink, and the default
   // it shows is `--name` from the command line. It is shown in the question
   // rather than prefilled, escaped like every other line, and the value the
   // caller gets back is still exactly what was typed.
-  const realPrompt = globalThis.prompt;
+  const realPrompt = RuntimeTasks.prompt;
   const shown: string[] = [];
   try {
-    globalThis.prompt = (message?: string) => {
-      shown.push(message ?? "");
+    RuntimeTasks.prompt = (message) => {
+      shown.push(message);
       return "";
     };
     await withEnv({ GITHUB_ACTIONS: "true" }, () => {
@@ -873,7 +876,7 @@ test("defaultPrompter shows the default in the question, neutralised on a runner
       defaultPrompter.ask("Build class name", "Acme");
     });
   } finally {
-    globalThis.prompt = realPrompt;
+    RuntimeTasks.prompt = realPrompt;
   }
   assertEquals(shown, [
     "Build class name [::stop-commands::forged]",

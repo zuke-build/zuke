@@ -11,7 +11,7 @@
  * @module
  */
 
-import { FileTasks } from "@zuke/core";
+import { FileTasks, RuntimeTasks } from "@zuke/core";
 import { test } from "../_testing.ts";
 import { assertEquals, assertStringIncludes } from "../_assert.ts";
 import { defaultPrompter, main } from "../../packages/cli/mod.ts";
@@ -189,6 +189,61 @@ test("zuke import scaffolds a Node project by default", async () => {
       "@zuke/core": "npm:@zuke-build/core@^1",
       "@zuke/tsc": "npm:@zuke-build/tsc@^1",
     });
+  } finally {
+    await FileTasks.remove(dir, { recursive: true });
+  }
+});
+
+test("zuke setup asks its questions through core's prompt, on Node as on Deno", async () => {
+  // Interactive setup called the global `prompt`, which Node does not have:
+  // on Node it died with "prompt is not defined" before writing anything.
+  // A terminal is stood in for; the questions and answers go through core.
+  const dir = await FileTasks.makeTempDirectory((s) =>
+    s.prefix("zuke-it-node-")
+  );
+  const real = {
+    isTerminal: RuntimeTasks.isTerminal,
+    prompt: RuntimeTasks.prompt,
+    confirm: RuntimeTasks.confirm,
+  };
+  const asked: string[] = [];
+  try {
+    RuntimeTasks.isTerminal = (stream) =>
+      stream === "stdin" || real.isTerminal(stream);
+    RuntimeTasks.prompt = (message) => {
+      asked.push(message);
+      if (message.startsWith("Build class name")) return "AcmeBuild";
+      if (message.startsWith("Runtime")) return "node";
+      return "";
+    };
+    RuntimeTasks.confirm = (question) => {
+      asked.push(question);
+      return false;
+    };
+    const lines: string[] = [];
+    const code = await main(
+      ["setup", "--dir", dir],
+      quietHost(lines),
+      defaultPrompter,
+    );
+    assertEquals(code, 0, lines.join("\n"));
+  } finally {
+    Object.assign(RuntimeTasks, real);
+  }
+  try {
+    assertEquals(
+      asked.some((question) => question.startsWith("Build class name")),
+      true,
+      asked.join("\n"),
+    );
+    assertStringIncludes(
+      await FileTasks.readText(`${dir}/build.ts`),
+      "class AcmeBuild",
+    );
+    assertEquals(
+      runtimeNamed(await FileTasks.readText(`${dir}/zuke.json`)),
+      "node",
+    );
   } finally {
     await FileTasks.remove(dir, { recursive: true });
   }

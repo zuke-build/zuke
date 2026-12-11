@@ -74,6 +74,16 @@ export interface RuntimeTasksApi {
   confirm(question: string): boolean;
 
   /**
+   * Show `message` and return the line typed in answer, without its line
+   * break; `null` when stdin ends first. When stdin is not a terminal nothing
+   * is shown or read and the answer is `null`, on every runtime, so a piped or
+   * closed stdin never blocks and is never taken as an answer. Works on Node,
+   * which has no global `prompt`, as well as Deno. The message is shown as
+   * given.
+   */
+  prompt(message: string): string | null;
+
+  /**
    * End the process with exit `code`.
    *
    * @throws {RangeError} when `code` is not an integer.
@@ -96,7 +106,19 @@ export function confirmWith(
   ask: (message: string) => string | null,
   question: string,
 ): boolean {
-  return terminal && isYes(ask(`${question} [y/N]`));
+  return isYes(promptWith(terminal, ask, `${question} [y/N]`));
+}
+
+/**
+ * Ask `message` through `ask` (a seam for the terminal); `null` without asking
+ * when `terminal` is false.
+ */
+export function promptWith(
+  terminal: boolean,
+  ask: (message: string) => string | null,
+  message: string,
+): string | null {
+  return terminal ? ask(message) : null;
 }
 
 /** Facts about the running process, on whichever runtime it is. */
@@ -147,6 +169,10 @@ export const RuntimeTasks: RuntimeTasksApi = {
       promptLine,
       question,
     );
+  },
+
+  prompt(message: string): string | null {
+    return promptWith(RuntimeTasks.isTerminal("stdin"), promptLine, message);
   },
 
   exit(code: number): never {
