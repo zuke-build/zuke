@@ -32,7 +32,7 @@ export function toolReply(reply: unknown): ToolReply {
 }
 
 /** `value[key]` when `value` is an object holding `key`, else `undefined`. */
-function field(value: unknown, key: string): unknown {
+export function field(value: unknown, key: string): unknown {
   return typeof value === "object" && value !== null && key in value
     ? Reflect.get(value, key)
     : undefined;

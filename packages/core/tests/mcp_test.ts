@@ -13,6 +13,7 @@ import { $, type SpawnedProcess } from "../src/shell.ts";
 import { EVAL } from "../../../tests/_eval.ts";
 import { recorder } from "../../../tests/_fakes.ts";
 import { until, within } from "../../../tests/_until.ts";
+import { field } from "../../../tests/_mcp.ts";
 import {
   type JsonRpcResponse,
   METHOD_NOT_FOUND,
@@ -314,11 +315,6 @@ test("notifications never get a reply", async () => {
 
 // --- transport (serveStdio / serveMcp) ---
 
-/** A plain object, narrowed without a cast. */
-function isRec(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /** A ReadableStream that emits the given string chunks, then closes. */
 function streamOf(...chunks: string[]): ReadableStream<Uint8Array> {
   const enc = new TextEncoder();
@@ -381,9 +377,8 @@ test("serveStdio answers an unqueued message beside the queue, and waits for it 
     "serveStdio, with the slow message aside",
     serveStdio(
       async (message) => {
-        const id = isRec(message) && typeof message.id === "number"
-          ? message.id
-          : null;
+        const raw = field(message, "id");
+        const id = typeof raw === "number" ? raw : null;
         // The slow one waits for the message after it, which a queue would
         // never reach while the slow one held it.
         if (id === 1) await held;
@@ -395,11 +390,11 @@ test("serveStdio answers an unqueued message beside the queue, and waits for it 
         '{"jsonrpc":"2.0","id":2,"method":"fast"}\n',
       ),
       output,
-      (message) => isRec(message) && message.method === "slow",
+      (message) => field(message, "method") === "slow",
     ),
   );
   assertEquals(
-    messages().map((m) => isRec(m) ? m.id : undefined),
+    messages().map((m) => field(m, "id")),
     [2, 1],
   );
 });
@@ -436,12 +431,12 @@ test("serveStdio ends with the error when an unqueued reply cannot be written, a
     () =>
       serveStdio(
         (message) => {
-          handled.push(isRec(message) ? message.id : undefined);
+          handled.push(field(message, "id"));
           return Promise.resolve({ jsonrpc: "2.0", id: 1, result: {} });
         },
         input,
         output,
-        (message) => isRec(message) && message.method === "slow",
+        (message) => field(message, "method") === "slow",
       ),
     Error,
     "stdout closed",
