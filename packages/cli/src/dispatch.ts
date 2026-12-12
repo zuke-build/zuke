@@ -24,10 +24,12 @@
  * when its root directory is owned by another user or is world-writable (so
  * anyone could have planted the files in it). Deno then does a walk of its
  * own — it discovers `deno.json` and `package.json` in the root's ancestors,
- * and an import map planted there rewrites what `zuke.ts` imports — so the
- * gate also refuses any such ancestor config file owned by another user. The
- * error names what was refused and how to go on: fix the ownership. Where the
- * platform has no file ownership to compare (Windows), the gate is inert. A
+ * and an import map planted there rewrites what `zuke.ts` imports — and npm
+ * one of its own, to the workspace whose `package-lock.json` and `.npmrc` it
+ * installs a member from. So the gate also refuses any such ancestor file
+ * owned by another user. The error names what was refused and how to go on:
+ * fix the ownership. Where the platform has no file ownership to compare
+ * (Windows), the gate is inert. A
  * root named in {@link LAUNCHER_ROOT_ENV}, by the script that started this
  * `zuke` from inside it, is not judged: starting it there was the explicit
  * act.
@@ -233,25 +235,28 @@ export class UntrustedBuildError extends Error {
 }
 
 /**
- * The config files Deno discovers in a root's ancestors — an import map in any
- * of them rewrites what `zuke.ts` imports, so they are gated like the root.
+ * The files Deno and npm discover in a root's ancestors, gated like the root's
+ * own: an import map in one rewrites what `zuke.ts` imports, and a workspace's
+ * lockfile and npm config decide what its member installs, and from where.
  */
-const ANCESTOR_CONFIG_FILES = [...DENO_CONFIG_FILES, "package.json"];
+const ANCESTOR_CONFIG_FILES = [
+  ...DENO_CONFIG_FILES,
+  "package.json",
+  NPM_LOCK_FILE,
+  ".npmrc",
+];
 
 /**
  * The files in the root itself that decide what runs: the marker, the default
- * build file, the lockfiles, npm's config (which names the registry packages
- * are installed from), and the root's own config. A build file the
- * marker names is judged on top of these. Owning the directory is not owning
- * these — a `chown` of the directory alone leaves them as they were. The
+ * build file, Deno's lockfile, and what is gated in an ancestor too. A build
+ * file the marker names is judged on top of these. Owning the directory is not
+ * owning these — a `chown` of the directory alone leaves them as they were. The
  * probe follows links, so a symlinked file is judged by the file it points at.
  */
 const ROOT_FILES = [
   CONFIG_FILE,
   BUILD_FILE,
   LOCK_FILE,
-  NPM_LOCK_FILE,
-  ".npmrc",
   ...ANCESTOR_CONFIG_FILES,
 ];
 

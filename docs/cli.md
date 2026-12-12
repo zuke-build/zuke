@@ -147,15 +147,17 @@ directory is owned by another user or is world-writable, and one whose
 `.npmrc` or config file is owned by another user or writable by everyone. A
 symlinked file is judged by its target. Deno then does a walk of its own — it
 discovers `deno.json`, `deno.jsonc` and `package.json` in the root's ancestors,
-and an import map planted there rewrites what `build.ts` imports — so any such
-ancestor file owned by another user is refused too. The error names what was
-refused and the way forward: make the files yours, or stop them being writable
-by everyone. The gate judges ownership, not intent: a tree you extracted or
-cloned yourself is yours, and `zuke` in it runs its build. Whenever the build
-discovery chose is not in the current directory, a stderr line names it (`zuke:
-running <root>/build.ts`), so a forwarded run is never silent about what it ran.
-On Windows, which reports no file ownership to compare, the gate is inert, so a
-`zuke.json` in a shared writable location is run as found.
+and an import map planted there rewrites what `build.ts` imports — and npm
+installs a workspace's member from the `package-lock.json` and `.npmrc` at the
+workspace's top. So any such ancestor file owned by another user is refused too.
+The error names what was refused and the way forward: make the files yours, or
+stop them being writable by everyone. The gate judges ownership, not intent: a
+tree you extracted or cloned yourself is yours, and `zuke` in it runs its build.
+Whenever the build discovery chose is not in the current directory, a stderr
+line names it (`zuke: running <root>/build.ts`), so a forwarded run is never
+silent about what it ran. On Windows, which reports no file ownership to
+compare, the gate is inert, so a `zuke.json` in a shared writable location is
+run as found.
 
 The words the global CLI keeps for itself are `setup`, `import`, `doc` and
 `upgrade`. `setup` and `import` cannot be the build's, because they exist to

@@ -295,11 +295,20 @@ test("the trust gate refuses a world-writable root even when the user owns it", 
   assertEquals(found?.root, "/home/me/shared");
 });
 
-test("the trust gate refuses an ancestor config file Deno would read that another user owns", async () => {
+test("the trust gate refuses an ancestor file Deno or npm would read that another user owns", async () => {
   // Deno discovers deno.json / package.json above the root, and an import
   // map planted there rewrites what zuke.ts imports — the sibling of the
-  // planted-zuke.json attack, closed the same way.
-  for (const name of ["deno.json", "deno.jsonc", "package.json"]) {
+  // planted-zuke.json attack, closed the same way. npm installs a workspace's
+  // member from the lockfile and config at the workspace's top.
+  for (
+    const name of [
+      "deno.json",
+      "deno.jsonc",
+      "package.json",
+      "package-lock.json",
+      ".npmrc",
+    ]
+  ) {
     const error = await refused("/tmp/proj/src", {
       present: ["/tmp/proj/zuke.json"],
       owned: {
@@ -355,23 +364,31 @@ test("the trust gate accepts ancestor config files the user owns, and asks only 
     "/home/me/mono/app/zuke.json",
     "/home/me/mono/app/zuke.ts",
     "/home/me/mono/app/deno.lock",
-    "/home/me/mono/app/package-lock.json",
-    "/home/me/mono/app/.npmrc",
     "/home/me/mono/app/deno.json",
     "/home/me/mono/app/deno.jsonc",
     "/home/me/mono/app/package.json",
+    "/home/me/mono/app/package-lock.json",
+    "/home/me/mono/app/.npmrc",
     "/home/me/mono/deno.json",
     "/home/me/mono/deno.jsonc",
     "/home/me/mono/package.json",
+    "/home/me/mono/package-lock.json",
+    "/home/me/mono/.npmrc",
     "/home/me/deno.json",
     "/home/me/deno.jsonc",
     "/home/me/package.json",
+    "/home/me/package-lock.json",
+    "/home/me/.npmrc",
     "/home/deno.json",
     "/home/deno.jsonc",
     "/home/package.json",
+    "/home/package-lock.json",
+    "/home/.npmrc",
     "/deno.json",
     "/deno.jsonc",
     "/package.json",
+    "/package-lock.json",
+    "/.npmrc",
   ]);
 });
 
