@@ -17,7 +17,10 @@
 
 import { FileTasks, RuntimeTasks } from "@zuke/core";
 import { denoCandidates, spawnDeno } from "./deno_path.ts";
-import { npmCandidates, runNpm } from "./npm_path.ts";
+import { resolveNode } from "./node_path.ts";
+import { npmInProject } from "./node_modules.ts";
+import { runNpm } from "./npm_path.ts";
+import { output } from "./output.ts";
 import { provisionDeno, provisionNode } from "./runtime_install.ts";
 import {
   type BuildLocation,
@@ -47,9 +50,16 @@ export interface ProjectHost {
   deno(denoArgs: string[], cwd: string): Promise<number>;
   /**
    * Run `npm <npmArgs>` in `cwd`, a Node project's root, returning its exit
-   * code.
+   * code. It changes `node_modules`, so it waits for another install there.
    */
   npm(npmArgs: string[], cwd: string): Promise<number>;
+  /**
+   * Run `npm <npmArgs>` as {@link ProjectHost.npm} does, for arguments that
+   * write the lockfile alone. It touches no `node_modules`, so it waits for no
+   * install: `zuke relock` has emptied the lockfile by the time it runs this,
+   * and must not leave it so. A host without it runs {@link ProjectHost.npm}.
+   */
+  npmLockOnly?(npmArgs: string[], cwd: string): Promise<number>;
   /** The version of the Deno that runs the command. */
   denoVersion(): string;
 }
@@ -83,8 +93,19 @@ export const defaultProjectHost: ProjectHost = {
     );
     return (await child.status).code;
   },
-  npm: (npmArgs, cwd) =>
-    runNpm(npmArgs, cwd, npmCandidates(), provisionNode("npm", "npm.cmd")),
+  npm: async (npmArgs, cwd) =>
+    await npmInProject(cwd, () => Promise.resolve(npmArgs), {
+      node: await resolveNode(cwd, provisionNode()),
+      notice: (line) => output.error(line),
+      stdout: "inherit",
+    }),
+  npmLockOnly: async (npmArgs, cwd) =>
+    await runNpm(
+      npmArgs,
+      cwd,
+      { node: await resolveNode(cwd, provisionNode()), stdout: "inherit" },
+      async (child) => (await child.status).code,
+    ),
   // The cli runs on Deno, so the runtime is the Deno that runs the command.
   denoVersion: () => RuntimeTasks.facts().version,
 };

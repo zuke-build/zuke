@@ -226,7 +226,10 @@ async function relockNode(
     name,
     "npm",
     log,
-    () => host.npm(npmArgs, root),
+    () =>
+      host.npmLockOnly === undefined
+        ? host.npm(npmArgs, root)
+        : host.npmLockOnly(npmArgs, root),
   );
   if (after === undefined) {
     log(paint.fail(

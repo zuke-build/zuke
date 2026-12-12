@@ -246,11 +246,11 @@ fail closed without it. On a Deno project, `deno task zuke <target>` (via the
 `zuke` task in `deno.json`) does the same thing.
 
 Day to day you don't call the launcher yourself: `zuke <target>`, from anywhere
-inside the project, forwards to it (the [CLI reference](./cli.md) has the
-rules). Shell completions (`zuke completions install <shell>`) register the
-words `zuke` and `./zuke`, so both forms complete targets; `deno task zuke
-<target>` does not, because the shell matches the completion on the first word
-of the line.
+inside the project, runs the same build and installs the same runtime and
+dependencies by itself (the [CLI reference](./cli.md) has the rules). Shell
+completions (`zuke completions install <shell>`) register the words `zuke` and
+`./zuke`, so both forms complete targets; `deno task zuke <target>` does not,
+because the shell matches the completion on the first word of the line.
 
 ## Quick start
 

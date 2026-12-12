@@ -37,6 +37,7 @@ import {
   RuntimeTasks,
 } from "@zuke/core";
 import type { RuntimeSetup } from "../src/runtime_install.ts";
+import { writeScript } from "../../../tests/_script.ts";
 import { withTemp } from "../../../tests/_temp.ts";
 import { withEnv } from "../../../tests/_env.ts";
 
@@ -294,11 +295,20 @@ test("the trust gate refuses a world-writable root even when the user owns it", 
   assertEquals(found?.root, "/home/me/shared");
 });
 
-test("the trust gate refuses an ancestor config file Deno would read that another user owns", async () => {
+test("the trust gate refuses an ancestor file Deno or npm would read that another user owns", async () => {
   // Deno discovers deno.json / package.json above the root, and an import
   // map planted there rewrites what zuke.ts imports — the sibling of the
-  // planted-zuke.json attack, closed the same way.
-  for (const name of ["deno.json", "deno.jsonc", "package.json"]) {
+  // planted-zuke.json attack, closed the same way. npm installs a workspace's
+  // member from the lockfile and config at the workspace's top.
+  for (
+    const name of [
+      "deno.json",
+      "deno.jsonc",
+      "package.json",
+      "package-lock.json",
+      ".npmrc",
+    ]
+  ) {
     const error = await refused("/tmp/proj/src", {
       present: ["/tmp/proj/zuke.json"],
       owned: {
@@ -312,6 +322,25 @@ test("the trust gate refuses an ancestor config file Deno would read that anothe
       error.reason,
       `/tmp/${name} is owned by user 0, not you (1000)`,
     );
+  }
+});
+
+test("the trust gate refuses a package-lock.json or .npmrc someone else owns", async () => {
+  // Both decide what is installed into the build before it runs.
+  for (const name of ["package-lock.json", ".npmrc"]) {
+    const error = await assertRejects(
+      () =>
+        locateBuild(
+          "/repo",
+          probe({
+            present: ["/repo/zuke.json"],
+            owned: { "/repo": ownedBy(501), [`/repo/${name}`]: ownedBy(0) },
+            uid: 501,
+          }),
+        ),
+      UntrustedBuildError,
+    );
+    assertStringIncludes(error.message, `/repo/${name} is owned by user 0`);
   }
 });
 
@@ -338,18 +367,28 @@ test("the trust gate accepts ancestor config files the user owns, and asks only 
     "/home/me/mono/app/deno.json",
     "/home/me/mono/app/deno.jsonc",
     "/home/me/mono/app/package.json",
+    "/home/me/mono/app/package-lock.json",
+    "/home/me/mono/app/.npmrc",
     "/home/me/mono/deno.json",
     "/home/me/mono/deno.jsonc",
     "/home/me/mono/package.json",
+    "/home/me/mono/package-lock.json",
+    "/home/me/mono/.npmrc",
     "/home/me/deno.json",
     "/home/me/deno.jsonc",
     "/home/me/package.json",
+    "/home/me/package-lock.json",
+    "/home/me/.npmrc",
     "/home/deno.json",
     "/home/deno.jsonc",
     "/home/package.json",
+    "/home/package-lock.json",
+    "/home/.npmrc",
     "/deno.json",
     "/deno.jsonc",
     "/package.json",
+    "/package-lock.json",
+    "/.npmrc",
   ]);
 });
 
@@ -777,10 +816,9 @@ test({
   ignore: RuntimeTasks.os() === "windows",
   fn: async () => {
     await withTemp(async (dir) => {
-      await FileTasks.writeText(
+      await writeScript(
         `${dir}/engine`,
-        `#!/bin/sh\npwd > probe.txt\nprintf '%s\\n' "$@" >> probe.txt\nexit 5\n`,
-        (s) => s.mode(0o755),
+        `pwd > probe.txt\nprintf '%s\\n' "$@" >> probe.txt\nexit 5`,
       );
       const code = await defaultBuildRunner(
         dir,
@@ -840,10 +878,9 @@ function fakeSetup(
 async function installStandIn(root: AbsolutePath): Promise<void> {
   const bin = root(`v${NODE_PIN.version}`, "bin");
   await FileTasks.createDirectory(bin.path);
-  await FileTasks.writeText(
+  await writeScript(
     bin("node").path,
-    `#!/bin/sh\nprintf '%s\\n' "$@" > probe.txt\nexit 3\n`,
-    (s) => s.mode(0o755),
+    `printf '%s\\n' "$@" > probe.txt\nexit 3`,
   );
 }
 
@@ -893,6 +930,82 @@ test({
       );
       assertEquals(setup.installs, []);
       assertEquals(setup.questions, []);
+    }, { prefix: "zuke-dispatch-" });
+  },
+});
+
+test({
+  name:
+    "buildRunnerWith installs a Node build's dependencies first, and runs no build when npm fails",
+  ignore: RuntimeTasks.os() === "windows",
+  fn: async () => {
+    await withTemp(async (dir) => {
+      const home = absolutePath(`${dir}/node-home`);
+      await installStandIn(home);
+      const npm = home(`v${NODE_PIN.version}`, "bin", "npm").path;
+      const writeNpm = (code: number) =>
+        writeScript(npm, `echo "$@" >> npm.txt\nexit ${code}`);
+      await FileTasks.writeText(`${dir}/package.json`, "{}");
+      await FileTasks.writeText(`${dir}/package-lock.json`, "{}");
+      const setup = fakeSetup();
+      const run = () => buildRunnerWith(setup)(dir, [BUILD_FILE], NODE);
+      await withEnv(
+        { PATH: `${dir}/empty`, ZUKE_NODE_HOME: home.path },
+        async () => {
+          await writeNpm(8);
+          assertEquals(await run(), 8);
+          assertEquals(await FileTasks.exists(`${dir}/probe.txt`), false);
+          await writeNpm(0);
+          assertEquals(await run(), 3);
+          assertEquals(await run(), 3);
+        },
+      );
+      assertEquals(
+        await FileTasks.readText(`${dir}/npm.txt`),
+        "ci --ignore-scripts\nci --ignore-scripts\n",
+      );
+      assertStringIncludes(setup.notices.join("\n"), "the build was not run");
+    }, { prefix: "zuke-dispatch-" });
+  },
+});
+
+test({
+  name:
+    "buildRunnerWith asks a Node build for --help or --version without installing or waiting for the install lock",
+  ignore: RuntimeTasks.os() === "windows",
+  fn: async () => {
+    await withTemp(async (dir) => {
+      const home = absolutePath(`${dir}/node-home`);
+      await installStandIn(home);
+      await FileTasks.writeText(`${dir}/package.json`, "{}");
+      await FileTasks.writeText(`${dir}/package-lock.json`, "{}");
+      await FileTasks.createDirectory(`${dir}/.zuke`);
+      await FileTasks.writeText(`${dir}/.zuke/install.lock`, "1\n");
+      await withEnv(
+        { PATH: `${dir}/empty`, ZUKE_NODE_HOME: home.path },
+        async () => {
+          for (const flag of ["--help", "--version"]) {
+            const setup = fakeSetup();
+            assertEquals(
+              await runBuild(
+                buildRunnerWith(setup),
+                {
+                  root: dir,
+                  build: BUILD_FILE,
+                  runtime: "node",
+                  frozen: false,
+                  engine: null,
+                },
+                [flag],
+              ),
+              3,
+            );
+            // The stand-in fails, as a build with nothing installed does.
+            assertEquals(setup.notices.length, 1);
+            assertStringIncludes(setup.notices[0], "dependencies are missing");
+          }
+        },
+      );
     }, { prefix: "zuke-dispatch-" });
   },
 });

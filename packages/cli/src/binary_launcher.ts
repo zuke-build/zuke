@@ -240,7 +240,7 @@ $install = if ($env:ZUKE_INSTALL) { $env:ZUKE_INSTALL } else { Join-Path $HOME "
 $zuke = Join-Path $install "releases\\$ZukeVersion\\zuke.exe"
 
 if (-not (Test-Path $zuke)) {
-  Write-Host "zuke: zuke $ZukeVersion is not here yet - downloading it..."
+  [Console]::Error.WriteLine("zuke: zuke $ZukeVersion is not here yet - downloading it...")
   # Arm64 Windows runs the x64 release under emulation; nothing else is built.
   $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
   if ($arch -ne "X64" -and $arch -ne "Arm64") {
@@ -267,7 +267,7 @@ if (-not (Test-Path $zuke)) {
           throw "zuke: failed to download $downloadUrl after $maxAttempts attempts: $_"
         }
         $delay = $attempt * 3
-        Write-Host "zuke: download failed (attempt $attempt/$maxAttempts); retrying in \${delay}s..."
+        [Console]::Error.WriteLine("zuke: download failed (attempt $attempt/$maxAttempts); retrying in \${delay}s...")
         Start-Sleep -Seconds $delay
       }
     }

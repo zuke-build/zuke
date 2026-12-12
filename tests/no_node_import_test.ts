@@ -32,6 +32,10 @@ import { packageSources, withoutComments } from "./_package_sources.ts";
  * lowers or removes its line.
  */
 const ALLOWED: Record<string, number> = {
+  // When a file was written, and whether a process runs, which core's tasks do
+  // not say yet. The CLI must type-check against a published core (see
+  // build/core_floor.ts), so this moves to core once a release there answers.
+  "packages/cli/src/system.ts": 2,
   // Per-call context for the engine's redaction, which is not a difference
   // between runtimes.
   "packages/engine/src/host.ts": 1,
