@@ -1297,15 +1297,6 @@ class AiReviewWorkflow extends CiFile {
         ...commandSecrets,
         ...caller,
       };
-      // The re-run runs the push job, which never holds a secret given to the
-      // command alone (the App credentials that let the command resolve
-      // threads, for one): re-running it would drop what the command's own
-      // review applies. So the re-run is only generated when the push job
-      // holds every secret the command adds — and never for a trusted push
-      // job, which is not a `pull_request` run the re-run could find, and
-      // which already reviews with the command's secrets.
-      const canRerun = !trusted &&
-        command.secrets.every((name) => name in env);
       const args = [
         command.texts,
         target,
@@ -1313,13 +1304,20 @@ class AiReviewWorkflow extends CiFile {
         commandEnv,
         reviewers.commentEnabled,
       ] as const;
-      jobs.push(
-        ...(trusted
-          ? this.#trustedCommandJobs(...args)
-          : canRerun
-          ? this.#rerunCommandJobs(...args)
-          : [this.#commandJob(...args)]),
-      );
+      if (trusted) {
+        // Never a re-run: a trusted push job is not a `pull_request` run the
+        // re-run could find, and already reviews with the command's secrets.
+        jobs.push(...this.#trustedCommandJobs(...args));
+      } else if (command.secrets.every((name) => name in env)) {
+        // The re-run runs the push job, which never holds a secret given to
+        // the command alone (the App credentials that let the command resolve
+        // threads, for one): re-running it would drop what the command's own
+        // review applies. So it is only generated when the push job holds
+        // every secret the command adds.
+        jobs.push(...this.#rerunCommandJobs(...args));
+      } else {
+        jobs.push(this.#commandJob(...args));
+      }
     }
     return {
       name: this.#spec.name ?? DEFAULT_NAME,
