@@ -933,6 +933,7 @@ test({
           `#!/bin/sh\necho "$@" >> npm.txt\nexit ${code}\n`,
           (s) => s.mode(0o755),
         );
+      await FileTasks.writeText(`${dir}/package.json`, "{}");
       await FileTasks.writeText(`${dir}/package-lock.json`, "{}");
       const setup = fakeSetup();
       const run = () => buildRunnerWith(setup)(dir, [BUILD_FILE], NODE);
@@ -964,6 +965,7 @@ test({
     await withTemp(async (dir) => {
       const home = absolutePath(`${dir}/node-home`);
       await installStandIn(home);
+      await FileTasks.writeText(`${dir}/package.json`, "{}");
       await FileTasks.writeText(`${dir}/package-lock.json`, "{}");
       await FileTasks.createDirectory(`${dir}/.zuke`);
       await FileTasks.writeText(`${dir}/.zuke/install.lock`, "1\n");

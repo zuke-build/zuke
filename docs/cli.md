@@ -100,8 +100,13 @@ it installs into `ZUKE_UV_HOME/v<version>` (`~/.zuke/uv`), installing that one
 first when neither is there: the PyPI wheel Astral publishes for the platform,
 checked against the SHA-256 the CLI pins. It asks first on a terminal and
 installs with a stderr notice without one, as for Node and Deno. uv then
-provides the Python the build's `requires-python` asks for, and the SDK. A
-worker command that does not start with `uv` is started as written.
+provides the Python the build's `requires-python` asks for, the SDK, and the
+build's other packages, installing whatever is missing or changed on every run,
+with its output on stderr. It reads them from one place: the `dependencies` of
+the script metadata atop `build.py` when there is one, as `zuke setup --sdk
+python` writes it, else the project's `pyproject.toml` and `uv.lock`, with the
+`dev` group. It never reads a `requirements.txt`. A worker command that does not
+start with `uv` is started as written, and installs nothing.
 
 The project's `./zuke` and `zuke.ps1` launchers pin one `zuke` release, with the
 SHA-256 of each platform's archive from that release's `SHA256SUMS`. On first
