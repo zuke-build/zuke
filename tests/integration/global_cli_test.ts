@@ -40,6 +40,7 @@ import {
   type DenoHost,
   spawnDeno,
 } from "../../packages/cli/src/deno_path.ts";
+import { output } from "../../packages/cli/src/output.ts";
 import { defaultHost, type SetupHost } from "../../packages/cli/src/setup.ts";
 import {
   defaultProjectHost,
@@ -1107,6 +1108,59 @@ test({
       assertEquals(
         await FileTasks.readText(`${dir}/ran.txt`),
         "build.ts\nhello\n",
+      );
+    }, { prefix: "zuke-global-cli-" });
+  },
+});
+
+test({
+  name:
+    "zuke <target> in a fresh clone of a Node project installs its dependencies first, and keeps stdout the build's",
+  // The stand-in Node and npm are shell scripts, which Windows cannot run by path.
+  ignore: RuntimeTasks.os() === "windows",
+  fn: async () => {
+    await withTemp(async (dir) => {
+      await nodeProject(dir);
+      await FileTasks.writeText(`${dir}/package.json`, "{}");
+      await FileTasks.writeText(`${dir}/package-lock.json`, "{}");
+      const bin = `${dir}/bin`;
+      await FileTasks.createDirectory(bin);
+      const script = (name: string, body: string) =>
+        FileTasks.writeText(
+          `${bin}/${name}`,
+          `#!/bin/sh\n${body}\n`,
+          (s) => s.mode(0o755),
+        );
+      await script(
+        "node",
+        `[ "$1" = --version ] && { echo v${NODE_PIN.version}; exit; }\n` +
+          `echo "node $*" >> ran.txt`,
+      );
+      await script("npm", `echo "npm $*" >> ran.txt; echo "added 1 package"`);
+      const runner = buildRunnerWith({
+        ...nodeSetup(() => Promise.reject(new Error("no install")), false),
+        notice: (line) => output.error(line),
+      });
+      const zuke = () =>
+        capture(() =>
+          main(["hello"], defaultHost, undefined, undefined, undefined, runner)
+        );
+      await withEnv(
+        { PATH: bin, ZUKE_NODE_HOME: `${dir}/node-home` },
+        async () => {
+          await inDir(dir, async () => {
+            const first = await zuke();
+            assertEquals(first.code, 0, first.err.join("\n"));
+            assertEquals(first.out, []);
+            assertEquals(first.err.includes("added 1 package"), true);
+            const second = await zuke();
+            assertEquals([second.code, second.err], [0, []]);
+          });
+        },
+      );
+      assertEquals(
+        await FileTasks.readText(`${dir}/ran.txt`),
+        "npm ci --ignore-scripts\nnode build.ts hello\nnode build.ts hello\n",
       );
     }, { prefix: "zuke-global-cli-" });
   },

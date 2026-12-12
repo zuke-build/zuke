@@ -82,10 +82,10 @@ archive` **Fix:** correct the `ToolTasks` declaration as the message says.
 
 **Symptom:** `zuke: Node N or newer not found — installing ... now...`
 **Cause:** `./zuke` found no Node at the pinned major on `PATH` and downloads a
-checksum-verified one into `ZUKE_NODE_HOME` (default `~/.zuke/node`). **Fix:**
-wait, or put a new enough Node on `PATH`. `NODE_VERSION` overrides need
-`NODE_SHA256` too: `NODE_VERSION=... overrides the pinned ..., but no checksum
-is pinned for it`.
+checksum-verified one into `ZUKE_NODE_HOME` (default `~/.zuke/node`). The global
+`zuke` does the same, and asks first on a terminal. **Fix:** wait, or put a new
+enough Node on `PATH`. `NODE_VERSION` overrides need `NODE_SHA256` too:
+`NODE_VERSION=... overrides the pinned ..., but no checksum is pinned for it`.
 
 **Symptom:** `zuke: Deno not found — installing it now...`, or
 `DENO_VERSION=latest is not supported`, `no pinned checksum for <target>`
@@ -99,7 +99,19 @@ launchers with `zuke upgrade --engine`/`zuke setup`, which write matching pins.
 
 **Symptom:** `<lock> was left by an install that did not finish (process N);
 remove it and run again.` / `another launcher has held <lock> for 10 minutes`
-**Fix:** if no other launcher runs, delete the named lock file.
+(or `another install has held ...`, from the global `zuke`) **Fix:** if no other
+`zuke` or `./zuke` runs in the checkout, delete the named lock file.
+
+**Symptom:** `zuke: npm could not install the build's dependencies (exit N), so
+the build was not run.` **Cause:** on Node, `zuke` and `./zuke` run `npm ci
+--ignore-scripts` before the build when `package-lock.json` is newer than the
+last successful install. **Fix:** read npm's own error above it on stderr; a
+lockfile out of step with `package.json` needs `npm install` and a commit.
+
+**Symptom:** `Cannot find package '@zuke/core'` from the global `zuke` on Node
+**Cause:** a `zuke` from before it installed dependencies itself, or a project
+locked by pnpm, yarn or bun, which `zuke` leaves to that tool. **Fix:** upgrade
+`zuke`, or run that package manager's install.
 
 **Symptom:** a launcher that fails closed: `Deno not found on PATH. Install it,
 then re-run this launcher` **Cause:** launchers written with `zuke setup

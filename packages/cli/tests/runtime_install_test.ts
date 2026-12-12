@@ -14,7 +14,10 @@ import { DENO_PIN, denoReleaseTag, type DenoTarget } from "../src/deno_pin.ts";
 import { NODE_PIN } from "../src/node_pin.ts";
 import {
   defaultRuntimeSetup,
+  denoRelease,
   denoReleaseOptions,
+  downloadWithRetries,
+  nodeRelease,
   nodeTreeOptions,
   provisionDeno,
   provisionNode,
@@ -99,7 +102,7 @@ test("nodeTreeOptions downloads the pinned nodejs.org archive and checks the pin
   const root = absolutePath("/n/node");
   for (const [os, arch, dist, archive] of NODE_CASES) {
     const p = platform(os, arch);
-    const options = nodeTreeOptions(root, p);
+    const options = nodeTreeOptions(root, p, nodeRelease(hostOf({}), p));
     assertEquals(options.name, `v${NODE_PIN.version}`);
     assertEquals(options.destDir, "/n/node");
     assertEquals(options.archive, archive);
@@ -123,7 +126,7 @@ test("denoReleaseOptions downloads the pinned release zip and checks the pin's d
   const bin = absolutePath("/d/.deno/bin");
   for (const [os, arch, target] of DENO_CASES) {
     const p = platform(os, arch);
-    const options = denoReleaseOptions(bin, p);
+    const options = denoReleaseOptions(bin, p, denoRelease(hostOf({}), p));
     assertEquals(options.name, "deno");
     assertEquals(options.destDir, "/d/.deno/bin");
     assertEquals(options.archive, "zip");
@@ -142,12 +145,12 @@ test("a platform with no pinned release is refused, naming it", () => {
   // @ts-expect-error: an architecture core does not name, to reach the guard
   const odd = platform("linux", "mips64");
   assertThrows(
-    () => nodeTreeOptions(absolutePath("/n"), odd),
+    () => nodeRelease(hostOf({}), odd),
     Error,
     "no pinned Node release for linux-mips64",
   );
   assertThrows(
-    () => denoReleaseOptions(absolutePath("/d"), odd),
+    () => denoRelease(hostOf({}), odd),
     Error,
     "no pinned Deno release for linux-mips64",
   );
@@ -155,11 +158,104 @@ test("a platform with no pinned release is refused, naming it", () => {
 
 const NOT_FOUND = new Error("not found");
 
+const LINUX = platform("linux", "x86_64");
+
+test("NODE_VERSION and DENO_VERSION name another release only with its checksum", () => {
+  const sha = "a".repeat(64);
+  assertEquals(
+    nodeRelease(hostOf({ NODE_VERSION: "v27.1.2", NODE_SHA256: sha }), LINUX),
+    { version: "27.1.2", checksum: sha },
+  );
+  assertEquals(
+    denoRelease(hostOf({ DENO_VERSION: "2.9.0", DENO_SHA256: sha }), LINUX),
+    { version: "v2.9.0", checksum: sha },
+  );
+  assertEquals(
+    denoReleaseOptions(absolutePath("/d"), LINUX, {
+      version: "v2.9.0",
+      checksum: sha,
+    }).url(LINUX),
+    "https://github.com/denoland/deno/releases/download/v2.9.0/deno-x86_64-unknown-linux-gnu.zip",
+  );
+  // The pinned release keeps its pinned checksum, whatever else is set.
+  assertEquals(
+    nodeRelease(
+      hostOf({ NODE_VERSION: NODE_PIN.version, NODE_SHA256: sha }),
+      LINUX,
+    ).checksum,
+    NODE_PIN.checksums["linux-x64"],
+  );
+  assertThrows(
+    () => nodeRelease(hostOf({ NODE_VERSION: "27.1.2" }), LINUX),
+    Error,
+    "Set NODE_SHA256",
+  );
+  assertThrows(
+    () => denoRelease(hostOf({ DENO_VERSION: "2.9.0" }), LINUX),
+    Error,
+    "Set DENO_SHA256",
+  );
+  for (const bad of ["latest", "v2", "v2.9.0/../x"]) {
+    assertThrows(
+      () => denoRelease(hostOf({ DENO_VERSION: bad, DENO_SHA256: sha }), LINUX),
+      Error,
+      `DENO_VERSION=${bad}`,
+    );
+  }
+});
+
+test("a release override reaches the installer, and one with no checksum stops before asking", async () => {
+  const setup = fakeSetup(true, true);
+  const env = { ZUKE_NODE_HOME: "/opt/node", NODE_VERSION: "27.1.2" };
+  await assertRejects(
+    () => provisionNode(setup, hostOf(env))(NOT_FOUND),
+    Error,
+    "NODE_SHA256",
+  );
+  assertEquals(setup.questions, []);
+  assertEquals(
+    await provisionNode(
+      setup,
+      hostOf({ ...env, NODE_SHA256: "a".repeat(64) }),
+    )(NOT_FOUND),
+    "/opt/node/v27.1.2/bin/node",
+  );
+  assertStringIncludes(setup.questions[0], "Install Node 27.1.2 into");
+});
+
+test("downloadWithRetries waits 3, 6 and 9 seconds, says so, and throws the last failure", async () => {
+  const run = async (failures: number) => {
+    const notices: string[] = [];
+    const waits: number[] = [];
+    let calls = 0;
+    const done = await downloadWithRetries(
+      "https://x/y",
+      "/d",
+      (line) => notices.push(line),
+      (ms) => {
+        waits.push(ms);
+        return Promise.resolve();
+      },
+      () =>
+        ++calls <= failures
+          ? Promise.reject(new Error(`HTTP 50${calls}`))
+          : Promise.resolve(),
+    ).then(() => "ok", String);
+    return { done, notices, waits };
+  };
+  assertEquals(await run(0), { done: "ok", notices: [], waits: [] });
+  const twice = await run(2);
+  assertEquals(twice.done, "ok");
+  assertEquals(twice.waits, [3000, 6000]);
+  assertStringIncludes(twice.notices[0], "attempt 1/4: HTTP 501");
+  const always = await run(9);
+  assertEquals(always.done, "Error: HTTP 504");
+  assertEquals(always.waits, [3000, 6000, 9000]);
+});
+
 test("provisionNode asks on a terminal, installs on yes and returns the pinned node", async () => {
   const setup = fakeSetup(true, true);
   const path = await provisionNode(
-    "node",
-    "node.exe",
     setup,
     hostOf({ ZUKE_NODE_HOME: "/opt/node" }),
   )(NOT_FOUND);
@@ -168,17 +264,10 @@ test("provisionNode asks on a terminal, installs on yes and returns the pinned n
   assertEquals(setup.questions.length, 1);
   assertStringIncludes(setup.questions[0], `Node ${NODE_PIN.version}`);
   assertEquals(setup.notices, []);
-  // npm lives beside it, and the Windows file is at the release's root.
-  assertEquals(
-    await provisionNode("npm", "npm.cmd", setup, hostOf({ HOME: "/home/u" }))(
-      NOT_FOUND,
-    ),
-    `/home/u/.zuke/node/v${NODE_PIN.version}/bin/npm`,
-  );
+  assertStringIncludes(setup.questions[0], "or newer, which was not found");
+  // On Windows the file is at the release's root.
   assertEquals(
     await provisionNode(
-      "node",
-      "node.exe",
       setup,
       hostOf({ ZUKE_NODE_HOME: "C:/n" }, true),
     )(NOT_FOUND),
@@ -189,7 +278,7 @@ test("provisionNode asks on a terminal, installs on yes and returns the pinned n
 test("provisionNode throws the not-found error, installing nothing, when declined", async () => {
   const setup = fakeSetup(true, false);
   const error = await assertRejects(() =>
-    provisionNode("node", "node.exe", setup, hostOf({ HOME: "/home/u" }))(
+    provisionNode(setup, hostOf({ HOME: "/home/u" }))(
       NOT_FOUND,
     )
   );
@@ -200,8 +289,6 @@ test("provisionNode throws the not-found error, installing nothing, when decline
 test("provisionNode without a terminal says so on stderr, then installs", async () => {
   const setup = fakeSetup(false, false);
   const path = await provisionNode(
-    "node",
-    "node.exe",
     setup,
     hostOf({ HOME: "/home/u" }),
   )(NOT_FOUND);
@@ -215,9 +302,7 @@ test("provisionNode without a terminal says so on stderr, then installs", async 
 test("provisionNode and provisionDeno throw the not-found error when there is no home to install into", async () => {
   const setup = fakeSetup(false, true);
   assertEquals(
-    await assertRejects(() =>
-      provisionNode("node", "node.exe", setup, hostOf({}))(NOT_FOUND)
-    ),
+    await assertRejects(() => provisionNode(setup, hostOf({}))(NOT_FOUND)),
     NOT_FOUND,
   );
   assertEquals(
@@ -353,7 +438,7 @@ test("the real setup asks the terminal check and core's prompt, and returns the 
   const asked: string[] = [];
   try {
     for (const answer of [true, false]) {
-      RuntimeTasks.isTerminal = (stream) => stream === "stdin";
+      RuntimeTasks.isTerminal = (stream) => stream !== "stderr";
       RuntimeTasks.confirm = (question) => {
         asked.push(question);
         return answer;
@@ -361,8 +446,11 @@ test("the real setup asks the terminal check and core's prompt, and returns the 
       assertEquals(defaultRuntimeSetup.interactive(), true);
       assertEquals(defaultRuntimeSetup.confirm("Install Node 26?"), answer);
     }
-    RuntimeTasks.isTerminal = () => false;
-    assertEquals(defaultRuntimeSetup.interactive(), false);
+    // Asked on stdout, so one sent to a file or a program is not asked on.
+    for (const terminal of ["stdin", "stdout", undefined]) {
+      RuntimeTasks.isTerminal = (stream) => stream === terminal;
+      assertEquals(defaultRuntimeSetup.interactive(), false);
+    }
   } finally {
     RuntimeTasks.isTerminal = realTerminal;
     RuntimeTasks.confirm = realConfirm;

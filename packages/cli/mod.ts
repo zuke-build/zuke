@@ -520,10 +520,10 @@ const BUILD_HELP_FAILED =
 
 /** What to say when the build was found but could not report its version. */
 const BUILD_VERSION_FAILED =
-  "The build was found but could not report its version: a build on " +
-  "@zuke/core older than 1.60.0 cannot answer --version, and this project " +
-  "has no lockfile naming its core to read instead. The CLI's own version " +
-  "above is unaffected.";
+  "The build was found but could not report its version, and this project " +
+  "has no lockfile naming its core to read instead. A build on @zuke/core " +
+  "older than 1.60.0 cannot answer --version. The CLI's own version above is " +
+  "unaffected.";
 
 /** What to say where the build's half would be, when there is no project. */
 const NO_BUILD_NOTICE =

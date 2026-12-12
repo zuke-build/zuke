@@ -17,7 +17,10 @@
 
 import { FileTasks, RuntimeTasks } from "@zuke/core";
 import { denoCandidates, spawnDeno } from "./deno_path.ts";
-import { npmCandidates, runNpm } from "./npm_path.ts";
+import { resolveNode } from "./node_path.ts";
+import { npmInProject } from "./node_modules.ts";
+import { runNpm } from "./npm_path.ts";
+import { output } from "./output.ts";
 import { provisionDeno, provisionNode } from "./runtime_install.ts";
 import {
   type BuildLocation,
@@ -83,8 +86,24 @@ export const defaultProjectHost: ProjectHost = {
     );
     return (await child.status).code;
   },
-  npm: (npmArgs, cwd) =>
-    runNpm(npmArgs, cwd, npmCandidates(), provisionNode("npm", "npm.cmd")),
+  npm: async (npmArgs, cwd) => {
+    const npm = {
+      node: await resolveNode(cwd, provisionNode()),
+      notice: (line: string) => output.error(line),
+      quiet: false,
+    };
+    // Resolving a lockfile touches no node_modules, so it waits for no install:
+    // `zuke relock` has emptied the lockfile by now, and must not leave it so.
+    if (npmArgs.includes("--package-lock-only")) {
+      return await runNpm(
+        npmArgs,
+        cwd,
+        npm,
+        async (child) => (await child.status).code,
+      );
+    }
+    return await npmInProject(cwd, () => Promise.resolve(npmArgs), npm);
+  },
   // The cli runs on Deno, so the runtime is the Deno that runs the command.
   denoVersion: () => RuntimeTasks.facts().version,
 };

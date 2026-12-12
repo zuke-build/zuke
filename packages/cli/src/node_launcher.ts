@@ -229,15 +229,17 @@ if [ -n "$(install_needed)" ]; then
     waited=$((waited + 1))
   done
   trap 'rm -f "$lock"' EXIT
+  # npm's output goes to stderr: stdout is the build's, and \`--list --json\` and
+  # \`mcp\` are read by programs.
   case "$(install_needed)" in
     ci)
       rm -f "$installed"
-      npm ci --ignore-scripts
+      npm ci --ignore-scripts >&2
       mkdir -p node_modules && : > "$installed"
       ;;
     install)
       echo "zuke: no package-lock.json here yet — running npm install so one can be written." >&2
-      npm install --ignore-scripts
+      npm install --ignore-scripts >&2
       mkdir -p node_modules && : > "$installed"
       ;;
   esac
@@ -317,7 +319,7 @@ function Resolve-Node {
 
 $node = Resolve-Node
 if (-not $node) {
-  Write-Host "zuke: Node $MinNodeMajor or newer not found - installing $nodeVersion now..."
+  [Console]::Error.WriteLine("zuke: Node $MinNodeMajor or newer not found - installing $nodeVersion now...")
 
   $arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
   $platform = switch ($arch) {
@@ -429,11 +431,12 @@ if (Get-InstallNeeded) {
   try {
     $install = Get-InstallNeeded
     if ($install -eq "install") {
-      Write-Warning "zuke: no package-lock.json here yet - running npm install so one can be written."
+      [Console]::Error.WriteLine("zuke: no package-lock.json here yet - running npm install so one can be written.")
     }
     if ($install) {
       if (Test-Path $installed) { Remove-Item -Force $installed }
-      & npm $install --ignore-scripts
+      # stdout is the build's: \`--list --json\` and \`mcp\` are read by programs.
+      & npm $install --ignore-scripts | ForEach-Object { [Console]::Error.WriteLine($_) }
       if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       New-Item -ItemType File -Force -Path $installed | Out-Null
     }

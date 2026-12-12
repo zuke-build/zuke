@@ -83,7 +83,7 @@ export function pwshFetchVerified(name: string): string {
           throw "zuke: failed to download ${name} after $maxAttempts attempts: $_"
         }
         $delay = $attempt * 3
-        Write-Host "zuke: ${name} download failed (attempt $attempt/$maxAttempts); retrying in \${delay}s..."
+        [Console]::Error.WriteLine("zuke: ${name} download failed (attempt $attempt/$maxAttempts); retrying in \${delay}s...")
         Start-Sleep -Seconds $delay
       }
     }

@@ -330,7 +330,7 @@ function Resolve-Deno {
 
 $deno = Resolve-Deno
 if (-not $deno) {
-  Write-Host "zuke: Deno not found - installing it now..."
+  [Console]::Error.WriteLine("zuke: Deno not found - installing it now...")
 
   $denoVersion = if ($env:DENO_VERSION) { $env:DENO_VERSION } else { $DefaultDenoVersion }
   if ($denoVersion -eq "latest") {

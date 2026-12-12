@@ -85,7 +85,7 @@ the `@zuke/core` dependency `npm:@zuke-build/core@^1` are added when absent), a
 checksum-verified Node, and a `.gitignore` entry for `node_modules/`. **A Node
 project needs no Deno** — never tell its user to install it. With `--mcp`,
 `.mcp.json` registers `node <build file> mcp`, which works on every platform
-once Node 26 or newer is on `PATH` and a first `./zuke` run has installed the
+once Node 26 or newer is on `PATH` and a first `zuke` run has installed the
 dependencies.
 
 `zuke add docker` then installs `@zuke/docker` from npm (as the alias for
