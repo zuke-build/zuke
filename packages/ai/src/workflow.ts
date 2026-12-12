@@ -1045,6 +1045,53 @@ class AiReviewWorkflow extends CiFile {
   }
 
   /**
+   * The first of a command's two jobs: it checks the commenter and hands the
+   * review job its verdict. `shape` is what one flow's check has and the
+   * other's does not; its outputs are added to the verdict.
+   */
+  #preflightJob(
+    texts: readonly string[],
+    comments: boolean,
+    shape: Omit<GithubJobShape, "id" | "gate" | "comments" | "needs">,
+  ): CiJob {
+    return this.#githubJob({
+      ...shape,
+      id: PREFLIGHT_JOB_ID,
+      gate: AiReviewWorkflow.#commandGate(texts),
+      comments,
+      outputs: {
+        [ALLOWED_OUTPUT]: `\${{ ${CALLER_ADMITTED} }}`,
+        ...shape.outputs,
+      },
+    });
+  }
+
+  /**
+   * The second of a command's two jobs: it reviews, once
+   * {@link #preflightJob} admitted the commenter, and not when the preflight
+   * output `unless` names is `true`.
+   */
+  #admittedReviewJob(
+    target: string,
+    env: Record<string, string>,
+    comments: boolean,
+    { unless, group }: { unless?: string; group: ConcurrencyGroup },
+  ): CiJob {
+    const outputs = `needs.${PREFLIGHT_JOB_ID}.outputs`;
+    const admitted = `${outputs}.${ALLOWED_OUTPUT} == 'true'`;
+    return this.#githubJob({
+      ...COMMAND_JOB,
+      needs: [PREFLIGHT_JOB_ID],
+      gate: unless === undefined
+        ? admitted
+        : `${admitted} && ${outputs}.${unless} != 'true'`,
+      steps: [reviewStep(target, env)],
+      comments,
+      group,
+    });
+  }
+
+  /**
    * The command flow in two jobs, because GitHub grants permissions per job,
    * not per step, and because a job enters its concurrency group before its
    * first step runs. The preflight job checks the commenter holding no secret
@@ -1073,29 +1120,17 @@ class AiReviewWorkflow extends CiFile {
     env: Record<string, string>,
     comments: boolean,
   ): CiJob[] {
-    const step = `steps.${CALLERS_STEP_ID}`;
-    const needs = `needs.${PREFLIGHT_JOB_ID}.outputs`;
+    const rerun = `steps.${CALLERS_STEP_ID}.outputs.${RERUN_OUTPUT}`;
     return [
-      this.#githubJob({
-        id: PREFLIGHT_JOB_ID,
+      this.#preflightJob(texts, comments, {
         name: "AI review on command: check and re-run",
-        gate: AiReviewWorkflow.#commandGate(texts),
         steps: [AiReviewWorkflow.#preflightStep(target, caller, true)],
-        comments,
         actionsWrite: true,
         group: COMMAND_GROUP,
-        outputs: {
-          [ALLOWED_OUTPUT]: `\${{ ${CALLER_ADMITTED} }}`,
-          [RERUN_OUTPUT]: `\${{ ${step}.outputs.${RERUN_OUTPUT} }}`,
-        },
+        outputs: { [RERUN_OUTPUT]: `\${{ ${rerun} }}` },
       }),
-      this.#githubJob({
-        ...COMMAND_JOB,
-        needs: [PREFLIGHT_JOB_ID],
-        gate:
-          `${needs}.${ALLOWED_OUTPUT} == 'true' && ${needs}.${RERUN_OUTPUT} != 'true'`,
-        steps: [reviewStep(target, env)],
-        comments,
+      this.#admittedReviewJob(target, env, comments, {
+        unless: RERUN_OUTPUT,
         group: COMMAND_GROUP,
       }),
     ];
@@ -1119,20 +1154,11 @@ class AiReviewWorkflow extends CiFile {
     comments: boolean,
   ): CiJob[] {
     return [
-      this.#githubJob({
-        id: PREFLIGHT_JOB_ID,
+      this.#preflightJob(texts, comments, {
         name: "AI review on command: check",
-        gate: AiReviewWorkflow.#commandGate(texts),
         steps: [AiReviewWorkflow.#preflightStep(target, caller, false)],
-        comments,
-        outputs: { [ALLOWED_OUTPUT]: `\${{ ${CALLER_ADMITTED} }}` },
       }),
-      this.#githubJob({
-        ...COMMAND_JOB,
-        needs: [PREFLIGHT_JOB_ID],
-        gate: `needs.${PREFLIGHT_JOB_ID}.outputs.${ALLOWED_OUTPUT} == 'true'`,
-        steps: [reviewStep(target, env)],
-        comments,
+      this.#admittedReviewJob(target, env, comments, {
         group: NEWEST_COMMAND_GROUP,
       }),
     ];
