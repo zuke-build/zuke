@@ -16,6 +16,7 @@ import {
   mayApproveOnPush,
   mayStartReview,
   REVIEW_AUTHOR_ENV,
+  REVIEW_BRANCH_ENV,
   type Standing,
 } from "../callers.ts";
 import { parsePullNumber, REVIEW_PR_ENV } from "../diff.ts";
@@ -126,13 +127,52 @@ export function authorizeGithubCommand(
 export function githubPushApprovalHold(
   env: EnvReader,
 ):
-  | ((token: string, doFetch: typeof fetch) => Promise<string | undefined>)
+  | ((
+    token: string,
+    head: string,
+    doFetch: typeof fetch,
+  ) => Promise<string | undefined>)
   | undefined {
   const author = env(REVIEW_AUTHOR_ENV);
   if (author === undefined) return undefined;
-  const pusher = commandCaller(env);
-  return (token, doFetch) =>
-    mayApproveOnPush(author, pusher, collaboratorLookup(env, token, doFetch));
+  return (token, head, doFetch) =>
+    mayApproveOnPush(
+      author,
+      () => branchPushers(env, token, head, doFetch),
+      commandCaller(env),
+      collaboratorLookup(env, token, doFetch),
+    );
+}
+
+/**
+ * The login behind every push to the branch {@link REVIEW_BRANCH_ENV} names,
+ * from the repository's activity log, `""` for a push with no account. Throws
+ * when the log does not show the push of `head`, so a push it is missing is
+ * never taken for an admitted one.
+ */
+async function branchPushers(
+  env: EnvReader,
+  token: string,
+  head: string,
+  doFetch: typeof fetch,
+): Promise<string[]> {
+  const repo = env("GITHUB_REPOSITORY") ?? "";
+  const ref = `refs/heads/${env(REVIEW_BRANCH_ENV) ?? ""}`;
+  const pushers: string[] = [];
+  let shown = false;
+  await paginateLinked(
+    `${API}/repos/${repo}/activity?ref=${encodeURIComponent(ref)}&per_page=100`,
+    githubHeaders(token),
+    "GitHub",
+    doFetch,
+    (entry) => {
+      const login = dig(entry, "actor", "login");
+      pushers.push(typeof login === "string" ? login : "");
+      shown ||= dig(entry, "after") === head;
+    },
+  );
+  if (!shown) throw new Error("the head's push is not in the activity log");
+  return pushers;
 }
 
 /** Asks the collaborators API, with `token`, what a login may do here. */

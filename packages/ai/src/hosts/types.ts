@@ -256,17 +256,21 @@ export interface ReviewHost {
     | undefined;
   /**
    * Why this run must not approve the pull request: a review a push started
-   * applies the command's access control to the pull request's author and the
-   * pusher before it approves. `undefined` means the run is not such a review,
+   * applies the command's access control to the pull request's author and to
+   * everyone who pushed its branch before it approves. `undefined` means the run is not such a review,
    * decided from the environment alone; the returned function takes the same
-   * token as {@link authorizeCommand}'s, never throws, and answers the reason
+   * token as {@link authorizeCommand}'s and the commit to approve, never throws, and answers the reason
    * to hold the approval or `undefined` to let it go. Optional, and present
    * only on hosts with a trusted push review (GitHub).
    */
   pushApprovalHold?(
     env: EnvReader,
   ):
-    | ((token: string, doFetch: typeof fetch) => Promise<string | undefined>)
+    | ((
+      token: string,
+      head: string,
+      doFetch: typeof fetch,
+    ) => Promise<string | undefined>)
     | undefined;
   /**
    * Re-run the pull request's own review for a comment-started run, so its

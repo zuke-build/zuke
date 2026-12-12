@@ -1047,11 +1047,13 @@ name, and runs the way the command's review runs:
   does, `.secrets(...)` on the command included, so `.approve(...)` approves on
   push.
 - **The command's role check, on the approval.** Before it approves, the run
-  asks the collaborators API about the pull request's author and whoever pushed,
-  and both must pass the command's `.role(...)` (`"write"` by default) or be
-  named in its `.users(...)`. Otherwise the review still runs and reports, but
-  it holds the approval and says why; a command from someone the check admits
-  can then approve. A lookup that fails holds it too.
+  applies the command's `.role(...)` (`"write"` by default) and `.users(...)` to
+  the pull request's author and to everyone who pushed to its branch, read from
+  the repository's activity log. Reopening a pull request or marking it ready
+  therefore never clears someone else's push. If anyone is refused, the review
+  still runs and reports, but it holds the approval and says why; a command from
+  someone the check admits can then approve. A lookup that fails, or a log that
+  does not show the head's push, holds it too.
 
 It also changes how a command shares the pull request with a review in flight:
 one review of a pull request runs at a time, and the newest wins. A push cancels
@@ -1079,9 +1081,10 @@ Three things behave differently from the `pull_request` job:
   `<mention> review` or the next push reviews the new head. A pull request with
   merge conflicts has no merge ref and fails the review, as on the command.
 - **Bot pull requests are reviewed, never approved, on push.** A bot account
-  does not pass the role check, so a maintainer's command approves its pull
-  request. Check what secrets GitHub gives a `pull_request_target` run for your
-  Dependabot or other bot pull requests; a run without the keys reviews nothing.
+  does not pass the role check, as author or as pusher, so a maintainer's
+  command approves such a pull request. Check what secrets GitHub gives a
+  `pull_request_target` run for your Dependabot or other bot pull requests; a
+  run without the keys reviews nothing.
 
 Without `push`, or with `push: "untrusted"`, the generated workflow is the same
 as before, byte for byte. `push: "trusted"` is GitHub only; another host refuses

@@ -52,12 +52,23 @@ async function review(
     stale?: boolean;
     /** Each login's repository role; any other login's lookup is a 404. */
     roles?: Record<string, string>;
+    /** Who pushed the branch, newest first, the newest being {@link HEAD}'s. */
+    pushers?: (string | null)[];
+    /** The commit the newest push left; {@link HEAD} by default. */
+    pushed?: string;
   } = {},
 ): Promise<
-  { events: string[]; lines: string[]; dismissed: string[]; asked: string[] }
+  {
+    events: string[];
+    lines: string[];
+    dismissed: string[];
+    asked: string[];
+    refs: string[];
+  }
 > {
   const events: string[] = [];
   const asked: string[] = [];
+  const refs: string[] = [];
   const dismissed: string[] = [];
   const impl: typeof fetch = (
     input: string | URL | Request,
@@ -74,6 +85,18 @@ async function review(
           new Response(
             JSON.stringify({ head: { sha: HEAD }, base: { ref: "main" } }),
           ),
+        );
+      }
+      if (url.includes("/activity?")) {
+        refs.push(new URL(url).searchParams.get("ref") ?? "");
+        if (options.pushers === undefined) {
+          return Promise.resolve(new Response("{}", { status: 403 }));
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify(options.pushers.map((login, i) => ({
+            after: i === 0 ? options.pushed ?? HEAD : BASE,
+            actor: login === null ? null : { login },
+          })))),
         );
       }
       const login = /\/collaborators\/([^/]+)\/permission/.exec(url)?.[1];
@@ -139,7 +162,7 @@ async function review(
       ).validate({ ...noRedactionContext("deploy"), runId: options.run });
     })
   );
-  return { events, lines, dismissed, asked };
+  return { events, lines, dismissed, asked, refs };
 }
 
 /**
@@ -310,49 +333,60 @@ test("a base branch whose rules keep stale approvals is never approved, and says
   );
 });
 
-/** What a trusted push review's job hands the build about who pushed. */
-function pushed(
+/** What a trusted push review's job hands the build about the pull request. */
+function opened(
   author: string,
-  pusher: string,
   floor: Record<string, string> = {},
 ): Record<string, string> {
-  return { ZUKE_REVIEW_AUTHOR: author, ZUKE_REVIEW_ACTOR: pusher, ...floor };
+  return {
+    ZUKE_REVIEW_AUTHOR: author,
+    ZUKE_REVIEW_BRANCH: "fix/a&b",
+    ...floor,
+  };
 }
 
-test("a push review approves when the command would admit its author and its pusher", async () => {
+const MAINTAIN = { ZUKE_REVIEW_ROLE: "maintain" };
+
+test("a push review approves when the command would admit its author and everyone who pushed", async () => {
   const roles = { ann: "maintain", ben: "admin" };
-  const floor = { ZUKE_REVIEW_ROLE: "maintain" };
   const both = await review(9120, merged, (r) => r, {
-    env: pushed("ann", "ben", floor),
+    env: opened("ann", MAINTAIN),
+    pushers: ["ben", "ann", "ben"],
     roles,
   });
   assertEquals(both.events, ["APPROVE"]);
+  // Each person is asked about once, for the branch the job names.
   assertEquals(both.asked, ["ann", "ben"]);
-  // One person is asked about once, and a named login not at all.
-  const one = await review(9121, merged, (r) => r, {
-    env: pushed("ann", "ann", floor),
-    roles,
-  });
-  assertEquals(one.events, ["APPROVE"]);
-  assertEquals(one.asked, ["ann"]);
-  const named = await review(9122, merged, (r) => r, {
-    env: pushed("cat", "cat", { ...floor, ZUKE_REVIEW_USERS: "cat" }),
+  assertEquals(both.refs, ["refs/heads/fix/a&b"]);
+  // A named login is not asked about at all.
+  const named = await review(9121, merged, (r) => r, {
+    env: opened("cat", { ...MAINTAIN, ZUKE_REVIEW_USERS: "cat" }),
+    pushers: ["cat"],
   });
   assertEquals(named.events, ["APPROVE"]);
   assertEquals(named.asked, []);
+  // Without a command's floor the default is push access.
+  const floorless = await review(9122, merged, (r) => r, {
+    env: opened("dev"),
+    pushers: ["dev"],
+    roles: { dev: "write" },
+  });
+  assertEquals(floorless.events, ["APPROVE"]);
 });
 
-test("a push review holds its approval when the author or the pusher is below the floor, and says who", async () => {
+test("a push review holds its approval when the author or any pusher is below the floor, and says who", async () => {
   const roles = { ann: "maintain", dev: "write" };
-  const floor = { ZUKE_REVIEW_ROLE: "maintain" };
   for (
-    const [pull, author, pusher] of [
-      [9123, "dev", "ann"],
-      [9124, "ann", "dev"],
+    const [pull, author, pushers] of [
+      [9123, "dev", ["ann"]],
+      [9124, "ann", ["dev"]],
+      // An admitted person's later push does not clear an earlier one.
+      [9125, "ann", ["ann", "dev"]],
     ] as const
   ) {
     const { events, lines } = await review(pull, merged, (r) => r, {
-      env: pushed(author, pusher, floor),
+      env: opened(author, MAINTAIN),
+      pushers: [...pushers],
       roles,
     });
     assertEquals(events, []);
@@ -362,30 +396,41 @@ test("a push review holds its approval when the author or the pusher is below th
         "maintain or above",
     );
   }
-  // Without a command's floor the default is push access, which dev has.
-  const { events } = await review(9125, merged, (r) => r, {
-    env: pushed("dev", "dev"),
-    roles,
-  });
-  assertEquals(events, ["APPROVE"]);
 });
 
-test("a push review never approves for a bot, a missing login, or a role it cannot read", async () => {
-  const bot = await review(9126, merged, (r) => r, {
-    env: pushed("dependabot[bot]", "dependabot[bot]"),
-  });
-  assertEquals(bot.events, []);
-  assertStringIncludes(
-    bot.lines.join("\n"),
-    "the pull request author's login is not a GitHub login",
-  );
-  const blank = await review(9127, merged, (r) => r, {
-    env: pushed("", "ann"),
-  });
-  assertEquals(blank.events, []);
-  const unread = await review(9128, merged, (r) => r, {
-    env: pushed("ghost", "ghost"),
-  });
-  assertEquals(unread.events, []);
-  assertStringIncludes(unread.lines.join("\n"), "could not read ghost's role");
+test("a push review never approves for a bot, a missing login, or an answer it cannot read", async () => {
+  const roles = { ann: "admin" };
+  const cases: [number, string, Parameters<typeof review>[3], string][] = [
+    [
+      9126,
+      "dependabot[bot]",
+      { pushers: ["dependabot[bot]"] },
+      "the pull request author's login is not a GitHub login",
+    ],
+    [
+      9127,
+      "ann",
+      { pushers: ["autofix[bot]", "ann"] },
+      "the pusher's login is not a GitHub login",
+    ],
+    [9128, "ann", { pushers: [null] }, "the pusher's login is not a GitHub"],
+    [9129, "", { pushers: ["ann"] }, "author's login is not a GitHub login"],
+    [9130, "ghost", { pushers: ["ghost"] }, "could not read ghost's role"],
+    [9131, "ann", {}, "could not read who pushed the branch"],
+    [
+      9132,
+      "ann",
+      { pushers: ["ann"], pushed: "a".repeat(40) },
+      "the head's push is not in the activity log",
+    ],
+  ];
+  for (const [pull, author, options, why] of cases) {
+    const { events, lines } = await review(pull, merged, (r) => r, {
+      env: opened(author),
+      roles,
+      ...options,
+    });
+    assertEquals(events, []);
+    assertStringIncludes(lines.join("\n"), why);
+  }
 });

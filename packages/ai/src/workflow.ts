@@ -55,6 +55,7 @@ import {
   type CommandRole,
   REVIEW_ACTOR_ENV,
   REVIEW_AUTHOR_ENV,
+  REVIEW_BRANCH_ENV,
   REVIEW_ROLE_ENV,
   REVIEW_USERS_ENV,
 } from "./callers.ts";
@@ -547,7 +548,7 @@ export interface AiReviewWorkflowSpec {
    * pull request gets no push review; a maintainer's command reviews it.
    *
    * It approves only when the command would admit both the pull request's
-   * author and whoever pushed: the same {@link ReviewCommandSettings.role}
+   * author and everyone who pushed to its branch: the same {@link ReviewCommandSettings.role}
    * and {@link ReviewCommandSettings.users}, `"write"` without a command. For
    * anyone else, a bot included, the review still runs and reports, and the
    * approval waits for a command from someone the command admits.
@@ -1209,7 +1210,7 @@ class AiReviewWorkflow extends CiFile {
    * data through `ZUKE_REVIEW_PR`, with `env` — the command's secrets
    * included, so it can approve. `admitted` is who the command admits: the
    * reviewers hold the approval unless it admits the pull request's author and
-   * whoever pushed (`mayApproveOnPush` in `callers.ts`).
+   * everyone who pushed its branch (`mayApproveOnPush` in `callers.ts`).
    */
   #trustedPushJob(
     target: string,
@@ -1230,7 +1231,7 @@ class AiReviewWorkflow extends CiFile {
           ...env,
           [REVIEW_PR_ENV]: "${{ github.event.pull_request.number }}",
           [REVIEW_AUTHOR_ENV]: "${{ github.event.pull_request.user.login }}",
-          [REVIEW_ACTOR_ENV]: "${{ github.event.sender.login }}",
+          [REVIEW_BRANCH_ENV]: "${{ github.event.pull_request.head.ref }}",
           ...admitted,
         }),
       ],

@@ -56,11 +56,16 @@ export const REVIEW_USERS_ENV = "ZUKE_REVIEW_USERS";
 
 /**
  * The env var a trusted push review's job sets to the login of the pull
- * request's author, beside {@link REVIEW_ACTOR_ENV}, which carries whoever
- * pushed. Its presence is what makes a run's approval conditional on both —
- * see {@link mayApproveOnPush}.
+ * request's author. Its presence is what makes a run's approval conditional on
+ * the people behind the pull request — see {@link mayApproveOnPush}.
  */
 export const REVIEW_AUTHOR_ENV = "ZUKE_REVIEW_AUTHOR";
+
+/**
+ * The env var a trusted push review's job sets to the pull request's head
+ * branch, whose pushers {@link mayApproveOnPush} checks too.
+ */
+export const REVIEW_BRANCH_ENV = "ZUKE_REVIEW_BRANCH";
 
 /** A commenter's standing, as the collaborators API reports it. */
 export interface Standing {
@@ -147,24 +152,37 @@ export function mayStartReview(
 
 /**
  * Why a trusted push review must not approve, or `undefined` when it may. Such
- * a run starts with no command, so the command's role floor and named logins
- * are applied here to the pull request's author and to whoever pushed: both
- * chose what the model reads. Either one refused, a bot included, leaves the
- * approval to a command from someone the floor admits.
+ * a run starts with no command, so the command's role floor and named logins,
+ * `floor`, are applied here to the pull request's author and to everyone who
+ * pushed to its branch: they chose what the model reads. The event's sender is
+ * not asked, since reopening a pull request or marking it ready names someone
+ * who pushed nothing. Anyone refused, a bot included, or a listing that throws
+ * leaves the approval to a command from someone the floor admits.
  */
 export async function mayApproveOnPush(
   author: string,
-  pusher: CommandCaller,
+  pushers: () => Promise<readonly string[]>,
+  floor: CommandCaller,
   lookup: (login: string) => Promise<Standing>,
 ): Promise<string | undefined> {
-  const act = "an approval on push";
-  const people = [{ who: "pull request author", actor: author }];
-  if (pusher.actor !== author) {
-    people.push({ who: "pusher", actor: pusher.actor });
+  const refusal = async (who: string, actor: string) => {
+    const act = "an approval on push";
+    const verdict = await admit({ ...floor, actor }, lookup, { who, act });
+    return verdict.allowed ? undefined : verdict.reason;
+  };
+  const refused = await refusal("pull request author", author);
+  if (refused !== undefined) return refused;
+  let logins: readonly string[];
+  try {
+    logins = await pushers();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return `could not read who pushed the branch (${message})`;
   }
-  for (const { who, actor } of people) {
-    const verdict = await admit({ ...pusher, actor }, lookup, { who, act });
-    if (!verdict.allowed) return verdict.reason;
+  for (const login of new Set(logins)) {
+    if (login === author) continue;
+    const reason = await refusal("pusher", login);
+    if (reason !== undefined) return reason;
   }
   return undefined;
 }

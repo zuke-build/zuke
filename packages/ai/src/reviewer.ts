@@ -1079,8 +1079,8 @@ export class Reviewer implements Validation {
 
   /**
    * `decision`, held when it would approve and the host says this run must
-   * not: a push-started review whose author or pusher the command's access
-   * control does not admit. Any other decision asks nothing.
+   * not: a push-started review whose author, or anyone who pushed the branch,
+   * the command's access control does not admit. Any other decision asks nothing.
    */
   async #heldOnPush(
     decision: PullDecision,
@@ -1090,7 +1090,8 @@ export class Reviewer implements Validation {
     const host = detectReviewHost(this.#env);
     const hold = host?.pushApprovalHold?.(this.#env);
     if (host === undefined || hold === undefined) return decision;
-    const reason = await hold(await this.#lookupToken(host), doFetch);
+    const token = await this.#lookupToken(host);
+    const reason = await hold(token, decision.head, doFetch);
     return reason === undefined ? decision : { kind: "held", reason };
   }
 

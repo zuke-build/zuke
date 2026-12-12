@@ -1219,14 +1219,14 @@ test("a trusted push review checks out the base and reads the pull request as da
   assertEquals(review.includes("ZUKE_REVIEW_COMMENT"), false);
 });
 
-test("a trusted push review hands the build its author, its pusher and the command's floor", () => {
+test("a trusted push review hands the build its author, its branch and the command's floor", () => {
   const review = jobTexts(trustedBuild({
     command: (c) =>
       c.text("@acme-bot review").role("maintain").users("alice", "bob"),
   })).get("review") ?? "";
   for (const line of [
     'ZUKE_REVIEW_AUTHOR: "${{ github.event.pull_request.user.login }}"',
-    'ZUKE_REVIEW_ACTOR: "${{ github.event.sender.login }}"',
+    'ZUKE_REVIEW_BRANCH: "${{ github.event.pull_request.head.ref }}"',
     "ZUKE_REVIEW_ROLE: maintain",
   ]) {
     assertStringIncludes(review, line);
