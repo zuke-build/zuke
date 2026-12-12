@@ -9,12 +9,14 @@
  * pinned release itself: on a terminal it asks first, on Node (the standalone
  * binary, the npm package) as on Deno, and with no terminal to ask on (CI, a
  * pipe, an MCP client) it installs and says so on stderr. The
- * download is verified against the SHA-256 pinned in `node_pin.ts` or
- * `deno_pin.ts` before anything is unpacked, by core's `installTree` and
- * `installRelease`.
+ * download is tried again when the network fails it, and verified against the
+ * SHA-256 pinned in `node_pin.ts` or `deno_pin.ts` before anything is
+ * unpacked, by core's `installTree` and `installRelease`. As in the launchers,
+ * `NODE_VERSION` and `DENO_VERSION` name another release, and must come with
+ * its `NODE_SHA256` or `DENO_SHA256`.
  *
- * Node goes to `ZUKE_NODE_HOME/v<pin>` (`~/.zuke/node` by default), Deno to
- * `DENO_INSTALL/bin` (`~/.deno/bin`), which is where `nodeCandidates` and
+ * Node goes to `ZUKE_NODE_HOME/v<version>` (`~/.zuke/node` by default), Deno to
+ * `DENO_INSTALL/bin` (`~/.deno/bin`), which is where `resolveNode` and
  * `denoCandidates` look on the next run. uv, for a Python build whose
  * `sdk.command` runs it, goes to `ZUKE_UV_HOME/v<pin>` (`~/.zuke/uv`), from
  * the PyPI wheel `uv_pin.ts` pins (see `uv_path.ts`).
@@ -29,10 +31,12 @@
 import {
   type AbsolutePath,
   hostPlatform,
+  httpDownload,
   installRelease,
   type InstallReleaseOptions,
   installTree,
   type InstallTreeOptions,
+  type PathLike,
   type Platform,
   RuntimeTasks,
 } from "@zuke/core";
@@ -40,13 +44,21 @@ import {
   defaultDenoHost,
   type DenoHost,
   denoInstallDir,
+  firstSet,
   installDirFrom,
 } from "./deno_path.ts";
 import { DENO_PIN, denoReleaseTag, type DenoTarget } from "./deno_pin.ts";
 import { NODE_DIST_URL, NODE_PIN, type NodePlatform } from "./node_pin.ts";
-import { nodeHomeRoot } from "./node_path.ts";
+import {
+  MIN_NODE_MAJOR,
+  nodeHomeRoot,
+  nodeIn,
+  nodeReleaseVersion,
+} from "./node_path.ts";
 import { UV_PIN } from "./uv_pin.ts";
+import { exactRelease } from "./exact_release.ts";
 import { output } from "./output.ts";
+import { defaultSystem } from "./system.ts";
 
 /** The `os-arch` of a {@link Platform}, as the tables below key it. */
 function slug(platform: Platform): string {
@@ -89,37 +101,144 @@ function pinnedFor<T>(
   return value;
 }
 
+/** A release to install: what it is called, and what its download must hash to. */
+export interface RuntimeRelease {
+  /** The version, as the release's URL spells it. */
+  version: string;
+  /** The SHA-256 of the release's asset for this platform. */
+  checksum: string;
+}
+
 /**
- * What installs the pinned Node into `root/v<pin>`: the official
+ * The release `runtime`'s `<RUNTIME>_VERSION` asks for, `version` already read
+ * from it: the pinned checksum when that is the `pinned` release, else the one
+ * `<RUNTIME>_SHA256` supplies.
+ *
+ * @throws {Error} when another release comes with no checksum: nothing
+ * unverified is ever installed.
+ */
+function checkedRelease(
+  host: DenoHost,
+  runtime: "Node" | "Deno",
+  version: string,
+  pinned: RuntimeRelease,
+): RuntimeRelease {
+  if (version === pinned.version) return pinned;
+  const variable = runtime.toUpperCase();
+  const checksum = firstSet(host, `${variable}_SHA256`);
+  if (checksum === undefined) {
+    throw new Error(
+      `zuke: ${variable}_VERSION=${version} overrides the pinned ` +
+        `${pinned.version}, but no checksum is pinned for it. Set ` +
+        `${variable}_SHA256 to the SHA-256 of that release's download for ` +
+        `this platform, or unset ${variable}_VERSION.`,
+    );
+  }
+  return { version, checksum };
+}
+
+/**
+ * The Node release to install on `platform`: the pinned one, or the one
+ * `NODE_VERSION` and `NODE_SHA256` name.
+ *
+ * @throws {Error} for an override with no checksum, or no exact version.
+ */
+export function nodeRelease(
+  host: DenoHost,
+  platform: Platform,
+): RuntimeRelease {
+  const dist = pinnedFor(NODE_PLATFORMS, platform, "Node");
+  return checkedRelease(host, "Node", nodeReleaseVersion(host), {
+    version: NODE_PIN.version,
+    checksum: NODE_PIN.checksums[dist],
+  });
+}
+
+/**
+ * The Deno release to install on `platform`, its version a release tag: the
+ * pinned one, or the one `DENO_VERSION` and `DENO_SHA256` name.
+ *
+ * @throws {Error} for an override with no checksum, or no exact version:
+ * `latest` has no fixed checksum to verify.
+ */
+export function denoRelease(
+  host: DenoHost,
+  platform: Platform,
+): RuntimeRelease {
+  const target = pinnedFor(DENO_TARGETS, platform, "Deno");
+  const pinned = denoReleaseTag(DENO_PIN);
+  const named = firstSet(host, "DENO_VERSION") ?? pinned;
+  const tag = `v${exactRelease("DENO", named, pinned)}`;
+  return checkedRelease(host, "Deno", tag, {
+    version: pinned,
+    checksum: DENO_PIN.checksums[target],
+  });
+}
+
+/** How often a download is tried, as the launchers do. */
+const DOWNLOAD_ATTEMPTS = 4;
+
+/**
+ * Download `url` to `dest`, trying again after 3, 6 and 9 seconds when it
+ * fails: a release host's passing error should not fail a whole run.
+ *
+ * @throws the last attempt's error.
+ */
+export async function downloadWithRetries(
+  url: string,
+  dest: PathLike,
+  notice: (line: string) => void = (line) => output.error(line),
+  sleep: (ms: number) => Promise<void> = defaultSystem.sleep,
+  download: (url: string, dest: PathLike) => Promise<void> = httpDownload,
+): Promise<void> {
+  for (let attempt = 1;; attempt++) {
+    try {
+      return await download(url, dest);
+    } catch (error) {
+      if (attempt >= DOWNLOAD_ATTEMPTS) throw error;
+      const seconds = attempt * 3;
+      notice(
+        `zuke: the download failed (attempt ${attempt}/${DOWNLOAD_ATTEMPTS}: ` +
+          `${error instanceof Error ? error.message : String(error)}); ` +
+          `retrying in ${seconds}s...`,
+      );
+      await sleep(seconds * 1000);
+    }
+  }
+}
+
+/**
+ * What installs a Node `release` into `root/v<version>`: the official
  * `nodejs.org` archive for the platform (`.zip` on Windows, `.tar.gz`
- * elsewhere), its top directory stripped, checked against {@link NODE_PIN}.
+ * elsewhere), its top directory stripped, checked against its checksum.
  */
 export function nodeTreeOptions(
   root: AbsolutePath,
   platform: Platform,
+  { version, checksum }: RuntimeRelease,
 ): InstallTreeOptions {
   const dist = pinnedFor(NODE_PLATFORMS, platform, "Node");
   const archive = platform.os === "windows" ? "zip" : "tar.gz";
-  const version = NODE_PIN.version;
   return {
     name: `v${version}`,
     destDir: root.path,
     archive,
     strip: 1,
     bins: [platform.os === "windows" ? "node.exe" : "bin/node"],
-    checksum: NODE_PIN.checksums[dist],
+    checksum,
     url: () =>
       `${NODE_DIST_URL}/v${version}/node-v${version}-${dist}.${archive}`,
   };
 }
 
 /**
- * What installs the pinned Deno into `binDir`: the release's
- * `deno-<target>.zip` from GitHub, checked against {@link DENO_PIN}.
+ * What installs a Deno `release` into `binDir`: its `deno-<target>.zip` from
+ * GitHub, checked against its checksum.
  */
 export function denoReleaseOptions(
   binDir: AbsolutePath,
   platform: Platform,
+  { version, checksum }: RuntimeRelease,
 ): InstallReleaseOptions {
   const target = pinnedFor(DENO_TARGETS, platform, "Deno");
   return {
@@ -127,11 +246,9 @@ export function denoReleaseOptions(
     destDir: binDir.path,
     archive: "zip",
     binaryPath: platform.os === "windows" ? "deno.exe" : "deno",
-    checksum: DENO_PIN.checksums[target],
+    checksum,
     url: () =>
-      `https://github.com/denoland/deno/releases/download/${
-        denoReleaseTag(DENO_PIN)
-      }/deno-${target}.zip`,
+      `https://github.com/denoland/deno/releases/download/${version}/deno-${target}.zip`,
   };
 }
 
@@ -161,16 +278,16 @@ export function uvReleaseOptions(
  * consent flow is testable without a terminal or a download.
  */
 export interface RuntimeSetup {
-  /** Whether there is a terminal to ask on (stdin is one). */
+  /** Whether there is a terminal to ask on. */
   interactive(): boolean;
   /** Ask a yes/no question on the terminal. */
   confirm(question: string): boolean;
   /** Say something on stderr. */
   notice(line: string): void;
-  /** Install the pinned Node into `root/v<pin>`. */
-  installNode(root: AbsolutePath): Promise<void>;
-  /** Install the pinned Deno into `binDir`. */
-  installDeno(binDir: AbsolutePath): Promise<void>;
+  /** Install a Node `release` into `root/v<version>`. */
+  installNode(root: AbsolutePath, release: RuntimeRelease): Promise<void>;
+  /** Install a Deno `release` into `binDir`. */
+  installDeno(binDir: AbsolutePath, release: RuntimeRelease): Promise<void>;
   /** Install the pinned uv into `binDir`. */
   installUv(binDir: AbsolutePath): Promise<void>;
 }
@@ -186,24 +303,35 @@ export type UvSetup = ConsentSetup & Pick<RuntimeSetup, "installUv">;
 
 /** The real {@link RuntimeSetup}: the terminal, stderr and core's installers. */
 export const defaultRuntimeSetup: RuntimeSetup = {
-  interactive: () => RuntimeTasks.isTerminal("stdin"),
+  // The question goes to stdout, which a redirect or a pipe makes the build's.
+  interactive: () =>
+    RuntimeTasks.isTerminal("stdin") && RuntimeTasks.isTerminal("stdout"),
   // Core's prompt reads the terminal on Node as well as Deno.
   confirm: (question) => RuntimeTasks.confirm(question),
   notice: (line) => output.error(line),
-  installNode: async (root) => {
-    await installTree(nodeTreeOptions(root, hostPlatform()));
+  installNode: async (root, release) => {
+    await installTree({
+      ...nodeTreeOptions(root, hostPlatform(), release),
+      download: (url, dest) => downloadWithRetries(url, dest),
+    });
   },
-  installDeno: async (binDir) => {
-    await installRelease(denoReleaseOptions(binDir, hostPlatform()));
+  installDeno: async (binDir, release) => {
+    await installRelease({
+      ...denoReleaseOptions(binDir, hostPlatform(), release),
+      download: (url, dest) => downloadWithRetries(url, dest),
+    });
   },
   installUv: async (binDir) => {
-    await installRelease(uvReleaseOptions(binDir, hostPlatform()));
+    await installRelease({
+      ...uvReleaseOptions(binDir, hostPlatform()),
+      download: (url, dest) => downloadWithRetries(url, dest),
+    });
   },
 };
 
 /**
  * Ask before installing `what` into `where` on a terminal, or announce it
- * without one.
+ * without one. `need` is what was looked for, where that is not `what`.
  *
  * @throws `declined` when the person says no.
  */
@@ -212,45 +340,55 @@ function agree(
   what: string,
   where: string,
   declined: Error,
+  need = what,
 ): void {
   if (!setup.interactive()) {
-    setup.notice(`zuke: ${what} was not found — installing it into ${where}.`);
+    setup.notice(
+      need === what
+        ? `zuke: ${what} was not found — installing it into ${where}.`
+        : `zuke: ${need} was not found — installing ${what} into ${where}.`,
+    );
     return;
   }
-  const question = `zuke: this build needs ${what}, which was not found. ` +
-    `Install it into ${where} now (downloaded, checksum-verified)?`;
+  const question = `zuke: this build needs ${need}, which was not found. ` +
+    `Install ${
+      need === what ? "it" : what
+    } into ${where} now (downloaded, checksum-verified)?`;
   if (!setup.confirm(question)) throw declined;
 }
 
 /**
- * A provision step for {@link "./deno_path.ts".spawnFirst}: install the pinned
- * Node, then return the path of `name` in it (`node`, or `npm`, whose
- * `windowsFile` is `npm.cmd`).
+ * A provision step for {@link "./node_path.ts".resolveNode}: install the Node
+ * {@link nodeRelease} names and return the path of its `node`.
  *
  * @throws the not-found error it is given, when the person declines or the
  * environment names no home to install into.
  */
 export function provisionNode(
-  name: string,
-  windowsFile: string,
   setup: RuntimeSetup = defaultRuntimeSetup,
   host: DenoHost = defaultDenoHost,
 ): (notFound: Error) => Promise<string> {
   return async (notFound) => {
     const root = nodeHomeRoot(host);
     if (root === undefined) throw notFound;
-    const release = root(`v${NODE_PIN.version}`);
-    agree(setup, `Node ${NODE_PIN.version}`, release.path, notFound);
-    await setup.installNode(root);
-    return host.windows()
-      ? release(windowsFile).path
-      : release("bin", name).path;
+    const release = nodeRelease(host, hostPlatform());
+    const dir = root(`v${release.version}`);
+    agree(
+      setup,
+      `Node ${release.version}`,
+      dir.path,
+      notFound,
+      `Node ${MIN_NODE_MAJOR} or newer`,
+    );
+    await setup.installNode(root, release);
+    return nodeIn(dir, host);
   };
 }
 
 /**
- * A provision step for {@link "./deno_path.ts".spawnFirst}: install the pinned
- * Deno into the bootstrap directory and return its path.
+ * A provision step for {@link "./deno_path.ts".spawnFirst}: install the
+ * Deno {@link denoRelease} names into the bootstrap directory and return its
+ * path.
  *
  * @throws the not-found error it is given, when the person declines or the
  * environment names no directory to install into.
@@ -263,8 +401,14 @@ export function provisionDeno(
     const install = denoInstallDir(host);
     if (install === undefined) throw notFound;
     const bin = install("bin");
-    agree(setup, `Deno ${DENO_PIN.version}`, bin.path, notFound);
-    await setup.installDeno(bin);
+    const release = denoRelease(host, hostPlatform());
+    agree(
+      setup,
+      `Deno ${release.version.replace(/^v/, "")}`,
+      bin.path,
+      notFound,
+    );
+    await setup.installDeno(bin, release);
     return bin(host.windows() ? "deno.exe" : "deno").path;
   };
 }

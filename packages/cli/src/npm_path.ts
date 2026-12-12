@@ -2,64 +2,91 @@
 // SPDX-License-Identifier: MIT
 
 /**
- * Finding the npm that changes a Node project's dependencies.
+ * Running the npm of a Node project.
  *
- * `zuke add`, `remove`, `cache` and `relock` run npm in a project whose
- * `zuke.json` says `"runtime": "node"`. The order is the one of the build's
- * Node runner: whatever `PATH` resolves first, then the pinned Node `zuke`
- * installs into `ZUKE_NODE_HOME` (`~/.zuke/node` by default), which it can
- * also install on the spot (`runtime_install.ts`). As in
- * `deno_path.ts`, a candidate is tried by spawning it, which leaves `PATHEXT`
- * (`npm.cmd` on Windows) to the OS.
+ * `zuke add`, `remove`, `cache` and `relock` change the dependencies of a
+ * project whose `zuke.json` says `"runtime": "node"`, and a build's own are
+ * installed before it runs (`node_modules.ts`). All of them use the npm that
+ * came with the Node the build runs on (`node_path.ts`), so nothing is
+ * installed for one Node and imported by another.
  *
  * @module
  */
 
+import { absolutePath, type ChildProcess } from "@zuke/core";
 import {
   defaultDenoHost,
   type DenoHost,
-  type Provision,
+  pathWithDeno,
   spawnFirst,
 } from "./deno_path.ts";
-import { NODE_PIN } from "./node_pin.ts";
-import { cachedNodeCandidates } from "./node_path.ts";
+import { output } from "./output.ts";
 
 /**
- * The npm executables to try, in order: the bare name for `PATH`, then the
- * one beside the pinned Node `zuke` installs. That one is left out when
- * the environment names no absolute directory to find it in.
+ * The npm executables to try for `node`, in order: the one beside it, then
+ * the one on `PATH`, for a system that packages npm apart from Node.
  */
-export function npmCandidates(host: DenoHost = defaultDenoHost): string[] {
-  return cachedNodeCandidates("npm", "npm.cmd", host);
+export function npmCandidates(
+  node: string,
+  host: DenoHost = defaultDenoHost,
+): string[] {
+  const dir = absolutePath(node).parent();
+  return [dir(host.windows() ? "npm.cmd" : "npm").path, "npm"];
+}
+
+/** Which npm {@link runNpm} runs, and where its output goes. */
+export interface NpmRun {
+  /** The Node whose npm runs; its directory goes first on npm's `PATH`. */
+  node: string;
+  /** Where npm's stdout goes: `stderr` when stdout belongs to something else. */
+  stdout: "inherit" | "stderr";
 }
 
 /**
- * Run `npm <args>` in `cwd` with the terminal's output, trying each candidate
- * in order and skipping the ones that are not installed, and return its exit
- * code. The cached npm runs with its Node first on `PATH`, which its script
- * needs to start ({@link spawnFirst} does both).
+ * Run `npm <args>` in `cwd` and return its exit code. `watch` is given the
+ * child and resolves to its exit code, so a caller can see to the signals
+ * while it runs.
  *
- * @throws {Error} naming every candidate tried when none is installed.
+ * @throws {Error} naming every npm tried when none is installed.
  */
 export async function runNpm(
   args: string[],
   cwd: string,
-  candidates: readonly string[] = npmCandidates(),
-  provision?: Provision,
+  { node, stdout }: NpmRun,
+  watch: (child: ChildProcess) => Promise<number>,
 ): Promise<number> {
   const child = await spawnFirst(
     args,
-    { cwd, stdin: "null", stdout: "inherit", stderr: "inherit" },
-    candidates,
+    {
+      cwd,
+      env: pathWithDeno(node),
+      stdin: "null",
+      stdout: stdout === "stderr" ? "piped" : "inherit",
+      stderr: "inherit",
+    },
+    npmCandidates(node),
     (tried) =>
       new Error(
-        `zuke: this is a Node project, and no npm was found — tried ` +
-          `${tried.join(", ")}. Put Node ${
-            NODE_PIN.version.split(".")[0]
-          } or newer on PATH, or run zuke again and let it install Node ` +
-          `${NODE_PIN.version}.`,
+        `zuke: this is a Node project, and ${node} has no npm — tried ` +
+          `${tried.join(", ")}. Install npm, or a Node that comes with it.`,
       ),
-    provision,
   );
-  return (await child.status).code;
+  if (stdout === "inherit") return await watch(child);
+  const [code] = await Promise.all([watch(child), report(child.stdout)]);
+  return code;
+}
+
+/** Print each line of `said` on stderr as it arrives, blank ones left out. */
+async function report(said: ReadableStream<Uint8Array>): Promise<void> {
+  const print = (line: string) => {
+    if (line.trim() !== "") output.error(line.trimEnd());
+  };
+  const decoder = new TextDecoder();
+  let rest = "";
+  for await (const chunk of said) {
+    const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+    rest = lines.pop() ?? "";
+    lines.forEach(print);
+  }
+  print(rest + decoder.decode());
 }

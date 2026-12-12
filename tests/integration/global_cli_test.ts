@@ -40,11 +40,13 @@ import {
   type DenoHost,
   spawnDeno,
 } from "../../packages/cli/src/deno_path.ts";
+import { output } from "../../packages/cli/src/output.ts";
 import { defaultHost, type SetupHost } from "../../packages/cli/src/setup.ts";
 import {
   defaultProjectHost,
   type ProjectHost,
 } from "../../packages/cli/src/project.ts";
+import { writeScript } from "../_script.ts";
 import { withTemp } from "../_temp.ts";
 import { withEnv } from "../_env.ts";
 import { capture } from "../_console.ts";
@@ -885,7 +887,7 @@ test({
       const projectHost = {
         ...defaultProjectHost,
         // npm writes its lock through the path, as the real one does.
-        npm: async (_args: string[], cwd: string) => {
+        npmLockOnly: async (_args: string[], cwd: string) => {
           if (exit === 0) {
             await FileTasks.writeText(`${cwd}/package-lock.json`, "fresh\n");
           }
@@ -1080,10 +1082,9 @@ test({
       const runner = buildRunnerWith(nodeSetup(async (root) => {
         const bin = root(`v${NODE_PIN.version}`, "bin");
         await FileTasks.createDirectory(bin.path);
-        await FileTasks.writeText(
+        await writeScript(
           bin("node").path,
-          `#!/bin/sh\nprintf '%s\\n' "$@" > ran.txt\n`,
-          (s) => s.mode(0o755),
+          `printf '%s\\n' "$@" > ran.txt`,
         );
       }, true));
       await withEnv(
@@ -1107,6 +1108,55 @@ test({
       assertEquals(
         await FileTasks.readText(`${dir}/ran.txt`),
         "build.ts\nhello\n",
+      );
+    }, { prefix: "zuke-global-cli-" });
+  },
+});
+
+test({
+  name:
+    "zuke <target> in a fresh clone of a Node project installs its dependencies first, and keeps stdout the build's",
+  // The stand-in Node and npm are shell scripts, which Windows cannot run by path.
+  ignore: RuntimeTasks.os() === "windows",
+  fn: async () => {
+    await withTemp(async (dir) => {
+      await nodeProject(dir);
+      await FileTasks.writeText(`${dir}/package.json`, "{}");
+      await FileTasks.writeText(`${dir}/package-lock.json`, "{}");
+      const bin = `${dir}/bin`;
+      await FileTasks.createDirectory(bin);
+      const script = (name: string, body: string) =>
+        writeScript(`${bin}/${name}`, body);
+      await script(
+        "node",
+        `[ "$1" = --version ] && { echo v${NODE_PIN.version}; exit; }\n` +
+          `echo "node $*" >> ran.txt`,
+      );
+      await script("npm", `echo "npm $*" >> ran.txt; echo "added 1 package"`);
+      const runner = buildRunnerWith({
+        ...nodeSetup(() => Promise.reject(new Error("no install")), false),
+        notice: (line) => output.error(line),
+      });
+      const zuke = () =>
+        capture(() =>
+          main(["hello"], defaultHost, undefined, undefined, undefined, runner)
+        );
+      await withEnv(
+        { PATH: bin, ZUKE_NODE_HOME: `${dir}/node-home` },
+        async () => {
+          await inDir(dir, async () => {
+            const first = await zuke();
+            assertEquals(first.code, 0, first.err.join("\n"));
+            assertEquals(first.out, []);
+            assertEquals(first.err.includes("added 1 package"), true);
+            const second = await zuke();
+            assertEquals([second.code, second.err], [0, []]);
+          });
+        },
+      );
+      assertEquals(
+        await FileTasks.readText(`${dir}/ran.txt`),
+        "npm ci --ignore-scripts\nnode build.ts hello\nnode build.ts hello\n",
       );
     }, { prefix: "zuke-global-cli-" });
   },

@@ -60,7 +60,7 @@ function Resolve-Deno {
 
 $deno = Resolve-Deno
 if (-not $deno) {
-  Write-Host "zuke: Deno not found - installing it now..."
+  [Console]::Error.WriteLine("zuke: Deno not found - installing it now...")
 
   $denoVersion = if ($env:DENO_VERSION) { $env:DENO_VERSION } else { $DefaultDenoVersion }
   if ($denoVersion -eq "latest") {
@@ -119,7 +119,7 @@ if (-not $deno) {
           throw "zuke: failed to download Deno after $maxAttempts attempts: $_"
         }
         $delay = $attempt * 3
-        Write-Host "zuke: Deno download failed (attempt $attempt/$maxAttempts); retrying in ${delay}s..."
+        [Console]::Error.WriteLine("zuke: Deno download failed (attempt $attempt/$maxAttempts); retrying in ${delay}s...")
         Start-Sleep -Seconds $delay
       }
     }

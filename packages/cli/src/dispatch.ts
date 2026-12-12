@@ -12,8 +12,10 @@
  * names from that root, stdio inherited — `node <build>` for a build on Node,
  * `deno run -A <build>` (with `--frozen` once a `deno.lock` exists) for one on
  * Deno. The runtime is found on `PATH`, or where `zuke` installs its pinned
- * release, and installed there when it is missing (`runtime_install.ts`), so
- * `zuke` needs nothing else in the project to run it.
+ * release, and installed there when it is missing (`runtime_install.ts`), and
+ * a Node project's dependencies are installed when they are missing or out of
+ * date (`node_modules.ts`). That is everything the project's launcher scripts
+ * do, so `zuke` needs none of them to run the build.
  *
  * Discovery has a trust gate, because it runs code the caller never named:
  * a `zuke.json` planted in a shared parent (`/tmp`, a shared checkout tree)
@@ -22,10 +24,12 @@
  * when its root directory is owned by another user or is world-writable (so
  * anyone could have planted the files in it). Deno then does a walk of its
  * own — it discovers `deno.json` and `package.json` in the root's ancestors,
- * and an import map planted there rewrites what `zuke.ts` imports — so the
- * gate also refuses any such ancestor config file owned by another user. The
- * error names what was refused and how to go on: fix the ownership. Where the
- * platform has no file ownership to compare (Windows), the gate is inert. A
+ * and an import map planted there rewrites what `zuke.ts` imports — and npm
+ * one of its own, to the workspace whose `package-lock.json` and `.npmrc` it
+ * installs a member from. So the gate also refuses any such ancestor file
+ * owned by another user. The error names what was refused and how to go on:
+ * fix the ownership. Where the platform has no file ownership to compare
+ * (Windows), the gate is inert. A
  * root named in {@link LAUNCHER_ROOT_ENV}, by the script that started this
  * `zuke` from inside it, is not judged: starting it there was the explicit
  * act.
@@ -64,7 +68,13 @@ import {
   spawnDeno,
   spawnFirst,
 } from "./deno_path.ts";
-import { nodeCandidates, NodeNotFoundError } from "./node_path.ts";
+import { NodeNotFoundError, resolveNode } from "./node_path.ts";
+import {
+  installDependencies,
+  neededInstall,
+  NPM_LOCK_FILE,
+} from "./node_modules.ts";
+import { holdingSignals } from "./signals.ts";
 import {
   defaultRuntimeSetup,
   provisionDeno,
@@ -225,16 +235,22 @@ export class UntrustedBuildError extends Error {
 }
 
 /**
- * The config files Deno discovers in a root's ancestors — an import map in any
- * of them rewrites what `zuke.ts` imports, so they are gated like the root.
+ * The files Deno and npm discover in a root's ancestors, gated like the root's
+ * own: an import map in one rewrites what `zuke.ts` imports, and a workspace's
+ * lockfile and npm config decide what its member installs, and from where.
  */
-const ANCESTOR_CONFIG_FILES = [...DENO_CONFIG_FILES, "package.json"];
+const ANCESTOR_CONFIG_FILES = [
+  ...DENO_CONFIG_FILES,
+  "package.json",
+  NPM_LOCK_FILE,
+  ".npmrc",
+];
 
 /**
  * The files in the root itself that decide what runs: the marker, the default
- * build file, the lockfile, and the root's own config. A build file the
- * marker names is judged on top of these. Owning the directory is not owning
- * these — a `chown` of the directory alone leaves them as they were. The
+ * build file, Deno's lockfile, and what is gated in an ancestor too. A build
+ * file the marker names is judged on top of these. Owning the directory is not
+ * owning these — a `chown` of the directory alone leaves them as they were. The
  * probe follows links, so a symlinked file is judged by the file it points at.
  */
 const ROOT_FILES = [
@@ -531,12 +547,18 @@ export function runBuild(
   // A build file on Node runs as `node <build>`: Node strips the types of a
   // TypeScript file itself, and resolves its imports from node_modules.
   if (location.engine === null && location.runtime === "node") {
-    return runner(location.root, [location.build, ...args], NODE, env);
+    return runner(
+      location.root,
+      [location.build, ...args],
+      NODE,
+      env,
+      { dependencies: asksAboutBuild(args) ? "as they are" : "current" },
+    );
   }
   return runner(location.root, buildRunArgs(location, args), undefined, env);
 }
 
-/** The program a build file on Node runs with: the `node` on `PATH`, else the pinned one `zuke` installs. */
+/** The program a build file on Node runs with: the one {@link resolveNode} finds. */
 export const NODE = "node";
 
 /** The launchers' notice for a build on Deno, verbatim. */
@@ -574,62 +596,65 @@ export function runningNotice(
   }`;
 }
 
+/** How a {@link BuildRunner} runs a build. */
+export interface BuildRunOptions {
+  /**
+   * What a build on Node needs of its dependencies: `current`, the default,
+   * installs them first when they are missing or out of date; `as they are`
+   * runs it with what is there, for a command that only asks about the build,
+   * and waits for no other install.
+   */
+  dependencies?: "current" | "as they are";
+}
+
 /**
  * Runs `program <args>` from `root` — Deno when `program` is omitted,
  * {@link NODE} for a build file on Node, else the program at that path (this
  * binary, to run its built-in engine) — and resolves to its exit code: the
  * injectable subprocess seam, so the forwarding is testable without a build.
- * `env` adds variables to the environment the child inherits.
+ * `env` adds variables to the environment the child inherits, and `options`
+ * says how the build is run.
  */
 export type BuildRunner = (
   root: string,
   args: string[],
   program?: string,
   env?: Readonly<Record<string, string>>,
+  options?: BuildRunOptions,
 ) => Promise<number>;
 
-/** The signals the forwarding parent listens for. */
-type PlannedSignal = "SIGINT" | "SIGTERM" | "SIGBREAK";
-
 /**
- * The signals the forwarding parent handles while the build runs, and how.
- *
- * A forwarding parent cannot exec into the build, so it must not die first: a Ctrl-C reaches
- * the whole foreground group, and the build's own handler cancels it
- * gracefully (a second Ctrl-C force-exits), so the parent only **ignores**
- * SIGINT — forwarding it would deliver that second signal — and stays to
- * report the build's exit code. SIGTERM is addressed to one process, so it is
- * **forwarded** to the build. Windows has no SIGTERM to listen for; its
- * Ctrl-Break is ignored like Ctrl-C.
+ * Whether the command `args` only asks what the build is: what `zuke --help`
+ * and `zuke --version` run for the build's half of their answer.
  */
-function signalPlan(
-  child: ChildProcess,
-): Array<[PlannedSignal, () => void]> {
-  const ignore = (): void => {};
-  const forward = (signal: PlannedSignal) => (): void => {
-    try {
-      child.kill(signal);
-    } catch {
-      // The build already exited; its status is what the caller awaits.
-    }
-  };
-  return RuntimeTasks.os() === "windows"
-    ? [["SIGINT", ignore], ["SIGBREAK", ignore]]
-    : [["SIGINT", ignore], ["SIGTERM", forward("SIGTERM")]];
+function asksAboutBuild(args: string[]): boolean {
+  return args.length === 1 && (args[0] === "--help" || args[0] === "--version");
+}
+
+/** Why a build may not have answered `--help` or `--version`. */
+const STALE_DEPENDENCIES_NOTICE =
+  "zuke: this build's dependencies are missing or out of date; running a " +
+  "target, or `zuke --list`, installs them.";
+
+/** The exit code of a running build, with the signals held until it exits. */
+function supervise(build: ChildProcess): Promise<number> {
+  return holdingSignals((watch) => watch(build));
 }
 
 /**
  * A {@link BuildRunner} that installs a missing Node or Deno through `setup`
  * (see `runtime_install.ts`). Deno is found by {@link spawnDeno}, which puts
- * it first on the child's `PATH`; {@link NODE} the same way, on `PATH` and
- * then where `zuke` installs the pinned Node. Stdio is inherited, because
+ * it first on the child's `PATH`; {@link NODE} by {@link resolveNode}, and it
+ * goes first there too. A build on Node then has its dependencies installed
+ * when they are missing or out of date (see `node_modules.ts`), and is not run
+ * when that fails: the exit code is npm's. Stdio is inherited, because
  * `zuke mcp` speaks JSON-RPC over the same stdin/stdout and a build may
  * prompt. For the build's lifetime the parent handles signals as
- * {@link signalPlan} says, so an interrupted build is never orphaned with its
- * exit code lost.
+ * {@link holdingSignals} says, so an interrupted build is never orphaned with
+ * its exit code lost.
  */
 export function buildRunnerWith(setup: RuntimeSetup): BuildRunner {
-  return async (root, args, program, env): Promise<number> => {
+  return async (root, args, program, env, run = {}): Promise<number> => {
     const options: DenoSpawnOptions = {
       cwd: root,
       stdin: "inherit",
@@ -637,16 +662,29 @@ export function buildRunnerWith(setup: RuntimeSetup): BuildRunner {
       stderr: "inherit",
       env: { ...env },
     };
+    if (program === NODE) {
+      const node = await resolveNode(root, provisionNode(setup));
+      const notice = (line: string) => setup.notice(line);
+      const current = run.dependencies !== "as they are";
+      if (current) {
+        const code = await installDependencies(root, { node, notice });
+        if (code !== 0) return code;
+      }
+      const code = await supervise(
+        await spawnFirst(
+          args,
+          options,
+          [node],
+          (tried) => new NodeNotFoundError(tried),
+        ),
+      );
+      if (!current && code !== 0 && await neededInstall(root) !== null) {
+        notice(STALE_DEPENDENCIES_NOTICE);
+      }
+      return code;
+    }
     const child = program === undefined
       ? await spawnDeno(args, options, denoCandidates(), provisionDeno(setup))
-      : program === NODE
-      ? await spawnFirst(
-        args,
-        options,
-        nodeCandidates(),
-        (tried) => new NodeNotFoundError(tried),
-        provisionNode("node", "node.exe", setup),
-      )
       : ProcessTasks.spawn(program, (s) => {
         s.args(...args).cwd(root).stdin("inherit").stdout("inherit")
           .stderr("inherit");
@@ -657,7 +695,7 @@ export function buildRunnerWith(setup: RuntimeSetup): BuildRunner {
         }
         return s;
       });
-    return await awaitBuild(child);
+    return await supervise(child);
   };
 }
 
@@ -665,19 +703,3 @@ export function buildRunnerWith(setup: RuntimeSetup): BuildRunner {
 export const defaultBuildRunner: BuildRunner = buildRunnerWith(
   defaultRuntimeSetup,
 );
-
-/** The build's exit code, with {@link signalPlan}'s handlers held while it runs. */
-async function awaitBuild(child: ChildProcess): Promise<number> {
-  const plan = signalPlan(child);
-  for (const [signal, handler] of plan) {
-    ProcessTasks.addSignalListener(signal, handler);
-  }
-  try {
-    const { code } = await child.status;
-    return code;
-  } finally {
-    for (const [signal, handler] of plan) {
-      ProcessTasks.removeSignalListener(signal, handler);
-    }
-  }
-}
