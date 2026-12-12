@@ -11,21 +11,27 @@
  * @module
  */
 
+import { type DenoHost, firstSet } from "./deno_path.ts";
+
+/** A runtime `zuke` installs, as its `_VERSION` and `_SHA256` variables start. */
+export type ReleasedRuntime = "NODE" | "DENO";
+
 /** One exact release: anything else could name a path outside the cache. */
 const EXACT_RELEASE = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/;
 
 /**
- * The release `named` in `<runtime>_VERSION`, without a leading `v`.
- * `pinned` is the release to suggest instead.
+ * The release of `runtime` to use, without a leading `v`: the one its
+ * `_VERSION` variable names, else the `pinned` one.
  *
  * @throws {Error} when it is not one exact release, such as `latest`, which
  * has no fixed checksum to verify a download against.
  */
 export function exactRelease(
-  runtime: "NODE" | "DENO",
-  named: string,
+  host: DenoHost,
+  runtime: ReleasedRuntime,
   pinned: string,
 ): string {
+  const named = firstSet(host, `${runtime}_VERSION`) ?? pinned;
   const version = named.replace(/^v/, "");
   if (!EXACT_RELEASE.test(version)) {
     throw new Error(

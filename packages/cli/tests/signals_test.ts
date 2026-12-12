@@ -4,12 +4,29 @@
 import { ProcessTasks, RuntimeTasks } from "@zuke/core";
 import { test } from "../../../tests/_testing.ts";
 import { assertEquals } from "../../../tests/_assert.ts";
+import { EVAL } from "../../../tests/_eval.ts";
+import { until } from "../../../tests/_until.ts";
 import { holdingSignals } from "../src/signals.ts";
-import { defaultSystem } from "../src/system.ts";
 
-/** A shell script, started by this process, so `$PPID` is this process. */
-function shell(script: string) {
-  return ProcessTasks.spawn("sh", (s) => s.args("-c", script));
+/** A child running `script`, whose `process.ppid` is this process. */
+function child(script: string) {
+  return ProcessTasks.spawn(
+    RuntimeTasks.execPath(),
+    (s) => s.args(EVAL, script),
+  );
+}
+
+/** A script that sends this process `signal`. */
+const signalParent = (signal: string) =>
+  `process.kill(process.ppid, "${signal}");`;
+
+/** A script that stays, and fails when nothing has stopped it in 10 s. */
+const STAY = "setTimeout(() => process.exit(1), 10000);";
+
+/** Send this process a SIGTERM, and return once `stopped` says it came. */
+async function terminated(stopped: () => number | null): Promise<void> {
+  await child(signalParent("SIGTERM")).status;
+  await until("the SIGTERM", () => stopped() !== null);
 }
 
 // Windows has no signal to send another process.
@@ -21,22 +38,35 @@ test({
   // this one there, in a process of its own.
   ignore: ignore || RuntimeTasks.facts().name === "deno",
   fn: async () => {
-    const code = await holdingSignals((watch) =>
-      watch(shell("kill -INT $PPID; sleep 0.3; exit 4"))
-    );
-    assertEquals(code, 4);
+    const ended = await holdingSignals(async (watch, stopped) => {
+      // Ends by itself only after its stdin closes, so once the signal came.
+      const build = ProcessTasks.spawn(
+        RuntimeTasks.execPath(),
+        (s) =>
+          s.args(
+            EVAL,
+            `process.stdin.on("end", () => process.exit(4)).resume();` +
+              signalParent("SIGINT"),
+          ).stdin("piped"),
+      );
+      const code = watch(build);
+      await until("the SIGINT", () => stopped() !== null);
+      await build.stdin.close();
+      return [await code, stopped()];
+    });
+    assertEquals(ended, [4, 130]);
   },
 });
 
-for (const signal of ["TERM", "HUP"]) {
+for (const signal of ["SIGTERM", "SIGHUP"]) {
   test({
-    name: `holdingSignals forwards SIG${signal} to the child and outlives it`,
+    name: `holdingSignals forwards ${signal} to the child and outlives it`,
     ignore,
     fn: async () => {
       const code = await holdingSignals((watch) =>
-        watch(shell(
-          `trap 'exit 9' ${signal}; kill -${signal} $PPID; ` +
-            "i=0; while [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done",
+        watch(child(
+          `process.on("${signal}", () => process.exit(9));` +
+            signalParent(signal) + STAY,
         ))
       );
       assertEquals(code, 9);
@@ -48,12 +78,12 @@ test({
   name: "a signal that arrives before the child starts is given to it",
   ignore,
   fn: async () => {
-    const code = await holdingSignals(async (watch) => {
-      await shell("kill -TERM $PPID").status;
-      await defaultSystem.sleep(50);
-      return await watch(shell("exec sleep 10"));
+    const code = await holdingSignals(async (watch, stopped) => {
+      await terminated(stopped);
+      return await watch(child(STAY));
     });
-    assertEquals(code === 0, false);
+    // Ended by the signal, not by itself.
+    assertEquals(code, 143);
   },
 });
 
@@ -63,11 +93,10 @@ test({
   fn: async () => {
     const ended = await holdingSignals(async (watch, stopped) => {
       const before = stopped();
-      await shell("kill -TERM $PPID").status;
-      await defaultSystem.sleep(50);
-      const child = shell("exit 5");
-      await child.status;
-      return [before, await watch(child), stopped()];
+      await terminated(stopped);
+      const gone = child("process.exit(5)");
+      await gone.status;
+      return [before, await watch(gone), stopped()];
     });
     // The child never saw it, so the caller is told.
     assertEquals(ended, [null, 5, 143]);

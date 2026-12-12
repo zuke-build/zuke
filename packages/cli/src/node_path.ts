@@ -24,12 +24,7 @@ import {
   FileTasks,
   ProcessTasks,
 } from "@zuke/core";
-import {
-  defaultDenoHost,
-  type DenoHost,
-  firstSet,
-  installDirFrom,
-} from "./deno_path.ts";
+import { defaultDenoHost, type DenoHost, installDirFrom } from "./deno_path.ts";
 import { exactRelease } from "./exact_release.ts";
 import { NODE_PIN } from "./node_pin.ts";
 
@@ -55,8 +50,7 @@ export function nodeHomeRoot(host: DenoHost): AbsolutePath | undefined {
  * @throws {Error} when `NODE_VERSION` is not one exact release.
  */
 export function nodeReleaseVersion(host: DenoHost): string {
-  const named = firstSet(host, "NODE_VERSION") ?? NODE_PIN.version;
-  return exactRelease("NODE", named, NODE_PIN.version);
+  return exactRelease(host, "NODE", NODE_PIN.version);
 }
 
 /** The `node` executable of `release`, a directory `zuke` installed a Node into. */

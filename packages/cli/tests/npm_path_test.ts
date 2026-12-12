@@ -14,7 +14,6 @@ import { writeScript } from "../../../tests/_script.ts";
 import { withTemp } from "../../../tests/_temp.ts";
 import type { DenoHost } from "../src/deno_path.ts";
 import { npmCandidates, runNpm } from "../src/npm_path.ts";
-import { output } from "../src/output.ts";
 
 /** A {@link DenoHost} over no environment, on Windows when `windows`. */
 function hostOf(windows: boolean): DenoHost {
@@ -37,7 +36,7 @@ test("npmCandidates tries the npm beside the build's Node, then PATH", () => {
 
 test({
   name:
-    "runNpm runs the Node's own npm with that Node first on PATH, its output on stderr as it arrives when asked",
+    "runNpm runs the Node's own npm with that Node first on PATH, its output given to a function when asked",
   ignore: RuntimeTasks.os() === "windows",
   fn: async () => {
     await withTemp(async (dir) => {
@@ -46,17 +45,22 @@ test({
         `${dir}/bin/npm`,
         `echo "added 3 packages"; echo; echo "$PATH" > path.txt; exit 3`,
       );
+      const said: string[] = [];
       const { code, out, err } = await capture(() =>
         runNpm(
           ["ci"],
           dir,
-          { node: `${dir}/bin/node`, stdout: "stderr" },
+          {
+            node: `${dir}/bin/node`,
+            stdout: (line) => void said.push(line),
+          },
           async (child) => (await child.status).code,
         )
       );
       assertEquals(code, 3);
       assertEquals(out, []);
-      assertEquals(err, ["added 3 packages"]);
+      assertEquals(err, []);
+      assertEquals(said, ["added 3 packages"]);
       const path = await FileTasks.readText(`${dir}/path.txt`);
       assertEquals(path.split(":")[0], `${dir}/bin`);
     });
@@ -76,24 +80,21 @@ test({
 sleep 0.05; done; exit 9`,
       );
       const said: string[] = [];
-      const real = output.error;
       const writes: Promise<void>[] = [];
-      output.error = (line) => {
-        said.push(line);
-        writes.push(FileTasks.writeText(`${dir}/seen`, ""));
-      };
-      try {
-        const code = await runNpm(
-          ["ci"],
-          dir,
-          { node: `${dir}/bin/node`, stdout: "stderr" },
-          async (child) => (await child.status).code,
-        );
-        assertEquals(code, 0);
-      } finally {
-        output.error = real;
-        await Promise.all(writes);
-      }
+      const code = await runNpm(
+        ["ci"],
+        dir,
+        {
+          node: `${dir}/bin/node`,
+          stdout: (line) => {
+            said.push(line);
+            writes.push(FileTasks.writeText(`${dir}/seen`, ""));
+          },
+        },
+        async (child) => (await child.status).code,
+      );
+      await Promise.all(writes);
+      assertEquals(code, 0);
       // The last line counts without a line end.
       assertEquals(said, ["one", "two"]);
     });

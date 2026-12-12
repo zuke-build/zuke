@@ -56,7 +56,7 @@ import {
   nodeReleaseVersion,
 } from "./node_path.ts";
 import { UV_PIN } from "./uv_pin.ts";
-import { exactRelease } from "./exact_release.ts";
+import { exactRelease, type ReleasedRuntime } from "./exact_release.ts";
 import { output } from "./output.ts";
 import { defaultSystem } from "./system.ts";
 
@@ -110,28 +110,27 @@ export interface RuntimeRelease {
 }
 
 /**
- * The release `runtime`'s `<RUNTIME>_VERSION` asks for, `version` already read
- * from it: the pinned checksum when that is the `pinned` release, else the one
- * `<RUNTIME>_SHA256` supplies.
+ * The release of `runtime` its `_VERSION` variable asks for, `version` already
+ * read from it: the pinned checksum when that is the `pinned` release, else the one
+ * its `_SHA256` variable supplies.
  *
  * @throws {Error} when another release comes with no checksum: nothing
  * unverified is ever installed.
  */
 function checkedRelease(
   host: DenoHost,
-  runtime: "Node" | "Deno",
+  runtime: ReleasedRuntime,
   version: string,
   pinned: RuntimeRelease,
 ): RuntimeRelease {
   if (version === pinned.version) return pinned;
-  const variable = runtime.toUpperCase();
-  const checksum = firstSet(host, `${variable}_SHA256`);
+  const checksum = firstSet(host, `${runtime}_SHA256`);
   if (checksum === undefined) {
     throw new Error(
-      `zuke: ${variable}_VERSION=${version} overrides the pinned ` +
+      `zuke: ${runtime}_VERSION=${version} overrides the pinned ` +
         `${pinned.version}, but no checksum is pinned for it. Set ` +
-        `${variable}_SHA256 to the SHA-256 of that release's download for ` +
-        `this platform, or unset ${variable}_VERSION.`,
+        `${runtime}_SHA256 to the SHA-256 of that release's download for ` +
+        `this platform, or unset ${runtime}_VERSION.`,
     );
   }
   return { version, checksum };
@@ -148,7 +147,7 @@ export function nodeRelease(
   platform: Platform,
 ): RuntimeRelease {
   const dist = pinnedFor(NODE_PLATFORMS, platform, "Node");
-  return checkedRelease(host, "Node", nodeReleaseVersion(host), {
+  return checkedRelease(host, "NODE", nodeReleaseVersion(host), {
     version: NODE_PIN.version,
     checksum: NODE_PIN.checksums[dist],
   });
@@ -167,9 +166,8 @@ export function denoRelease(
 ): RuntimeRelease {
   const target = pinnedFor(DENO_TARGETS, platform, "Deno");
   const pinned = denoReleaseTag(DENO_PIN);
-  const named = firstSet(host, "DENO_VERSION") ?? pinned;
-  const tag = `v${exactRelease("DENO", named, pinned)}`;
-  return checkedRelease(host, "Deno", tag, {
+  const tag = `v${exactRelease(host, "DENO", pinned)}`;
+  return checkedRelease(host, "DENO", tag, {
     version: pinned,
     checksum: DENO_PIN.checksums[target],
   });
@@ -301,6 +299,10 @@ export type ConsentSetup = Pick<
 /** What {@link provisionUv} needs: the prompt, and the uv installer. */
 export type UvSetup = ConsentSetup & Pick<RuntimeSetup, "installUv">;
 
+/** The download every real install uses: {@link downloadWithRetries}. */
+const download = (url: string, dest: PathLike): Promise<void> =>
+  downloadWithRetries(url, dest);
+
 /** The real {@link RuntimeSetup}: the terminal, stderr and core's installers. */
 export const defaultRuntimeSetup: RuntimeSetup = {
   // The question goes to stdout, which a redirect or a pipe makes the build's.
@@ -312,19 +314,19 @@ export const defaultRuntimeSetup: RuntimeSetup = {
   installNode: async (root, release) => {
     await installTree({
       ...nodeTreeOptions(root, hostPlatform(), release),
-      download: (url, dest) => downloadWithRetries(url, dest),
+      download,
     });
   },
   installDeno: async (binDir, release) => {
     await installRelease({
       ...denoReleaseOptions(binDir, hostPlatform(), release),
-      download: (url, dest) => downloadWithRetries(url, dest),
+      download,
     });
   },
   installUv: async (binDir) => {
     await installRelease({
       ...uvReleaseOptions(binDir, hostPlatform()),
-      download: (url, dest) => downloadWithRetries(url, dest),
+      download,
     });
   },
 };

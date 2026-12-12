@@ -20,7 +20,6 @@ import {
   pathWithDeno,
   spawnFirst,
 } from "./deno_path.ts";
-import { output } from "./output.ts";
 
 /**
  * The npm executables to try for `node`, in order: the one beside it, then
@@ -38,8 +37,11 @@ export function npmCandidates(
 export interface NpmRun {
   /** The Node whose npm runs; its directory goes first on npm's `PATH`. */
   node: string;
-  /** Where npm's stdout goes: `stderr` when stdout belongs to something else. */
-  stdout: "inherit" | "stderr";
+  /**
+   * Where npm's stdout goes: to this process's own, or, when that belongs to
+   * something else, to a function given each line as it arrives.
+   */
+  stdout: "inherit" | ((line: string) => void);
 }
 
 /**
@@ -61,7 +63,7 @@ export async function runNpm(
       cwd,
       env: pathWithDeno(node),
       stdin: "null",
-      stdout: stdout === "stderr" ? "piped" : "inherit",
+      stdout: stdout === "inherit" ? "inherit" : "piped",
       stderr: "inherit",
     },
     npmCandidates(node),
@@ -72,14 +74,20 @@ export async function runNpm(
       ),
   );
   if (stdout === "inherit") return await watch(child);
-  const [code] = await Promise.all([watch(child), report(child.stdout)]);
+  const [code] = await Promise.all([
+    watch(child),
+    report(child.stdout, stdout),
+  ]);
   return code;
 }
 
-/** Print each line of `said` on stderr as it arrives, blank ones left out. */
-async function report(said: ReadableStream<Uint8Array>): Promise<void> {
+/** Give `notice` each line of `said` as it arrives, blank ones left out. */
+async function report(
+  said: ReadableStream<Uint8Array>,
+  notice: (line: string) => void,
+): Promise<void> {
   const print = (line: string) => {
-    if (line.trim() !== "") output.error(line.trimEnd());
+    if (line.trim() !== "") notice(line.trimEnd());
   };
   const decoder = new TextDecoder();
   let rest = "";
