@@ -29332,6 +29332,12 @@ interface AiReviewWorkflowSpec
     command's secrets too, the App key `.approve(...)` needs included. A fork's
     pull request gets no push review; a maintainer's command reviews it.
 
+    It approves only when the command would admit both the pull request's
+    author and whoever pushed: the same {@link ReviewCommandSettings.role}
+    and {@link ReviewCommandSettings.users}, `"write"` without a command. For
+    anyone else, a bot included, the review still runs and reports, and the
+    approval waits for a command from someone the command admits.
+
     It also makes a command's review the newest-wins run: an admitted command
     that arrives while a review of the pull request is running or queued
     cancels that review instead of queueing a second model run behind it, and

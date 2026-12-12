@@ -240,7 +240,8 @@ To check the identity took, look at the author of the summary comment: it is
   review the command's credentials without ever running the pull request's code:
   it runs on `pull_request_target` from the base branch's checkout, reviews the
   pull request as data, and never runs for a fork's pull request. The push
-  review can then approve, so a fix round needs no command. See
+  review can then approve, so a fix round needs no command, as long as the pull
+  request's author and the pusher pass the command's role check. See
   [Approving on push](./ai-review.md#approving-on-push-a-trusted-push-review).
 - **Forks.** A fork's pull request receives no secrets from GitHub at all, and
   the pull-request job's gate skips it besides. The command job covers forks

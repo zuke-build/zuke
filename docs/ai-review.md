@@ -1046,6 +1046,12 @@ name, and runs the way the command's review runs:
 - **The command's secrets.** The job receives everything the command's review
   does, `.secrets(...)` on the command included, so `.approve(...)` approves on
   push.
+- **The command's role check, on the approval.** Before it approves, the run
+  asks the collaborators API about the pull request's author and whoever pushed,
+  and both must pass the command's `.role(...)` (`"write"` by default) or be
+  named in its `.users(...)`. Otherwise the review still runs and reports, but
+  it holds the approval and says why; a command from someone the check admits
+  can then approve. A lookup that fails holds it too.
 
 It also changes how a command shares the pull request with a review in flight:
 one review of a pull request runs at a time, and the newest wins. A push cancels
@@ -1072,9 +1078,10 @@ Three things behave differently from the `pull_request` job:
   head; its approval fails closed (the head moved, so nothing is approved), and
   `<mention> review` or the next push reviews the new head. A pull request with
   merge conflicts has no merge ref and fails the review, as on the command.
-- **Bot pull requests from this repository's branches qualify.** Check what
-  secrets GitHub gives a `pull_request_target` run for your Dependabot or other
-  bot pull requests; a run that gets the keys reviews, and may approve, them.
+- **Bot pull requests are reviewed, never approved, on push.** A bot account
+  does not pass the role check, so a maintainer's command approves its pull
+  request. Check what secrets GitHub gives a `pull_request_target` run for your
+  Dependabot or other bot pull requests; a run without the keys reviews nothing.
 
 Without `push`, or with `push: "untrusted"`, the generated workflow is the same
 as before, byte for byte. `push: "trusted"` is GitHub only; another host refuses

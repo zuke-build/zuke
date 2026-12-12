@@ -54,6 +54,14 @@ export const REVIEW_ROLE_ENV = "ZUKE_REVIEW_ROLE";
  */
 export const REVIEW_USERS_ENV = "ZUKE_REVIEW_USERS";
 
+/**
+ * The env var a trusted push review's job sets to the login of the pull
+ * request's author, beside {@link REVIEW_ACTOR_ENV}, which carries whoever
+ * pushed. Its presence is what makes a run's approval conditional on both —
+ * see {@link mayApproveOnPush}.
+ */
+export const REVIEW_AUTHOR_ENV = "ZUKE_REVIEW_AUTHOR";
+
 /** A commenter's standing, as the collaborators API reports it. */
 export interface Standing {
   /** The base permission level: `admin`, `write`, `read`, `none`. */
@@ -113,21 +121,65 @@ function admittedBases(role: CommandRole): readonly string[] {
   return ["admin"];
 }
 
+/** How a verdict names the person it is about and what they asked for. */
+interface Purpose {
+  /** Who the login belongs to. */
+  who: string;
+  /** What the role is needed for. */
+  act: string;
+}
+
+/** A comment command: the commenter, starting a review. */
+const COMMAND: Purpose = { who: "commenter", act: "starting a review" };
+
 /**
  * Whether `caller` may start a review. `lookup` asks GitHub for the
  * commenter's standing and is called only when the login is neither invalid
  * nor named outright; a lookup that throws refuses — an answer that cannot be
  * read is not a yes.
  */
-export async function mayStartReview(
+export function mayStartReview(
   caller: CommandCaller,
   lookup: (login: string) => Promise<Standing>,
+): Promise<CallerVerdict> {
+  return admit(caller, lookup, COMMAND);
+}
+
+/**
+ * Why a trusted push review must not approve, or `undefined` when it may. Such
+ * a run starts with no command, so the command's role floor and named logins
+ * are applied here to the pull request's author and to whoever pushed: both
+ * chose what the model reads. Either one refused, a bot included, leaves the
+ * approval to a command from someone the floor admits.
+ */
+export async function mayApproveOnPush(
+  author: string,
+  pusher: CommandCaller,
+  lookup: (login: string) => Promise<Standing>,
+): Promise<string | undefined> {
+  const act = "an approval on push";
+  const people = [{ who: "pull request author", actor: author }];
+  if (pusher.actor !== author) {
+    people.push({ who: "pusher", actor: pusher.actor });
+  }
+  for (const { who, actor } of people) {
+    const verdict = await admit({ ...pusher, actor }, lookup, { who, act });
+    if (!verdict.allowed) return verdict.reason;
+  }
+  return undefined;
+}
+
+/** The check behind both: whether the floor or the named logins admit `caller`. */
+async function admit(
+  caller: CommandCaller,
+  lookup: (login: string) => Promise<Standing>,
+  { who, act }: Purpose,
 ): Promise<CallerVerdict> {
   const { actor, role, users } = caller;
   if (!GITHUB_LOGIN.test(actor)) {
     return {
       allowed: false,
-      reason: "the commenter's login is not a GitHub login",
+      reason: `the ${who}'s login is not a GitHub login`,
     };
   }
   if (role === undefined) {
@@ -168,7 +220,7 @@ export async function mayStartReview(
   }
   return {
     allowed: false,
-    reason: `${actor} has the ${standing.roleName} role; starting a review ` +
+    reason: `${actor} has the ${standing.roleName} role; ${act} ` +
       `needs ${role} or above`,
   };
 }

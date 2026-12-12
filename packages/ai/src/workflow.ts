@@ -54,6 +54,7 @@ import { GITHUB_LOGIN } from "@zuke/gh";
 import {
   type CommandRole,
   REVIEW_ACTOR_ENV,
+  REVIEW_AUTHOR_ENV,
   REVIEW_ROLE_ENV,
   REVIEW_USERS_ENV,
 } from "./callers.ts";
@@ -104,6 +105,23 @@ const PUSH_JOB = { id: "review", name: "AI review" };
 
 /** The name of the step that runs the review, in every job and on every host. */
 const REVIEW_STEP_NAME = "AI review with Zuke";
+
+/**
+ * The step that runs the review: the one shape every job on every host uses,
+ * with the `env` it hands the build and the `when` it runs under, if any.
+ */
+function reviewStep(
+  target: string,
+  env?: Record<string, string>,
+  when?: string,
+): NonNullable<CiJob["steps"]>[number] {
+  return {
+    name: REVIEW_STEP_NAME,
+    ...(when !== undefined ? { if: when } : {}),
+    run: `./zuke ${target}`,
+    ...(env !== undefined ? { env } : {}),
+  };
+}
 
 /**
  * The push job's gate: the event that started the run, and the head
@@ -527,6 +545,12 @@ export interface AiReviewWorkflowSpec {
    * {@link fetchBase} and {@link baseBranch} do not apply to it. It holds the
    * command's secrets too, the App key `.approve(...)` needs included. A fork's
    * pull request gets no push review; a maintainer's command reviews it.
+   *
+   * It approves only when the command would admit both the pull request's
+   * author and whoever pushed: the same {@link ReviewCommandSettings.role}
+   * and {@link ReviewCommandSettings.users}, `"write"` without a command. For
+   * anyone else, a bot included, the review still runs and reports, and the
+   * approval waits for a command from someone the command admits.
    *
    * It also makes a command's review the newest-wins run: an admitted command
    * that arrives while a review of the pull request is running or queued
@@ -992,20 +1016,6 @@ class AiReviewWorkflow extends CiFile {
     };
   }
 
-  /** The step that reviews on command, with the reviewers' secrets. */
-  static #commandReviewStep(
-    target: string,
-    env: Record<string, string>,
-    when?: string,
-  ): NonNullable<CiJob["steps"]>[number] {
-    return {
-      name: REVIEW_STEP_NAME,
-      ...(when !== undefined ? { if: when } : {}),
-      run: `./zuke ${target}`,
-      env,
-    };
-  }
-
   /**
    * The command flow when it cannot re-run the pull request's own review: one
    * job that checks the commenter, then reviews. Nothing in it re-runs a
@@ -1023,7 +1033,7 @@ class AiReviewWorkflow extends CiFile {
       gate: AiReviewWorkflow.#commandGate(texts),
       steps: [
         AiReviewWorkflow.#preflightStep(target, caller, false),
-        AiReviewWorkflow.#commandReviewStep(
+        reviewStep(
           target,
           env,
           CALLER_ADMITTED,
@@ -1084,7 +1094,7 @@ class AiReviewWorkflow extends CiFile {
         needs: [PREFLIGHT_JOB_ID],
         gate:
           `${needs}.${ALLOWED_OUTPUT} == 'true' && ${needs}.${RERUN_OUTPUT} != 'true'`,
-        steps: [AiReviewWorkflow.#commandReviewStep(target, env)],
+        steps: [reviewStep(target, env)],
         comments,
         group: COMMAND_GROUP,
       }),
@@ -1121,7 +1131,7 @@ class AiReviewWorkflow extends CiFile {
         ...COMMAND_JOB,
         needs: [PREFLIGHT_JOB_ID],
         gate: `needs.${PREFLIGHT_JOB_ID}.outputs.${ALLOWED_OUTPUT} == 'true'`,
-        steps: [AiReviewWorkflow.#commandReviewStep(target, env)],
+        steps: [reviewStep(target, env)],
         comments,
         group: NEWEST_COMMAND_GROUP,
       }),
@@ -1157,11 +1167,10 @@ class AiReviewWorkflow extends CiFile {
             run: `git fetch --no-tags --depth=1 origin ${baseBranch}`,
           }]
           : []),
-        {
-          name: REVIEW_STEP_NAME,
-          run: `./zuke ${target}`,
-          env: fetchBase ? { ...env, ZUKE_REVIEW_BASE: "FETCH_HEAD" } : env,
-        },
+        reviewStep(
+          target,
+          fetchBase ? { ...env, ZUKE_REVIEW_BASE: "FETCH_HEAD" } : env,
+        ),
       ],
       comments,
       group: PUSH_GROUP,
@@ -1172,11 +1181,14 @@ class AiReviewWorkflow extends CiFile {
    * The job a push starts with `push: "trusted"`: a `pull_request_target` job
    * that runs the base branch's checkout and reviews the pull request as
    * data through `ZUKE_REVIEW_PR`, with `env` — the command's secrets
-   * included, so it can approve.
+   * included, so it can approve. `admitted` is who the command admits: the
+   * reviewers hold the approval unless it admits the pull request's author and
+   * whoever pushed (`mayApproveOnPush` in `callers.ts`).
    */
   #trustedPushJob(
     target: string,
     env: Record<string, string>,
+    admitted: Record<string, string>,
     comments: boolean,
   ): CiJob {
     // No base fetch and no `ZUKE_REVIEW_BASE`, as for the command: the
@@ -1187,14 +1199,15 @@ class AiReviewWorkflow extends CiFile {
     return this.#githubJob({
       ...PUSH_JOB,
       gate: pushGate("pull_request_target"),
-      steps: [{
-        name: REVIEW_STEP_NAME,
-        run: `./zuke ${target}`,
-        env: {
+      steps: [
+        reviewStep(target, {
           ...env,
           [REVIEW_PR_ENV]: "${{ github.event.pull_request.number }}",
-        },
-      }],
+          [REVIEW_AUTHOR_ENV]: "${{ github.event.pull_request.user.login }}",
+          [REVIEW_ACTOR_ENV]: "${{ github.event.sender.login }}",
+          ...admitted,
+        }),
+      ],
       comments,
       group: PUSH_GROUP,
     });
@@ -1221,9 +1234,22 @@ class AiReviewWorkflow extends CiFile {
     for (const name of command?.secrets ?? []) {
       commandSecrets[name] = githubRef(name);
     }
+    // Who the command admits, by role or by name: this file's own constants.
+    // Without a command neither is set, and the build applies the default role.
+    const admitted: Record<string, string> = command === undefined ? {} : {
+      [REVIEW_ROLE_ENV]: command.role,
+      ...(command.users.length > 0
+        ? { [REVIEW_USERS_ENV]: command.users.join(",") }
+        : {}),
+    };
     const jobs = [
       trusted
-        ? this.#trustedPushJob(target, commandSecrets, reviewers.commentEnabled)
+        ? this.#trustedPushJob(
+          target,
+          commandSecrets,
+          admitted,
+          reviewers.commentEnabled,
+        )
         : this.#untrustedPushJob(target, env, reviewers.commentEnabled),
     ];
     if (command !== undefined) {
@@ -1237,10 +1263,7 @@ class AiReviewWorkflow extends CiFile {
         [REVIEW_PR_ENV]: "${{ github.event.issue.number }}",
         [REVIEW_COMMENT_ENV]: "${{ github.event.comment.id }}",
         [REVIEW_ACTOR_ENV]: "${{ github.event.comment.user.login }}",
-        [REVIEW_ROLE_ENV]: command.role,
-        ...(command.users.length > 0
-          ? { [REVIEW_USERS_ENV]: command.users.join(",") }
-          : {}),
+        ...admitted,
       };
       const commandEnv: Record<string, string> = {
         ...commandSecrets,
@@ -1304,7 +1327,7 @@ class AiReviewWorkflow extends CiFile {
         runsOn: REVIEW_IMAGE,
         timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
         steps: [
-          { name: REVIEW_STEP_NAME, run: `./zuke ${target}` },
+          reviewStep(target),
         ],
       }],
     };
@@ -1327,7 +1350,7 @@ class AiReviewWorkflow extends CiFile {
         runsOn: REVIEW_IMAGE,
         timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
         steps: [
-          { name: REVIEW_STEP_NAME, run: `./zuke ${target}` },
+          reviewStep(target),
         ],
       }],
     };
@@ -1354,7 +1377,7 @@ class AiReviewWorkflow extends CiFile {
         runsOn: "ubuntu-latest",
         timeoutMinutes: this.#spec.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES,
         steps: [
-          { name: REVIEW_STEP_NAME, run: `./zuke ${target}`, env },
+          reviewStep(target, env),
         ],
       }],
     };

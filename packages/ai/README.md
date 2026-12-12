@@ -135,9 +135,10 @@ provider host itself.
 It runs on `pull_request_target` for same-repository pull requests only, checks
 out the base branch, never the pull request's head, reviews the pull request as
 data through `ZUKE_REVIEW_PR`, and holds the command's secrets. A fork's pull
-request is never reviewed on push. A command's review then cancels a review of
-the same pull request that is running or queued, so one model run per pull
-request is in flight at a time. See
+request is never reviewed on push. It approves only when the pull request's
+author and the pusher pass the command's role check; a bot never does. A
+command's review then cancels a review of the same pull request that is running
+or queued, so one model run per pull request is in flight at a time. See
 [Approving on push](https://github.com/zuke-build/zuke/blob/master/docs/ai-review.md#approving-on-push-a-trusted-push-review).
 
 ## From another SDK: `AiTasks`
@@ -1222,6 +1223,12 @@ interface AiReviewWorkflowSpec
     {@link fetchBase} and {@link baseBranch} do not apply to it. It holds the
     command's secrets too, the App key `.approve(...)` needs included. A fork's
     pull request gets no push review; a maintainer's command reviews it.
+
+    It approves only when the command would admit both the pull request's
+    author and whoever pushed: the same {@link ReviewCommandSettings.role}
+    and {@link ReviewCommandSettings.users}, `"write"` without a command. For
+    anyone else, a bot included, the review still runs and reports, and the
+    approval waits for a command from someone the command admits.
 
     It also makes a command's review the newest-wins run: an admitted command
     that arrives while a review of the pull request is running or queued

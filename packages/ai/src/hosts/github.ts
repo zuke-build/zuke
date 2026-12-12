@@ -13,7 +13,10 @@ import { type GhReactionContent, GhTasks } from "@zuke/gh";
 import {
   type CallerVerdict,
   commandCaller,
+  mayApproveOnPush,
   mayStartReview,
+  REVIEW_AUTHOR_ENV,
+  type Standing,
 } from "../callers.ts";
 import { parsePullNumber, REVIEW_PR_ENV } from "../diff.ts";
 import { dig } from "../json.ts";
@@ -111,14 +114,37 @@ export function authorizeGithubCommand(
   const id = env(REVIEW_COMMENT_ENV);
   if (id === undefined || id === "") return undefined;
   const caller = commandCaller(env);
-  const repo = env("GITHUB_REPOSITORY") ?? "";
   return (token, doFetch) =>
-    mayStartReview(
-      caller,
-      (login) =>
-        GhTasks.collaboratorPermission((s) =>
-          s.repo(repo).token(token).fetch(doFetch).login(login)
-        ),
+    mayStartReview(caller, collaboratorLookup(env, token, doFetch));
+}
+
+/**
+ * Why this run must not approve the pull request, for a trusted push review —
+ * see {@link mayApproveOnPush}; `undefined` on any other run, decided from the
+ * environment alone.
+ */
+export function githubPushApprovalHold(
+  env: EnvReader,
+):
+  | ((token: string, doFetch: typeof fetch) => Promise<string | undefined>)
+  | undefined {
+  const author = env(REVIEW_AUTHOR_ENV);
+  if (author === undefined) return undefined;
+  const pusher = commandCaller(env);
+  return (token, doFetch) =>
+    mayApproveOnPush(author, pusher, collaboratorLookup(env, token, doFetch));
+}
+
+/** Asks the collaborators API, with `token`, what a login may do here. */
+function collaboratorLookup(
+  env: EnvReader,
+  token: string,
+  doFetch: typeof fetch,
+): (login: string) => Promise<Standing> {
+  const repo = env("GITHUB_REPOSITORY") ?? "";
+  return (login) =>
+    GhTasks.collaboratorPermission((s) =>
+      s.repo(repo).token(token).fetch(doFetch).login(login)
     );
 }
 
@@ -349,6 +375,7 @@ export const githubHost: ReviewHost = {
   },
   acknowledgeCommand: acknowledgeGithubCommand,
   authorizeCommand: authorizeGithubCommand,
+  pushApprovalHold: githubPushApprovalHold,
   rerunCommand: rerunGithubReview,
   reactions(token, env) {
     const context = resolveGithubContext(token, env);

@@ -1217,7 +1217,28 @@ test("a trusted push review checks out the base and reads the pull request as da
   );
   assertStringIncludes(review, "run: ./zuke review\n");
   assertEquals(review.includes("ZUKE_REVIEW_COMMENT"), false);
-  assertEquals(review.includes("ZUKE_REVIEW_ACTOR"), false);
+});
+
+test("a trusted push review hands the build its author, its pusher and the command's floor", () => {
+  const review = jobTexts(trustedBuild({
+    command: (c) =>
+      c.text("@acme-bot review").role("maintain").users("alice", "bob"),
+  })).get("review") ?? "";
+  for (const line of [
+    'ZUKE_REVIEW_AUTHOR: "${{ github.event.pull_request.user.login }}"',
+    'ZUKE_REVIEW_ACTOR: "${{ github.event.sender.login }}"',
+    "ZUKE_REVIEW_ROLE: maintain",
+  ]) {
+    assertStringIncludes(review, line);
+  }
+  assertStringIncludes(review, "alice,bob");
+  // Without a command there is no floor to pass on; the build's default holds.
+  const alone = jobTexts(trustedBuild({}, false)).get("review") ?? "";
+  assertStringIncludes(alone, "ZUKE_REVIEW_AUTHOR:");
+  assertEquals(alone.includes("ZUKE_REVIEW_ROLE"), false);
+  // The untrusted job cannot approve, so it carries none of this.
+  const untrusted = trustedBuild({ push: "untrusted" }, false);
+  assertEquals(untrusted.includes("ZUKE_REVIEW_AUTHOR"), false);
 });
 
 test("a trusted push review holds the command's secrets, so it can approve", () => {
