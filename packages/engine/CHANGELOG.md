@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.0](https://github.com/zuke-build/zuke/compare/engine-v1.11.1...engine-v1.12.0) (2026-12-12)
+
+
+### Features
+
+* **ai:** let a trusted push review approve, one review per PR at a time ([#1319](https://github.com/zuke-build/zuke/issues/1319)) ([7aa891b](https://github.com/zuke-build/zuke/commit/7aa891b0d42fb2c031bb1490ce554eff1dd6f063))
+
 ## [1.11.1](https://github.com/zuke-build/zuke/compare/engine-v1.11.0...engine-v1.11.1) (2026-12-09)
 
 
