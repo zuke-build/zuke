@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.18.1](https://github.com/zuke-build/zuke/compare/cli-v2.18.0...cli-v2.18.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **cli:** do before a Node build what the launchers do ([#1322](https://github.com/zuke-build/zuke/issues/1322)) ([1981136](https://github.com/zuke-build/zuke/commit/1981136fca3edab57053f9cacb93f5deaf7de630))
+
 ## [2.18.0](https://github.com/zuke-build/zuke/compare/cli-v2.17.1...cli-v2.18.0) (2026-12-12)
 
 
