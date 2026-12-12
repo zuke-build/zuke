@@ -119,6 +119,7 @@ export type {
   BuildLocation,
   BuildProbe,
   BuildRunner,
+  BuildRunOptions,
   Ownership,
 } from "./src/dispatch.ts";
 export { FORWARDED_ENV } from "./src/dispatch.ts";

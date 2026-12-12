@@ -27047,6 +27047,15 @@ interface BuildProbe
   readText(path: string): Promise<string>
     The text of a file.
 
+interface BuildRunOptions
+  How a {@link BuildRunner} runs a build.
+
+  dependencies?: "current" | "as they are"
+    What a build on Node needs of its dependencies: `current`, the default,
+    installs them first when they are missing or out of date; `as they are`
+    runs it with what is there, for a command that only asks about the build,
+    and waits for no other install.
+
 interface EmbeddedEngine
   The engine a compiled `zuke` carries, as its entry point describes it.
 
@@ -27279,14 +27288,13 @@ interface WorkerTasksApi
 type BinaryTarget = "aarch64-apple-darwin" | "x86_64-apple-darwin" | "aarch64-unknown-linux-gnu" | "x86_64-unknown-linux-gnu" | "x86_64-pc-windows-msvc"
   A platform a `zuke` release ships a binary for, as its archive names it.
 
-type BuildRunner = (root: string, args: string[], program?: string, env?: Readonly<Record<string, string>>, asking?: boolean) => Promise<number>
+type BuildRunner = (root: string, args: string[], program?: string, env?: Readonly<Record<string, string>>, options?: BuildRunOptions) => Promise<number>
   Runs `program <args>` from `root` — Deno when `program` is omitted,
   {@link NODE} for a build file on Node, else the program at that path (this
   binary, to run its built-in engine) — and resolves to its exit code: the
   injectable subprocess seam, so the forwarding is testable without a build.
-  `env` adds variables to the environment the child inherits. `asking` says the
-  command is only a question about the build, so a build on Node has nothing
-  installed for it and waits for no other install.
+  `env` adds variables to the environment the child inherits, and `options`
+  says how the build is run.
 
 type DocRunner = (denoArgs: string[]) => Promise<number>
   Runs `deno doc <args>` — the injectable subprocess seam for

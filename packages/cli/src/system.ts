@@ -21,6 +21,8 @@ import { FileTasks } from "@zuke/core";
 export interface System {
   /** When `path` was last written, in milliseconds; `null` when nothing is there. */
   modified(path: string): Promise<number | null>;
+  /** The user owning `path`; `null` where the platform reports none. */
+  owner(path: string): Promise<number | null>;
   /** This process's id. */
   pid(): number;
   /** Whether a process with this id is running, whoever owns it. */
@@ -44,6 +46,7 @@ export const defaultSystem: System = {
       throw error;
     }
   },
+  owner: async (path) => (await FileTasks.stat(path)).uid,
   pid: () => process.pid,
   alive(pid: number): boolean {
     try {

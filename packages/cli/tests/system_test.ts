@@ -22,6 +22,16 @@ test("modified is when a file was last written, and null when it is not there", 
   });
 });
 
+test("owner is the user a path belongs to", async () => {
+  await withTemp(async (dir) => {
+    await FileTasks.writeText(`${dir}/mine`, "");
+    assertEquals(
+      await defaultSystem.owner(`${dir}/mine`),
+      (await FileTasks.stat(`${dir}/mine`)).uid,
+    );
+  });
+});
+
 test("alive tells a running process from one that has exited", async () => {
   assertEquals(defaultSystem.alive(defaultSystem.pid()), true);
   const child = ProcessTasks.spawn(

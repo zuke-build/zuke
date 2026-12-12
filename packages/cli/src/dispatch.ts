@@ -547,7 +547,7 @@ export function runBuild(
       [location.build, ...args],
       NODE,
       env,
-      asksAboutBuild(args),
+      { dependencies: asksAboutBuild(args) ? "as they are" : "current" },
     );
   }
   return runner(location.root, buildRunArgs(location, args), undefined, env);
@@ -591,21 +591,31 @@ export function runningNotice(
   }`;
 }
 
+/** How a {@link BuildRunner} runs a build. */
+export interface BuildRunOptions {
+  /**
+   * What a build on Node needs of its dependencies: `current`, the default,
+   * installs them first when they are missing or out of date; `as they are`
+   * runs it with what is there, for a command that only asks about the build,
+   * and waits for no other install.
+   */
+  dependencies?: "current" | "as they are";
+}
+
 /**
  * Runs `program <args>` from `root` — Deno when `program` is omitted,
  * {@link NODE} for a build file on Node, else the program at that path (this
  * binary, to run its built-in engine) — and resolves to its exit code: the
  * injectable subprocess seam, so the forwarding is testable without a build.
- * `env` adds variables to the environment the child inherits. `asking` says the
- * command is only a question about the build, so a build on Node has nothing
- * installed for it and waits for no other install.
+ * `env` adds variables to the environment the child inherits, and `options`
+ * says how the build is run.
  */
 export type BuildRunner = (
   root: string,
   args: string[],
   program?: string,
   env?: Readonly<Record<string, string>>,
-  asking?: boolean,
+  options?: BuildRunOptions,
 ) => Promise<number>;
 
 /**
@@ -639,7 +649,7 @@ function supervise(build: ChildProcess): Promise<number> {
  * its exit code lost.
  */
 export function buildRunnerWith(setup: RuntimeSetup): BuildRunner {
-  return async (root, args, program, env, asking = false): Promise<number> => {
+  return async (root, args, program, env, run = {}): Promise<number> => {
     const options: DenoSpawnOptions = {
       cwd: root,
       stdin: "inherit",
@@ -650,7 +660,8 @@ export function buildRunnerWith(setup: RuntimeSetup): BuildRunner {
     if (program === NODE) {
       const node = await resolveNode(root, provisionNode(setup));
       const notice = (line: string) => setup.notice(line);
-      if (!asking) {
+      const current = run.dependencies !== "as they are";
+      if (current) {
         const code = await installDependencies(root, { node, notice });
         if (code !== 0) return code;
       }
@@ -662,7 +673,7 @@ export function buildRunnerWith(setup: RuntimeSetup): BuildRunner {
           (tried) => new NodeNotFoundError(tried),
         ),
       );
-      if (asking && code !== 0 && await neededInstall(root) !== null) {
+      if (!current && code !== 0 && await neededInstall(root) !== null) {
         notice(STALE_DEPENDENCIES_NOTICE);
       }
       return code;
