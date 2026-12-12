@@ -27120,7 +27120,12 @@ interface ProjectHost
     Run `deno <denoArgs>` in `cwd`, returning its exit code.
   npm(npmArgs: string[], cwd: string): Promise<number>
     Run `npm <npmArgs>` in `cwd`, a Node project's root, returning its exit
-    code.
+    code. It changes `node_modules`, so it waits for another install there.
+  npmLockOnly?(npmArgs: string[], cwd: string): Promise<number>
+    Run `npm <npmArgs>` as {@link ProjectHost.npm} does, for arguments that
+    write the lockfile alone. It touches no `node_modules`, so it waits for no
+    install: `zuke relock` has emptied the lockfile by the time it runs this,
+    and must not leave it so. A host without it runs {@link ProjectHost.npm}.
   denoVersion(): string
     The version of the Deno that runs the command.
 
@@ -27274,12 +27279,14 @@ interface WorkerTasksApi
 type BinaryTarget = "aarch64-apple-darwin" | "x86_64-apple-darwin" | "aarch64-unknown-linux-gnu" | "x86_64-unknown-linux-gnu" | "x86_64-pc-windows-msvc"
   A platform a `zuke` release ships a binary for, as its archive names it.
 
-type BuildRunner = (root: string, args: string[], program?: string, env?: Readonly<Record<string, string>>) => Promise<number>
+type BuildRunner = (root: string, args: string[], program?: string, env?: Readonly<Record<string, string>>, asking?: boolean) => Promise<number>
   Runs `program <args>` from `root` — Deno when `program` is omitted,
   {@link NODE} for a build file on Node, else the program at that path (this
   binary, to run its built-in engine) — and resolves to its exit code: the
   injectable subprocess seam, so the forwarding is testable without a build.
-  `env` adds variables to the environment the child inherits.
+  `env` adds variables to the environment the child inherits. `asking` says the
+  command is only a question about the build, so a build on Node has nothing
+  installed for it and waits for no other install.
 
 type DocRunner = (denoArgs: string[]) => Promise<number>
   Runs `deno doc <args>` — the injectable subprocess seam for

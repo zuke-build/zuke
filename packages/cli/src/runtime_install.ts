@@ -56,6 +56,7 @@ import {
   nodeReleaseVersion,
 } from "./node_path.ts";
 import { UV_PIN } from "./uv_pin.ts";
+import { exactRelease } from "./exact_release.ts";
 import { output } from "./output.ts";
 import { defaultSystem } from "./system.ts";
 
@@ -153,9 +154,6 @@ export function nodeRelease(
   });
 }
 
-/** A Deno release tag, as GitHub spells it. */
-const DENO_TAG = /^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/;
-
 /**
  * The Deno release to install on `platform`, its version a release tag: the
  * pinned one, or the one `DENO_VERSION` and `DENO_SHA256` name.
@@ -170,14 +168,7 @@ export function denoRelease(
   const target = pinnedFor(DENO_TARGETS, platform, "Deno");
   const pinned = denoReleaseTag(DENO_PIN);
   const named = firstSet(host, "DENO_VERSION") ?? pinned;
-  const tag = named.startsWith("v") ? named : `v${named}`;
-  if (!DENO_TAG.test(tag)) {
-    throw new Error(
-      `zuke: DENO_VERSION=${named} is not one exact release (e.g. ` +
-        `${pinned}), so there is no checksum to verify it against. Name one, ` +
-        `with DENO_SHA256, or unset it to use the pinned ${pinned}.`,
-    );
-  }
+  const tag = `v${exactRelease("DENO", named, pinned)}`;
   return checkedRelease(host, "Deno", tag, {
     version: pinned,
     checksum: DENO_PIN.checksums[target],

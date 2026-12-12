@@ -542,7 +542,13 @@ export function runBuild(
   // A build file on Node runs as `node <build>`: Node strips the types of a
   // TypeScript file itself, and resolves its imports from node_modules.
   if (location.engine === null && location.runtime === "node") {
-    return runner(location.root, [location.build, ...args], NODE, env);
+    return runner(
+      location.root,
+      [location.build, ...args],
+      NODE,
+      env,
+      asksAboutBuild(args),
+    );
   }
   return runner(location.root, buildRunArgs(location, args), undefined, env);
 }
@@ -590,22 +596,24 @@ export function runningNotice(
  * {@link NODE} for a build file on Node, else the program at that path (this
  * binary, to run its built-in engine) — and resolves to its exit code: the
  * injectable subprocess seam, so the forwarding is testable without a build.
- * `env` adds variables to the environment the child inherits.
+ * `env` adds variables to the environment the child inherits. `asking` says the
+ * command is only a question about the build, so a build on Node has nothing
+ * installed for it and waits for no other install.
  */
 export type BuildRunner = (
   root: string,
   args: string[],
   program?: string,
   env?: Readonly<Record<string, string>>,
+  asking?: boolean,
 ) => Promise<number>;
 
 /**
- * Whether `args`, a Node build's, only ask what the build is: what `zuke
- * --help` and `zuke --version` run for the build's half of their answer. They
- * are questions, so they install nothing and wait for no other install.
+ * Whether the command `args` only asks what the build is: what `zuke --help`
+ * and `zuke --version` run for the build's half of their answer.
  */
 function asksAboutBuild(args: string[]): boolean {
-  return args.length === 2 && (args[1] === "--help" || args[1] === "--version");
+  return args.length === 1 && (args[0] === "--help" || args[0] === "--version");
 }
 
 /** Why a build may not have answered `--help` or `--version`. */
@@ -631,7 +639,7 @@ function supervise(build: ChildProcess): Promise<number> {
  * its exit code lost.
  */
 export function buildRunnerWith(setup: RuntimeSetup): BuildRunner {
-  return async (root, args, program, env): Promise<number> => {
+  return async (root, args, program, env, asking = false): Promise<number> => {
     const options: DenoSpawnOptions = {
       cwd: root,
       stdin: "inherit",
@@ -642,8 +650,7 @@ export function buildRunnerWith(setup: RuntimeSetup): BuildRunner {
     if (program === NODE) {
       const node = await resolveNode(root, provisionNode(setup));
       const notice = (line: string) => setup.notice(line);
-      const asked = asksAboutBuild(args);
-      if (!asked) {
+      if (!asking) {
         const code = await installDependencies(root, { node, notice });
         if (code !== 0) return code;
       }
@@ -655,7 +662,7 @@ export function buildRunnerWith(setup: RuntimeSetup): BuildRunner {
           (tried) => new NodeNotFoundError(tried),
         ),
       );
-      if (asked && code !== 0 && await neededInstall(root) !== null) {
+      if (asking && code !== 0 && await neededInstall(root) !== null) {
         notice(STALE_DEPENDENCIES_NOTICE);
       }
       return code;

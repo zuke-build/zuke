@@ -1,6 +1,7 @@
 // Copyright (c) 2026 the Zuke contributors
 // SPDX-License-Identifier: MIT
 
+import { FileTasks, RuntimeTasks } from "@zuke/core";
 import { test } from "../../../tests/_testing.ts";
 import {
   assertEquals,
@@ -8,10 +9,14 @@ import {
   assertStringIncludes,
   assertThrows,
 } from "../../../tests/_assert.ts";
+import { withEnv } from "../../../tests/_env.ts";
+import { withTemp } from "../../../tests/_temp.ts";
 import { stripAnsi } from "@zuke/core/render";
 import type { BuildProbe } from "../src/dispatch.ts";
+import { NODE_PIN } from "../src/node_pin.ts";
 import { PLAIN_PAINT } from "../src/paint.ts";
 import {
+  defaultProjectHost,
   installArgs,
   parseInstallFlags,
   type ProjectHost,
@@ -90,6 +95,12 @@ class FakeProjectHost implements ProjectHost {
     this.npmRuns.push({ args, cwd });
     this.npmSaw.push(new Map(this.files));
     return this.#ran();
+  }
+  /** Whether npm was asked to write the lockfile alone, for each run. */
+  readonly npmLockRuns: string[][] = [];
+  npmLockOnly(args: string[], cwd: string): Promise<number> {
+    this.npmLockRuns.push(args);
+    return this.npm(args, cwd);
   }
   #ran(): Promise<number> {
     if (this.throws !== undefined) return Promise.reject(this.throws);
@@ -786,6 +797,54 @@ test("zuke cache runs npm ci over a Node project's lock, or npm install without 
   assertEquals(host.runs, []);
 });
 
+test({
+  name: "the real host writes a lockfile alone while another install runs",
+  ignore: RuntimeTasks.os() === "windows",
+  fn: async () => {
+    await withTemp(async (dir) => {
+      const program = (name: string, body: string) =>
+        FileTasks.writeText(
+          `${dir}/${name}`,
+          `#!/bin/sh\n${body}\n`,
+          (s) => s.mode(0o755),
+        );
+      await program("node", `echo v${NODE_PIN.version}`);
+      await program("npm", `echo "$*" > ran.txt; exit 4`);
+      await FileTasks.createDirectory(`${dir}/.zuke`);
+      await FileTasks.writeText(`${dir}/.zuke/install.lock`, "1\n");
+      await withEnv({ PATH: `${dir}:/usr/bin:/bin` }, async () => {
+        assertEquals(
+          await defaultProjectHost.npmLockOnly?.(["install", "x"], dir),
+          4,
+        );
+      });
+      assertEquals(await FileTasks.readText(`${dir}/ran.txt`), "install x\n");
+    });
+  },
+});
+
+test("zuke relock runs a host's npm when it has no npmLockOnly", async () => {
+  const lock = `${ROOT}/package-lock.json`;
+  const fake = new FakeProjectHost();
+  fake.files.set(lock, "old");
+  fake.writes = { [lock]: "new" };
+  const host: ProjectHost = {
+    entry: (path) => fake.entry(path),
+    readText: (path) => fake.readText(path),
+    writeText: (path, text) => fake.writeText(path, text),
+    remove: (path) => fake.remove(path),
+    deno: (args, cwd) => fake.deno(args, cwd),
+    npm: (args, cwd) => fake.npm(args, cwd),
+    denoVersion: () => fake.denoVersion(),
+  };
+  const { code } = await collect((log) =>
+    runRelock([], log, host, PLAIN_PAINT, ROOT, nodeProbe)
+  );
+  assertEquals(code, 0);
+  assertEquals(fake.npmRuns.length, 1);
+  assertEquals(fake.files.get(lock), "new");
+});
+
 test("zuke relock regenerates a Node project's package-lock.json behind a backup", async () => {
   const lock = `${ROOT}/package-lock.json`;
   const backup = `${lock}.relock-backup`;
@@ -801,6 +860,8 @@ test("zuke relock regenerates a Node project's package-lock.json behind a backup
     "--package-lock-only",
     "--ignore-scripts",
   ]);
+  // Not a run that waits for another install, with the lock emptied.
+  assertEquals(host.npmLockRuns.length, 1);
   assertEquals(host.files.get(lock), "new");
   assertEquals(host.files.has(backup), false);
   // npm found the lock emptied in place, not removed, so a link stays one;

@@ -886,7 +886,7 @@ test({
       const projectHost = {
         ...defaultProjectHost,
         // npm writes its lock through the path, as the real one does.
-        npm: async (_args: string[], cwd: string) => {
+        npmLockOnly: async (_args: string[], cwd: string) => {
           if (exit === 0) {
             await FileTasks.writeText(`${cwd}/package-lock.json`, "fresh\n");
           }

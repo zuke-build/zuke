@@ -38,8 +38,8 @@ export function npmCandidates(
 export interface NpmRun {
   /** The Node whose npm runs; its directory goes first on npm's `PATH`. */
   node: string;
-  /** Put npm's output on stderr, because stdout belongs to something else. */
-  quiet: boolean;
+  /** Where npm's stdout goes: `stderr` when stdout belongs to something else. */
+  stdout: "inherit" | "stderr";
 }
 
 /**
@@ -52,7 +52,7 @@ export interface NpmRun {
 export async function runNpm(
   args: string[],
   cwd: string,
-  { node, quiet }: NpmRun,
+  { node, stdout }: NpmRun,
   watch: (child: ChildProcess) => Promise<number>,
 ): Promise<number> {
   const child = await spawnFirst(
@@ -61,7 +61,7 @@ export async function runNpm(
       cwd,
       env: pathWithDeno(node),
       stdin: "null",
-      stdout: quiet ? "piped" : "inherit",
+      stdout: stdout === "stderr" ? "piped" : "inherit",
       stderr: "inherit",
     },
     npmCandidates(node),
@@ -71,14 +71,22 @@ export async function runNpm(
           `${tried.join(", ")}. Install npm, or a Node that comes with it.`,
       ),
   );
-  if (!quiet) return await watch(child);
-  // Read while npm runs: a full pipe would stop it.
-  const [code, said] = await Promise.all([
-    watch(child),
-    new Response(child.stdout).text(),
-  ]);
-  for (const line of said.split("\n")) {
-    if (line.trim() !== "") output.error(line.trimEnd());
-  }
+  if (stdout === "inherit") return await watch(child);
+  const [code] = await Promise.all([watch(child), report(child.stdout)]);
   return code;
+}
+
+/** Print each line of `said` on stderr as it arrives, blank ones left out. */
+async function report(said: ReadableStream<Uint8Array>): Promise<void> {
+  const print = (line: string) => {
+    if (line.trim() !== "") output.error(line.trimEnd());
+  };
+  const decoder = new TextDecoder();
+  let rest = "";
+  for await (const chunk of said) {
+    const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+    rest = lines.pop() ?? "";
+    lines.forEach(print);
+  }
+  print(rest + decoder.decode());
 }

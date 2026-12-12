@@ -975,7 +975,17 @@ test({
           for (const flag of ["--help", "--version"]) {
             const setup = fakeSetup();
             assertEquals(
-              await buildRunnerWith(setup)(dir, [BUILD_FILE, flag], NODE),
+              await runBuild(
+                buildRunnerWith(setup),
+                {
+                  root: dir,
+                  build: BUILD_FILE,
+                  runtime: "node",
+                  frozen: false,
+                  engine: null,
+                },
+                [flag],
+              ),
               3,
             );
             // The stand-in fails, as a build with nothing installed does.

@@ -30,6 +30,7 @@ import {
   firstSet,
   installDirFrom,
 } from "./deno_path.ts";
+import { exactRelease } from "./exact_release.ts";
 import { NODE_PIN } from "./node_pin.ts";
 
 /** The oldest major version of a `node` on `PATH` that runs a build. */
@@ -47,9 +48,6 @@ export function nodeHomeRoot(host: DenoHost): AbsolutePath | undefined {
   return installDirFrom(host, "ZUKE_NODE_HOME", ".zuke", "node");
 }
 
-/** One exact release: anything else could name a path outside the cache. */
-const EXACT_RELEASE = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/;
-
 /**
  * The Node release `zuke` keeps and installs, without its `v`: the one
  * `NODE_VERSION` names, else the pinned one.
@@ -57,17 +55,8 @@ const EXACT_RELEASE = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/;
  * @throws {Error} when `NODE_VERSION` is not one exact release.
  */
 export function nodeReleaseVersion(host: DenoHost): string {
-  const named = firstSet(host, "NODE_VERSION");
-  if (named === undefined) return NODE_PIN.version;
-  const version = named.replace(/^v/, "");
-  if (!EXACT_RELEASE.test(version)) {
-    throw new Error(
-      `zuke: NODE_VERSION=${named} is not one exact release (e.g. ` +
-        `${NODE_PIN.version}). Name one, with NODE_SHA256, or unset it to use ` +
-        `the pinned ${NODE_PIN.version}.`,
-    );
-  }
-  return version;
+  const named = firstSet(host, "NODE_VERSION") ?? NODE_PIN.version;
+  return exactRelease("NODE", named, NODE_PIN.version);
 }
 
 /** The `node` executable of `release`, a directory `zuke` installed a Node into. */
