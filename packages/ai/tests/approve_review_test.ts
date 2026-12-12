@@ -366,12 +366,12 @@ test("a push review approves when the command would admit its author and everyon
   assertEquals(named.events, ["APPROVE"]);
   assertEquals(named.asked, []);
   // Without a command's floor the default is push access.
-  const floorless = await review(9122, merged, (r) => r, {
+  const unset = await review(9122, merged, (r) => r, {
     env: opened("dev"),
     pushers: ["dev"],
     roles: { dev: "write" },
   });
-  assertEquals(floorless.events, ["APPROVE"]);
+  assertEquals(unset.events, ["APPROVE"]);
 });
 
 test("a push review holds its approval when the author or any pusher is below the floor, and says who", async () => {

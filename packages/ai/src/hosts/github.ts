@@ -13,6 +13,7 @@ import { type GhReactionContent, GhTasks } from "@zuke/gh";
 import {
   type CallerVerdict,
   commandCaller,
+  commandFloor,
   mayApproveOnPush,
   mayStartReview,
   REVIEW_AUTHOR_ENV,
@@ -41,6 +42,7 @@ import {
   type HostComment,
   paginateLinked,
   probeString,
+  type PushApprovalHold,
   readEnv,
   type ReviewHost,
 } from "./types.ts";
@@ -126,20 +128,14 @@ export function authorizeGithubCommand(
  */
 export function githubPushApprovalHold(
   env: EnvReader,
-):
-  | ((
-    token: string,
-    head: string,
-    doFetch: typeof fetch,
-  ) => Promise<string | undefined>)
-  | undefined {
+): PushApprovalHold | undefined {
   const author = env(REVIEW_AUTHOR_ENV);
   if (author === undefined) return undefined;
   return (token, head, doFetch) =>
     mayApproveOnPush(
       author,
       () => branchPushers(env, token, head, doFetch),
-      commandCaller(env),
+      commandFloor(env),
       collaboratorLookup(env, token, doFetch),
     );
 }

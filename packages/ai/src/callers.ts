@@ -83,24 +83,35 @@ export interface CallerVerdict {
   reason: string;
 }
 
-/** The command job's description of its caller, as the env carries it. */
-export interface CommandCaller {
-  /** The commenter's login, as the event reports it. */
-  actor: string;
+/** Who a command admits: by role, or by name. */
+export interface CommandFloor {
   /** The least role that may start a run, or `undefined` when unreadable. */
   role: CommandRole | undefined;
   /** Logins admitted whatever their role. */
   users: readonly string[];
 }
 
-/**
- * The caller the env describes. A role the env names that is not one reads
- * as `undefined`, which {@link mayStartReview} refuses; an absent role is the
- * default, `write`.
- */
+/** The command job's description of its caller, as the env carries it. */
+export interface CommandCaller extends CommandFloor {
+  /** The commenter's login, as the event reports it. */
+  actor: string;
+}
+
+/** The caller the env describes, held to its {@link commandFloor}. */
 export function commandCaller(
   env: (name: string) => string | undefined,
 ): CommandCaller {
+  return { actor: env(REVIEW_ACTOR_ENV) ?? "", ...commandFloor(env) };
+}
+
+/**
+ * Who the env says the command admits. A role the env names that is not one
+ * reads as `undefined`, which {@link mayStartReview} refuses; an absent role
+ * is the default, `write`.
+ */
+export function commandFloor(
+  env: (name: string) => string | undefined,
+): CommandFloor {
   const declared = env(REVIEW_ROLE_ENV);
   const role = declared === undefined || declared === ""
     ? "write"
@@ -109,7 +120,7 @@ export function commandCaller(
     .split(",")
     .map((login) => login.trim())
     .filter((login) => login !== "");
-  return { actor: env(REVIEW_ACTOR_ENV) ?? "", role, users };
+  return { role, users };
 }
 
 /**
@@ -162,7 +173,7 @@ export function mayStartReview(
 export async function mayApproveOnPush(
   author: string,
   pushers: () => Promise<readonly string[]>,
-  floor: CommandCaller,
+  floor: CommandFloor,
   lookup: (login: string) => Promise<Standing>,
 ): Promise<string | undefined> {
   const refusal = async (who: string, actor: string) => {
@@ -187,7 +198,7 @@ export async function mayApproveOnPush(
   return undefined;
 }
 
-/** The check behind both: whether the floor or the named logins admit `caller`. */
+/** The check behind both: whether the floor admits `caller`. */
 async function admit(
   caller: CommandCaller,
   lookup: (login: string) => Promise<Standing>,

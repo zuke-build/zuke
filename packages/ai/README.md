@@ -1226,8 +1226,9 @@ interface AiReviewWorkflowSpec
     pull request gets no push review; a maintainer's command reviews it.
 
     It approves only when the command would admit both the pull request's
-    author and everyone who pushed to its branch: the same {@link ReviewCommandSettings.role}
-    and {@link ReviewCommandSettings.users}, `"write"` without a command. For
+    author and everyone who pushed to its branch: the same
+    {@link ReviewCommandSettings.role} and
+    {@link ReviewCommandSettings.users}, `"write"` without a command. For
     anyone else, a bot included, the review still runs and reports, and the
     approval waits for a command from someone the command admits.
 
