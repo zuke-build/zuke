@@ -76,6 +76,7 @@ import {
   parseCommentMarker,
   type PullReviews,
   type ReplySignal,
+  type ReviewHost,
 } from "./hosts/types.ts";
 import type { RetryInfo, RetryOptions } from "./retry.ts";
 import type { Budget } from "./budget.ts";
@@ -120,6 +121,7 @@ import {
   ApprovalSettings,
   clearStale,
   decide,
+  type PullDecision,
   type ReviewFacts,
   settle,
   type StaleScope,
@@ -1043,14 +1045,7 @@ export class Reviewer implements Validation {
     const host = detectReviewHost(this.#env);
     const authorize = host?.authorizeCommand?.(this.#env);
     if (host === undefined || authorize === undefined) return false;
-    let token = this.#env(host.defaultTokenEnv) ?? "";
-    if (token === "") {
-      try {
-        token = await this.#resolveCommentToken(host);
-      } catch {
-        token = "";
-      }
-    }
+    const token = await this.#lookupToken(host);
     const key = this.#commandKey(context);
     let verdict = CALLER_VERDICTS.get(key);
     if (verdict === undefined) {
@@ -1066,6 +1061,38 @@ export class Reviewer implements Validation {
     throw new AiReviewError(
       `${this.name} of "${context.target}" was not started: ${reason}`,
     );
+  }
+
+  /**
+   * The token that asks the host what a login may do: the job's own, else the
+   * comment token, else `""`, which the lookup refuses on.
+   */
+  async #lookupToken(host: ReviewHost): Promise<string> {
+    const token = this.#env(host.defaultTokenEnv) ?? "";
+    if (token !== "") return token;
+    try {
+      return await this.#resolveCommentToken(host);
+    } catch {
+      return "";
+    }
+  }
+
+  /**
+   * `decision`, held when it would approve and the host says this run must
+   * not: a push-started review whose author, or anyone who pushed the branch,
+   * the command's access control does not admit. Any other decision asks nothing.
+   */
+  async #heldOnPush(
+    decision: PullDecision,
+    doFetch: typeof fetch,
+  ): Promise<PullDecision> {
+    if (decision.kind !== "approve") return decision;
+    const host = detectReviewHost(this.#env);
+    const hold = host?.pushApprovalHold?.(this.#env);
+    if (host === undefined || hold === undefined) return decision;
+    const token = await this.#lookupToken(host);
+    const reason = await hold(token, decision.head, doFetch);
+    return reason === undefined ? decision : { kind: "held", reason };
   }
 
   /**
@@ -1705,7 +1732,10 @@ export class Reviewer implements Validation {
       // last still clears before it decides — once per scope either way.
       await clearStale(scope, reviews, doFetch);
       const problem = await settle(
-        decide(facts, await reviews.head(doFetch)),
+        await this.#heldOnPush(
+          decide(facts, await reviews.head(doFetch)),
+          doFetch,
+        ),
         settings.requestChanges_(),
         names,
         reviews,

@@ -212,6 +212,11 @@ function triggers(t: Fields): CiTriggers {
     ...opt("pushPaths", pathFilter(t, "pushPaths")),
     ...opt("pullRequestPaths", pathFilter(t, "pullRequestPaths")),
     ...opt("pullRequestTypes", t.stringsIfSet("pullRequestTypes")),
+    ...opt("pullRequestTarget", t.stringsIfSet("pullRequestTarget")),
+    ...opt(
+      "pullRequestTargetTypes",
+      t.stringsIfSet("pullRequestTargetTypes"),
+    ),
     ...opt("manual", t.booleanIfSet("manual")),
     ...opt("issueComment", t.stringsIfSet("issueComment")),
     ...opt("branchProtectionRule", t.booleanIfSet("branchProtectionRule")),

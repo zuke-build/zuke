@@ -54,6 +54,19 @@ export const REVIEW_ROLE_ENV = "ZUKE_REVIEW_ROLE";
  */
 export const REVIEW_USERS_ENV = "ZUKE_REVIEW_USERS";
 
+/**
+ * The env var a trusted push review's job sets to the login of the pull
+ * request's author. Its presence is what makes a run's approval conditional on
+ * the people behind the pull request — see {@link mayApproveOnPush}.
+ */
+export const REVIEW_AUTHOR_ENV = "ZUKE_REVIEW_AUTHOR";
+
+/**
+ * The env var a trusted push review's job sets to the pull request's head
+ * branch, whose pushers {@link mayApproveOnPush} checks too.
+ */
+export const REVIEW_BRANCH_ENV = "ZUKE_REVIEW_BRANCH";
+
 /** A commenter's standing, as the collaborators API reports it. */
 export interface Standing {
   /** The base permission level: `admin`, `write`, `read`, `none`. */
@@ -70,24 +83,35 @@ export interface CallerVerdict {
   reason: string;
 }
 
-/** The command job's description of its caller, as the env carries it. */
-export interface CommandCaller {
-  /** The commenter's login, as the event reports it. */
-  actor: string;
+/** Who a command admits: by role, or by name. */
+export interface CommandFloor {
   /** The least role that may start a run, or `undefined` when unreadable. */
   role: CommandRole | undefined;
   /** Logins admitted whatever their role. */
   users: readonly string[];
 }
 
-/**
- * The caller the env describes. A role the env names that is not one reads
- * as `undefined`, which {@link mayStartReview} refuses; an absent role is the
- * default, `write`.
- */
+/** The command job's description of its caller, as the env carries it. */
+export interface CommandCaller extends CommandFloor {
+  /** The commenter's login, as the event reports it. */
+  actor: string;
+}
+
+/** The caller the env describes, held to its {@link commandFloor}. */
 export function commandCaller(
   env: (name: string) => string | undefined,
 ): CommandCaller {
+  return { actor: env(REVIEW_ACTOR_ENV) ?? "", ...commandFloor(env) };
+}
+
+/**
+ * Who the env says the command admits. A role the env names that is not one
+ * reads as `undefined`, which {@link mayStartReview} refuses; an absent role
+ * is the default, `write`.
+ */
+export function commandFloor(
+  env: (name: string) => string | undefined,
+): CommandFloor {
   const declared = env(REVIEW_ROLE_ENV);
   const role = declared === undefined || declared === ""
     ? "write"
@@ -96,7 +120,7 @@ export function commandCaller(
     .split(",")
     .map((login) => login.trim())
     .filter((login) => login !== "");
-  return { actor: env(REVIEW_ACTOR_ENV) ?? "", role, users };
+  return { role, users };
 }
 
 /**
@@ -113,21 +137,78 @@ function admittedBases(role: CommandRole): readonly string[] {
   return ["admin"];
 }
 
+/** How a verdict names the person it is about and what they asked for. */
+interface Purpose {
+  /** Who the login belongs to. */
+  who: string;
+  /** What the role is needed for. */
+  act: string;
+}
+
+/** A comment command: the commenter, starting a review. */
+const COMMAND: Purpose = { who: "commenter", act: "starting a review" };
+
 /**
  * Whether `caller` may start a review. `lookup` asks GitHub for the
  * commenter's standing and is called only when the login is neither invalid
  * nor named outright; a lookup that throws refuses — an answer that cannot be
  * read is not a yes.
  */
-export async function mayStartReview(
+export function mayStartReview(
   caller: CommandCaller,
   lookup: (login: string) => Promise<Standing>,
+): Promise<CallerVerdict> {
+  return admit(caller, lookup, COMMAND);
+}
+
+/**
+ * Why a trusted push review must not approve, or `undefined` when it may. Such
+ * a run starts with no command, so the command's role floor and named logins,
+ * `floor`, are applied here to the pull request's author and to everyone who
+ * pushed to its branch: they chose what the model reads. The event's sender is
+ * not asked, since reopening a pull request or marking it ready names someone
+ * who pushed nothing. Anyone refused, a bot included, or a listing that throws
+ * leaves the approval to a command from someone the floor admits.
+ */
+export async function mayApproveOnPush(
+  author: string,
+  pushers: () => Promise<readonly string[]>,
+  floor: CommandFloor,
+  lookup: (login: string) => Promise<Standing>,
+): Promise<string | undefined> {
+  const refusal = async (who: string, actor: string) => {
+    const act = "an approval on push";
+    const verdict = await admit({ ...floor, actor }, lookup, { who, act });
+    return verdict.allowed ? undefined : verdict.reason;
+  };
+  const refused = await refusal("pull request author", author);
+  if (refused !== undefined) return refused;
+  let logins: readonly string[];
+  try {
+    logins = await pushers();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return `could not read who pushed the branch (${message})`;
+  }
+  for (const login of new Set(logins)) {
+    if (login === author) continue;
+    const reason = await refusal("pusher", login);
+    if (reason !== undefined) return reason;
+  }
+  return undefined;
+}
+
+/** The check behind both: whether the floor admits `caller`. */
+async function admit(
+  caller: CommandCaller,
+  lookup: (login: string) => Promise<Standing>,
+  { who, act }: Purpose,
 ): Promise<CallerVerdict> {
   const { actor, role, users } = caller;
   if (!GITHUB_LOGIN.test(actor)) {
     return {
       allowed: false,
-      reason: "the commenter's login is not a GitHub login",
+      reason: `the ${who}'s login is not a GitHub login`,
     };
   }
   if (role === undefined) {
@@ -168,7 +249,7 @@ export async function mayStartReview(
   }
   return {
     allowed: false,
-    reason: `${actor} has the ${standing.roleName} role; starting a review ` +
+    reason: `${actor} has the ${standing.roleName} role; ${act} ` +
       `needs ${role} or above`,
   };
 }

@@ -21,6 +21,8 @@ const PIPELINE = {
     pushPaths: { paths: ["src/**"] },
     pullRequestPaths: { pathsIgnore: ["docs/**"] },
     pullRequestTypes: ["opened", "edited"],
+    pullRequestTarget: ["main"],
+    pullRequestTargetTypes: ["opened", "synchronize"],
     manual: true,
     issueComment: ["created"],
     branchProtectionRule: true,

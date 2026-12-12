@@ -1005,6 +1005,91 @@ it re-runs the pull request's own review instead, the re-run step reacts 👍 on
 GitHub accepted the re-run, and the re-run's reviewers then post the progress
 reactions as they do for a push.
 
+### Approving on push: a trusted push review
+
+By default only a command's review can approve: the `pull_request` job runs the
+pull request's own build, so it must never hold a key that can approve, and the
+App key `.approve(...)` posts with goes on the command alone. Each fix round
+then costs two model runs, the push review and the command review that approves.
+`push: "trusted"` makes the push review the one that approves:
+
+```ts
+reviewWorkflow = aiReviewWorkflow({
+  reviewers: [this.security],
+  push: "trusted",
+  command: (c) => c.secrets(this.appId, this.appKey),
+});
+```
+
+The `review` job then listens on `pull_request_target` (`opened`, `synchronize`,
+`reopened`, `ready_for_review`) instead of `pull_request`, keeps its id and
+name, and runs the way the command's review runs:
+
+- **Base-branch code only.** The prelude checks out what the event names, which
+  for `pull_request_target` is the pull request's base branch, never its head;
+  the generated workflow sets no `ref`, and the `zuke-build/zuke` action refuses
+  one on this event. `./zuke review` runs that build, its launcher and its
+  dependencies. The pull request's `build.ts`, suppressions and criteria never
+  load.
+- **The pull request is data.** The job sets `ZUKE_REVIEW_PR` to the event's
+  pull request number, and the reviewers fetch `refs/pull/<n>/merge` and diff
+  it, as [the command flow](#on-demand-a-comment-command) does. Nothing from the
+  pull request is executed; its diff and threads are untrusted text the
+  reviewers read and fence. `fetchBase` and `baseBranch` do not apply.
+- **Never on a fork.** The job's gate requires the head to be a branch of this
+  repository (`github.event.pull_request.head.repo.full_name ==
+  github.repository`), so a fork's pull request, which `pull_request_target`
+  would otherwise hand the secrets, gets no push review; a maintainer's command
+  still reviews it as data. Anyone who can push a branch here could already run
+  code with the repository's secrets from a workflow on that branch, so the job
+  adds no reader of a repository secret.
+- **The command's secrets.** The job receives everything the command's review
+  does, `.secrets(...)` on the command included, so `.approve(...)` approves on
+  push.
+- **The command's role check, on the approval.** Before it approves, the run
+  applies the command's `.role(...)` (`"write"` by default) and `.users(...)` to
+  the pull request's author and to everyone who pushed to its branch, read from
+  the repository's activity log. Reopening a pull request or marking it ready
+  therefore never clears someone else's push. If anyone is refused, the review
+  still runs and reports, but it holds the approval and says why; a command from
+  someone the check admits can then approve. A lookup that fails, or a log that
+  does not show the head's push, holds it too.
+
+It also changes how a command shares the pull request with a review in flight:
+one review of a pull request runs at a time, and the newest wins. A push cancels
+a running or queued review, as before. An admitted command now cancels one too,
+instead of queueing a second model run behind it: the run that finishes is the
+one that read the latest threads and `accept` commands. The commenter is checked
+first in `commandPreflight`, which holds only `GITHUB_TOKEN`, re-runs nothing
+and enters no concurrency group, so a stranger's refused command cannot cancel a
+review; `commandReview` runs only when it admitted the commenter. A cancelled
+run stops where it is, as a superseded push review always has, so a review
+cancelled while posting may leave part of its output behind for the run that
+replaced it to read.
+
+Three things behave differently from the `pull_request` job:
+
+- **The check is not the gate.** A command's review cancels a running push
+  review, and its own run is an `issue_comment` run that GitHub does not show as
+  a check on the pull request's head, so the `AI review` check can end
+  cancelled. With a trusted push review, make the App's approval the required
+  gate, not the `AI review` check.
+- **The merge ref may lag a push.** GitHub computes `refs/pull/<n>/merge`
+  asynchronously, and `pull_request_target` does not wait for it as
+  `pull_request` does. A run that fetches the previous head's merge reviews that
+  head; its approval fails closed (the head moved, so nothing is approved), and
+  `<mention> review` or the next push reviews the new head. A pull request with
+  merge conflicts has no merge ref and fails the review, as on the command.
+- **Bot pull requests are reviewed, never approved, on push.** A bot account
+  does not pass the role check, as author or as pusher, so a maintainer's
+  command approves such a pull request. Check what secrets GitHub gives a
+  `pull_request_target` run for your Dependabot or other bot pull requests; a
+  run without the keys reviews nothing.
+
+Without `push`, or with `push: "untrusted"`, the generated workflow is the same
+as before, byte for byte. `push: "trusted"` is GitHub only; another host refuses
+it.
+
 ### Who the reviews post as
 
 Three setups, from none to an App of your own. Pick by what you need: the first

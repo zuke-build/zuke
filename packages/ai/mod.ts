@@ -72,6 +72,7 @@ export {
   aiReviewWorkflow,
   type AiReviewWorkflowSpec,
   ReviewCommandSettings,
+  type ReviewPushMode,
   type ReviewSecret,
 } from "./src/workflow.ts";
 export type { CommandRole } from "./src/callers.ts";

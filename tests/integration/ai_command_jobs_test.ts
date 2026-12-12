@@ -48,8 +48,9 @@ async function inTempDir(fn: (dir: string) => Promise<void>): Promise<void> {
 /**
  * A build whose command adds the App's credentials; `shared` puts them on the
  * pull-request job too, which is what lets the command re-run that job.
+ * `trusted` makes the push-started review the trusted one.
  */
-function reviewBuild(shared: boolean) {
+function reviewBuild(shared: boolean, trusted = false) {
   return class ReviewBuild extends Build {
     key = parameter("Key").secret().env("OPENAI_API_KEY");
     security = securityReviewer((r) =>
@@ -60,6 +61,7 @@ function reviewBuild(shared: boolean) {
       reviewers: [this.security],
       secrets: shared ? ["APP_ID", "APP_KEY"] : [],
       command: (c) => c.text("@zuke-build review").secrets("APP_ID", "APP_KEY"),
+      ...(trusted ? { push: "trusted" as const } : {}),
     });
   };
 }
@@ -68,8 +70,9 @@ function reviewBuild(shared: boolean) {
 async function generated(
   dir: string,
   shared: boolean,
+  trusted = false,
 ): Promise<Map<string, Record<string, unknown>>> {
-  const { code } = await runCli(reviewBuild(shared), ["generate-ci"]);
+  const { code } = await runCli(reviewBuild(shared, trusted), ["generate-ci"]);
   assertEquals(code, 0);
   return jobsOf(readWorkflow(`${dir}/.github/workflows/ai-review.yml`));
 }
@@ -199,5 +202,98 @@ test("a command that cannot re-run keeps one job, with no actions: write", async
     assertEquals(check.run, "./zuke review --preflight");
     assertEquals(secretsOf({ env: check.env }), ["GITHUB_TOKEN"]);
     assertEquals(review.if, "steps.callers.outcome == 'success'");
+  });
+});
+
+test("a trusted push review runs the base's build on pull_request_target with the command's secrets", async () => {
+  await inTempDir(async (dir) => {
+    const jobs = await generated(dir, false, true);
+    const workflow = readWorkflow(`${dir}/.github/workflows/ai-review.yml`);
+    const on = isRecord(workflow.on) ? workflow.on : {};
+    assertEquals(Object.keys(on), ["pull_request_target", "issue_comment"]);
+    assertEquals(on.pull_request_target, {
+      types: ["opened", "synchronize", "reopened", "ready_for_review"],
+    });
+    assertEquals(
+      [...jobs.keys()],
+      ["review", "commandPreflight", "commandReview"],
+    );
+    const review = jobs.get("review") ?? {};
+    assertEquals(
+      review.if,
+      "${{ github.event_name == 'pull_request_target' && " +
+        "github.event.pull_request.head.repo.full_name == github.repository }}",
+    );
+    // The same secrets as the command's review, so `.approve()` applies.
+    assertEquals(secretsOf(review), secretsOf(jobs.get("commandReview") ?? {}));
+    assertEquals(secretsOf(review), [
+      "APP_ID",
+      "APP_KEY",
+      "GITHUB_TOKEN",
+      "OPENAI_API_KEY",
+    ]);
+    // The prelude checks out what the event names, the base; the one run
+    // reads the pull request as data, by number.
+    const [prelude, run] = stepsOf(review);
+    const inputs = isRecord(prelude.with) ? prelude.with : {};
+    assertEquals("ref" in inputs, false);
+    assertEquals(run.run, "./zuke review");
+    const env = isRecord(run.env) ? run.env : {};
+    assertEquals(
+      env.ZUKE_REVIEW_PR,
+      "${{ github.event.pull_request.number }}",
+    );
+    assertEquals("ZUKE_REVIEW_BASE" in env, false);
+    // Nothing holds `actions: write`.
+    for (const job of jobs.values()) {
+      const permissions = isRecord(job.permissions) ? job.permissions : {};
+      assertEquals("actions" in permissions, false);
+    }
+
+    const check = await runCli(reviewBuild(false, true), [
+      "generate-ci",
+      "--check",
+    ]);
+    assertEquals(check.code, 0);
+  });
+});
+
+test("with a trusted push, one review per pull request runs at a time and the newest wins", async () => {
+  await inTempDir(async (dir) => {
+    const jobs = await generated(dir, false, true);
+    const review = jobs.get("review") ?? {};
+    const command = jobs.get("commandReview") ?? {};
+    const preflight = jobs.get("commandPreflight") ?? {};
+    // A push and a command for pull request 7 land in the same group,
+    // whichever field of their event carries the number.
+    const groupOf = (job: Record<string, unknown>, field: string): string => {
+      const concurrency = isRecord(job.concurrency) ? job.concurrency : {};
+      return String(concurrency.group)
+        .replace("${{ github.workflow }}", "AI Review")
+        .replace(`\${{ ${field} }}`, "7");
+    };
+    assertEquals(
+      groupOf(review, "github.event.pull_request.number"),
+      "ai-review-AI Review-7",
+    );
+    assertEquals(
+      groupOf(command, "github.event.issue.number"),
+      "ai-review-AI Review-7",
+    );
+    // Both reviews cancel what is in flight, so a command arriving while a
+    // review runs or waits replaces it rather than becoming a second run,
+    // and a push still supersedes either.
+    for (const job of [review, command]) {
+      assertEquals(
+        isRecord(job.concurrency) ? job.concurrency["cancel-in-progress"] : 0,
+        true,
+      );
+    }
+    // The commenter check is in no group, so a refused command cancels
+    // nothing; only an admitted one reaches the review job.
+    assertEquals("concurrency" in preflight, false);
+    assertEquals(secretsOf(preflight), ["GITHUB_TOKEN"]);
+    assertEquals(reviewRuns(jobs, "success", undefined), true);
+    assertEquals(reviewRuns(jobs, "failure", undefined), false);
   });
 });

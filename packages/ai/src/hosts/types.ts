@@ -189,6 +189,17 @@ export interface ThreadResolution {
 export type ListComments = (doFetch: typeof fetch) => Promise<HostComment[]>;
 
 /**
+ * Answers why the commit `head` must not be approved, or `undefined` to let
+ * the approval go. Takes a token that can read the repository's collaborators
+ * and activity, and never throws: what it cannot read holds the approval.
+ */
+export type PushApprovalHold = (
+  token: string,
+  head: string,
+  doFetch: typeof fetch,
+) => Promise<string | undefined>;
+
+/**
  * A pull-request commenting integration for one CI host. Each implementation
  * (`hosts/github.ts`, `hosts/gitlab.ts`, …) resolves its context from the
  * ambient environment and returns a closure that posts (and updates) one
@@ -254,6 +265,14 @@ export interface ReviewHost {
   ):
     | ((token: string, doFetch: typeof fetch) => Promise<CallerVerdict>)
     | undefined;
+  /**
+   * Why this run must not approve the pull request: a review a push started
+   * applies the command's access control to the pull request's author and to
+   * everyone who pushed its branch before it approves. `undefined` means the
+   * run is not such a review, decided from the environment alone. Optional,
+   * and present only on hosts with a trusted push review (GitHub).
+   */
+  pushApprovalHold?(env: EnvReader): PushApprovalHold | undefined;
   /**
    * Re-run the pull request's own review for a comment-started run, so its
    * verdict lands on the check the pull request shows: `undefined` when the
