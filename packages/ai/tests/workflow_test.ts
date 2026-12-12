@@ -1204,7 +1204,12 @@ test("a trusted push review checks out the base and reads the pull request as da
   assertStringIncludes(review, "uses: zuke-build/zuke@");
   assertEquals(review.includes("ref:"), false);
   assertEquals(yaml.includes("head.sha"), false);
-  assertEquals(yaml.includes("head.ref"), false);
+  // The head branch's name is data for the approval's role check: one env
+  // line, never a ref to check out or part of a command.
+  assertEquals(
+    yaml.split("\n").filter((l) => l.includes("head.ref")).map((l) => l.trim()),
+    ['ZUKE_REVIEW_BRANCH: "${{ github.event.pull_request.head.ref }}"'],
+  );
   assertEquals(yaml.includes("github.head_ref"), false);
   // The review fetches the pull request's merge itself: no base fetch, no
   // base hint, just the number from the event.
