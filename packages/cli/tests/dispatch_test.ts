@@ -37,6 +37,7 @@ import {
   RuntimeTasks,
 } from "@zuke/core";
 import type { RuntimeSetup } from "../src/runtime_install.ts";
+import { writeScript } from "../../../tests/_script.ts";
 import { withTemp } from "../../../tests/_temp.ts";
 import { withEnv } from "../../../tests/_env.ts";
 
@@ -798,10 +799,9 @@ test({
   ignore: RuntimeTasks.os() === "windows",
   fn: async () => {
     await withTemp(async (dir) => {
-      await FileTasks.writeText(
+      await writeScript(
         `${dir}/engine`,
-        `#!/bin/sh\npwd > probe.txt\nprintf '%s\\n' "$@" >> probe.txt\nexit 5\n`,
-        (s) => s.mode(0o755),
+        `pwd > probe.txt\nprintf '%s\\n' "$@" >> probe.txt\nexit 5`,
       );
       const code = await defaultBuildRunner(
         dir,
@@ -861,10 +861,9 @@ function fakeSetup(
 async function installStandIn(root: AbsolutePath): Promise<void> {
   const bin = root(`v${NODE_PIN.version}`, "bin");
   await FileTasks.createDirectory(bin.path);
-  await FileTasks.writeText(
+  await writeScript(
     bin("node").path,
-    `#!/bin/sh\nprintf '%s\\n' "$@" > probe.txt\nexit 3\n`,
-    (s) => s.mode(0o755),
+    `printf '%s\\n' "$@" > probe.txt\nexit 3`,
   );
 }
 
@@ -928,11 +927,7 @@ test({
       await installStandIn(home);
       const npm = home(`v${NODE_PIN.version}`, "bin", "npm").path;
       const writeNpm = (code: number) =>
-        FileTasks.writeText(
-          npm,
-          `#!/bin/sh\necho "$@" >> npm.txt\nexit ${code}\n`,
-          (s) => s.mode(0o755),
-        );
+        writeScript(npm, `echo "$@" >> npm.txt\nexit ${code}`);
       await FileTasks.writeText(`${dir}/package.json`, "{}");
       await FileTasks.writeText(`${dir}/package-lock.json`, "{}");
       const setup = fakeSetup();

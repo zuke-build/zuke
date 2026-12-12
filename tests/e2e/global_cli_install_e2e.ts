@@ -17,17 +17,13 @@ import {
 } from "@zuke/core";
 import { test } from "../_testing.ts";
 import { assertEquals, assertStringIncludes } from "../_assert.ts";
+import { writeScript } from "../_script.ts";
 import { withTemp } from "../_temp.ts";
 import { nodeLauncherBash } from "../../packages/cli/src/node_launcher.ts";
 import { NODE_PIN } from "../../packages/cli/src/node_pin.ts";
 
 const CLI = new URL("../../packages/cli/mod.ts", import.meta.url).pathname;
 const ignore = RuntimeTasks.os() === "windows";
-
-/** Writes an executable shell script. */
-async function script(path: string, body: string): Promise<void> {
-  await FileTasks.writeText(path, `#!/bin/sh\n${body}\n`, (s) => s.mode(0o755));
-}
 
 /**
  * A fresh clone of a Node project in `dir`, whose npm says so on stdout, logs
@@ -41,12 +37,12 @@ async function project(dir: string, npm: string) {
   const log = `${root}/log`;
   await FileTasks.createDirectory(bin);
   await FileTasks.createDirectory(cwd);
-  await script(
+  await writeScript(
     `${bin}/node`,
     `[ "$1" = --version ] && { echo v${NODE_PIN.version}; exit 0; }\n` +
       `echo "node $*" >> "${log}"; echo '{"targets":[]}'`,
   );
-  await script(
+  await writeScript(
     `${bin}/npm`,
     `echo "npm $*" >> "${log}"; echo "added 1 package"\n${npm}`,
   );

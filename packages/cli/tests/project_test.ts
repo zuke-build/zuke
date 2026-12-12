@@ -10,6 +10,7 @@ import {
   assertThrows,
 } from "../../../tests/_assert.ts";
 import { withEnv } from "../../../tests/_env.ts";
+import { writeScript } from "../../../tests/_script.ts";
 import { withTemp } from "../../../tests/_temp.ts";
 import { stripAnsi } from "@zuke/core/render";
 import type { BuildProbe } from "../src/dispatch.ts";
@@ -802,14 +803,8 @@ test({
   ignore: RuntimeTasks.os() === "windows",
   fn: async () => {
     await withTemp(async (dir) => {
-      const program = (name: string, body: string) =>
-        FileTasks.writeText(
-          `${dir}/${name}`,
-          `#!/bin/sh\n${body}\n`,
-          (s) => s.mode(0o755),
-        );
-      await program("node", `echo v${NODE_PIN.version}`);
-      await program("npm", `echo "$*" > ran.txt; exit 4`);
+      await writeScript(`${dir}/node`, `echo v${NODE_PIN.version}`);
+      await writeScript(`${dir}/npm`, `echo "$*" > ran.txt; exit 4`);
       await FileTasks.createDirectory(`${dir}/.zuke`);
       await FileTasks.writeText(`${dir}/.zuke/install.lock`, "1\n");
       await withEnv({ PATH: `${dir}:/usr/bin:/bin` }, async () => {

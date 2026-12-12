@@ -9,6 +9,7 @@ import {
   assertStringIncludes,
   assertThrows,
 } from "../../../tests/_assert.ts";
+import { writeScript } from "../../../tests/_script.ts";
 import { withTemp } from "../../../tests/_temp.ts";
 import { type DenoHost, pathWithDeno } from "../src/deno_path.ts";
 import { NODE_PIN } from "../src/node_pin.ts";
@@ -34,12 +35,9 @@ function hostOf(env: Record<string, string>, windows = false): DenoHost {
 /** Write a stand-in `node` in `dir` that reports `version`, or fails to. */
 async function node(dir: string, version?: string): Promise<string> {
   await FileTasks.createDirectory(dir);
-  await FileTasks.writeText(
+  await writeScript(
     `${dir}/node`,
-    version === undefined
-      ? "#!/bin/sh\nexit 1\n"
-      : `#!/bin/sh\necho ${version}\n`,
-    (s) => s.mode(0o755),
+    version === undefined ? "exit 1" : `echo ${version}`,
   );
   return `${dir}/node`;
 }

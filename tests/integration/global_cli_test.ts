@@ -46,6 +46,7 @@ import {
   defaultProjectHost,
   type ProjectHost,
 } from "../../packages/cli/src/project.ts";
+import { writeScript } from "../_script.ts";
 import { withTemp } from "../_temp.ts";
 import { withEnv } from "../_env.ts";
 import { capture } from "../_console.ts";
@@ -1081,10 +1082,9 @@ test({
       const runner = buildRunnerWith(nodeSetup(async (root) => {
         const bin = root(`v${NODE_PIN.version}`, "bin");
         await FileTasks.createDirectory(bin.path);
-        await FileTasks.writeText(
+        await writeScript(
           bin("node").path,
-          `#!/bin/sh\nprintf '%s\\n' "$@" > ran.txt\n`,
-          (s) => s.mode(0o755),
+          `printf '%s\\n' "$@" > ran.txt`,
         );
       }, true));
       await withEnv(
@@ -1126,11 +1126,7 @@ test({
       const bin = `${dir}/bin`;
       await FileTasks.createDirectory(bin);
       const script = (name: string, body: string) =>
-        FileTasks.writeText(
-          `${bin}/${name}`,
-          `#!/bin/sh\n${body}\n`,
-          (s) => s.mode(0o755),
-        );
+        writeScript(`${bin}/${name}`, body);
       await script(
         "node",
         `[ "$1" = --version ] && { echo v${NODE_PIN.version}; exit; }\n` +

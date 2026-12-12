@@ -10,6 +10,7 @@ import {
 } from "../../../tests/_assert.ts";
 import { capture } from "../../../tests/_console.ts";
 import { withEnv } from "../../../tests/_env.ts";
+import { writeScript } from "../../../tests/_script.ts";
 import { withTemp } from "../../../tests/_temp.ts";
 import type { DenoHost } from "../src/deno_path.ts";
 import { npmCandidates, runNpm } from "../src/npm_path.ts";
@@ -34,11 +35,6 @@ test("npmCandidates tries the npm beside the build's Node, then PATH", () => {
   assertEquals(windows[0].endsWith("npm.cmd"), true, windows[0]);
 });
 
-/** Write a shell script that stands in for npm. */
-async function script(path: string, body: string): Promise<void> {
-  await FileTasks.writeText(path, `#!/bin/sh\n${body}\n`, (s) => s.mode(0o755));
-}
-
 test({
   name:
     "runNpm runs the Node's own npm with that Node first on PATH, its output on stderr as it arrives when asked",
@@ -46,7 +42,7 @@ test({
   fn: async () => {
     await withTemp(async (dir) => {
       await FileTasks.createDirectory(`${dir}/bin`);
-      await script(
+      await writeScript(
         `${dir}/bin/npm`,
         `echo "added 3 packages"; echo; echo "$PATH" > path.txt; exit 3`,
       );
@@ -74,7 +70,7 @@ test({
     await withTemp(async (dir) => {
       await FileTasks.createDirectory(`${dir}/bin`);
       // It goes on only once its first line was reported, and gives up in 10 s.
-      await script(
+      await writeScript(
         `${dir}/bin/npm`,
         `echo one; for i in $(seq 200); do [ -f seen ] && printf two && exit 0
 sleep 0.05; done; exit 9`,
@@ -121,7 +117,7 @@ test({
       await withEnv({ PATH: `${dir}/other` }, async () => {
         const error = await assertRejects(run);
         assertStringIncludes(String(error), `${dir}/bin/npm, npm`);
-        await script(`${dir}/other/npm`, "exit 6");
+        await writeScript(`${dir}/other/npm`, "exit 6");
         assertEquals(await run(), 6);
       });
     });
