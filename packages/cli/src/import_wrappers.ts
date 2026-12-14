@@ -114,6 +114,9 @@ export const WRAPPERS: readonly WrapperRow[] = [
     check: "check",
     sync: "sync",
     info: "info",
+    "dev stop": "stop",
+    "dev status": "status",
+    "dev logs": "logs",
   }),
   ...rows("nest", "nest", "NestTasks", "node_modules", {
     build: "build",

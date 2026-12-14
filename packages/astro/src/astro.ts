@@ -22,6 +22,11 @@ import { type Configure, runSettings } from "@zuke/core/tooling";
 import type { CommandOutput } from "@zuke/core/shell";
 import { AstroBuildSettings, AstroSyncSettings } from "./build.ts";
 import { AstroCheckSettings } from "./check.ts";
+import {
+  AstroLogsSettings,
+  AstroStatusSettings,
+  AstroStopSettings,
+} from "./control.ts";
 import { AstroAddSettings, AstroInfoSettings } from "./project.ts";
 import { AstroDevSettings, AstroPreviewSettings } from "./serve.ts";
 
@@ -32,6 +37,13 @@ export {
 } from "./settings.ts";
 export { AstroBuildSettings, AstroSyncSettings } from "./build.ts";
 export { AstroCheckSettings, type AstroSeverity } from "./check.ts";
+export {
+  AstroLogsSettings,
+  type AstroServer,
+  AstroServerControlSettings,
+  AstroStatusSettings,
+  AstroStopSettings,
+} from "./control.ts";
 export { AstroAddSettings, AstroInfoSettings } from "./project.ts";
 export { AstroDevSettings, AstroPreviewSettings } from "./serve.ts";
 
@@ -51,6 +63,12 @@ export interface AstroTasksApi {
   add(configure: Configure<AstroAddSettings>): Promise<CommandOutput>;
   /** Report the project's environment: `astro info`. */
   info(configure?: Configure<AstroInfoSettings>): Promise<CommandOutput>;
+  /** Stop a background server: `astro dev stop` (or `preview stop`). */
+  stop(configure?: Configure<AstroStopSettings>): Promise<CommandOutput>;
+  /** Report a background server's state: `astro dev status` (or `preview status`). */
+  status(configure?: Configure<AstroStatusSettings>): Promise<CommandOutput>;
+  /** Print a background server's output: `astro dev logs` (or `preview logs`). */
+  logs(configure?: Configure<AstroLogsSettings>): Promise<CommandOutput>;
 }
 
 /** Typed task functions for the `astro` CLI. */
@@ -75,5 +93,14 @@ export const AstroTasks: AstroTasksApi = {
   },
   info(configure?: Configure<AstroInfoSettings>): Promise<CommandOutput> {
     return runSettings(new AstroInfoSettings(), configure);
+  },
+  stop(configure?: Configure<AstroStopSettings>): Promise<CommandOutput> {
+    return runSettings(new AstroStopSettings(), configure);
+  },
+  status(configure?: Configure<AstroStatusSettings>): Promise<CommandOutput> {
+    return runSettings(new AstroStatusSettings(), configure);
+  },
+  logs(configure?: Configure<AstroLogsSettings>): Promise<CommandOutput> {
+    return runSettings(new AstroLogsSettings(), configure);
   },
 };

@@ -208,6 +208,7 @@ export abstract class AstroServerSettings extends AstroProjectSettings {
    *
    * Without it the task runs until the server is stopped, so a target that
    * starts a server for a later step (an e2e run, a health check) needs this.
+   * `AstroTasks.status`, `logs` and `stop` then manage the running server.
    */
   background(): this {
     this.#background = true;
