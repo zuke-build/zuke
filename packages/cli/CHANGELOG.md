@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.19.0](https://github.com/zuke-build/zuke/compare/cli-v2.18.1...cli-v2.19.0) (2026-12-14)
+
+
+### Features
+
+* **astro:** add a typed wrapper for the Astro CLI ([#1325](https://github.com/zuke-build/zuke/issues/1325)) ([c910736](https://github.com/zuke-build/zuke/commit/c9107364e3542c7ea0d34ff5801475dff5ad3709))
+
 ## [2.18.1](https://github.com/zuke-build/zuke/compare/cli-v2.18.0...cli-v2.18.1) (2026-12-12)
 
 
