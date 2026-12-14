@@ -120,11 +120,12 @@ function serverBuild(dir: string, calls: string[][]) {
   };
 }
 
-test("astro: a build starts a background server, checks it, then stops it", async () => {
+test("astro: a build starts a background server, checks it, reads preview logs, then stops it", async () => {
   const calls: string[][] = [];
   let code = -1;
   await withTemp(async (dir) => {
-    // One fake `dev` script serves all three: the server is its first word.
+    // The server is the first word, so the `dev` script serves start, status
+    // and stop, and the `preview` script serves the preview server's logs.
     await FileTasks.writeText(`${dir}/dev`, fake(0));
     await FileTasks.writeText(`${dir}/preview`, fake(0));
     ({ code } = await runCli(serverBuild(dir, calls), ["stop"]));
