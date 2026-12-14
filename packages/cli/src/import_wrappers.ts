@@ -114,6 +114,11 @@ export const WRAPPERS: readonly WrapperRow[] = [
     check: "check",
     sync: "sync",
     info: "info",
+    // `astro preview stop` stays on the `preview` row with `.args("stop")`,
+    // which runs the same argv: a row cannot express `.server("preview")`.
+    "dev stop": "stop",
+    "dev status": "status",
+    "dev logs": "logs",
   }),
   ...rows("nest", "nest", "NestTasks", "node_modules", {
     build: "build",

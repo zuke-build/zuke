@@ -28805,6 +28805,60 @@
               "returns": {
                 "kind": "output"
               }
+            },
+            {
+              "name": "stop",
+              "doc": "Stop a background server: `astro dev stop` (or `preview stop`).",
+              "params": [
+                {
+                  "name": "configure",
+                  "type": {
+                    "kind": "configure",
+                    "settings": "AstroStopSettings"
+                  },
+                  "rest": false,
+                  "optional": true
+                }
+              ],
+              "returns": {
+                "kind": "output"
+              }
+            },
+            {
+              "name": "status",
+              "doc": "Report a background server's state: `astro dev status` (or `preview status`).",
+              "params": [
+                {
+                  "name": "configure",
+                  "type": {
+                    "kind": "configure",
+                    "settings": "AstroStatusSettings"
+                  },
+                  "rest": false,
+                  "optional": true
+                }
+              ],
+              "returns": {
+                "kind": "output"
+              }
+            },
+            {
+              "name": "logs",
+              "doc": "Print a background server's output: `astro dev logs` (or `preview logs`).",
+              "params": [
+                {
+                  "name": "configure",
+                  "type": {
+                    "kind": "configure",
+                    "settings": "AstroLogsSettings"
+                  },
+                  "rest": false,
+                  "optional": true
+                }
+              ],
+              "returns": {
+                "kind": "output"
+              }
             }
           ]
         }
@@ -29222,7 +29276,7 @@
             },
             {
               "name": "background",
-              "doc": "Start a detached background server and return once it is up\n(`--background`), which also switches logging to JSON.\n\nWithout it the task runs until the server is stopped, so a target that\nstarts a server for a later step (an e2e run, a health check) needs this.",
+              "doc": "Start a detached background server and return once it is up\n(`--background`), which also switches logging to JSON.\n\nWithout it the task runs until the server is stopped, so a target that\nstarts a server for a later step (an e2e run, a health check) needs this.\n`AstroTasks.status`, `logs` and `stop` then manage the running server.",
               "params": [],
               "returns": {
                 "kind": "self"
@@ -29260,9 +29314,70 @@
           ]
         },
         {
+          "name": "AstroServerControlSettings",
+          "doc": "Base for the background-server subcommands: which server they act on, `dev`\nunless `server()` names `preview`.",
+          "extends": "AstroSettings",
+          "setters": [
+            {
+              "name": "server",
+              "doc": "Act on this server, `dev` (the default) or `preview` (the first word).",
+              "params": [
+                {
+                  "name": "name",
+                  "type": {
+                    "kind": "union",
+                    "members": [
+                      {
+                        "kind": "literal",
+                        "value": "dev"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "preview"
+                      }
+                    ]
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            }
+          ]
+        },
+        {
+          "name": "AstroLogsSettings",
+          "doc": "Settings for `astro <server> logs` (print the background server's output).",
+          "extends": "AstroServerControlSettings",
+          "setters": [
+            {
+              "name": "follow",
+              "doc": "Keep streaming new output, like `tail -f` (`--follow`). The task then runs\nuntil the server stops or the process is killed.",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            }
+          ]
+        },
+        {
           "name": "AstroPreviewSettings",
           "doc": "Settings for `astro preview` (serve the built site locally).",
           "extends": "AstroServerSettings",
+          "setters": []
+        },
+        {
+          "name": "AstroStatusSettings",
+          "doc": "Settings for `astro <server> status` (report whether the project's\nbackground server is running, and where).",
+          "extends": "AstroServerControlSettings",
+          "setters": []
+        },
+        {
+          "name": "AstroStopSettings",
+          "doc": "Settings for `astro <server> stop` (stop the project's background server).",
+          "extends": "AstroServerControlSettings",
           "setters": []
         },
         {

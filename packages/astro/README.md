@@ -13,10 +13,15 @@ await AstroTasks.add((s) => s.integrations("react", "mdx").yes());
 ```
 
 A server a later step depends on starts with `.background()`, so the task
-returns once it is up instead of running until it is stopped:
+returns once it is up instead of running until it is stopped. `status`, `logs`
+and `stop` then manage it, acting on the dev server unless `.server("preview")`
+says otherwise:
 
 ```ts
 await AstroTasks.preview((s) => s.port(4321).background());
+// ... run the e2e suite against http://localhost:4321 ...
+await AstroTasks.logs((s) => s.server("preview"));
+await AstroTasks.stop((s) => s.server("preview"));
 ```
 
 <!-- ZUKE:API:START -->
@@ -105,6 +110,17 @@ class AstroInfoSettings extends AstroSettings
   override protected optionArgs(): string[]
     The shared flags, then `--copy`.
 
+class AstroLogsSettings extends AstroServerControlSettings
+  Settings for `astro <server> logs` (print the background server's output).
+
+  follow(): this
+    Keep streaming new output, like `tail -f` (`--follow`). The task then runs
+    until the server stops or the process is killed.
+  override protected verb(): AstroServerVerb
+    The verb: `logs`.
+  override protected optionArgs(): string[]
+    The shared flags, then `--follow`.
+
 class AstroPreviewSettings extends AstroServerSettings
   Settings for `astro preview` (serve the built site locally).
 
@@ -131,6 +147,17 @@ abstract class AstroProjectSettings extends AstroSettings
   override protected optionArgs(): string[]
     The shared flags, then these common ones.
 
+abstract class AstroServerControlSettings extends AstroSettings
+  Base for the background-server subcommands: which server they act on, `dev`
+  unless `server()` names `preview`.
+
+  server(name: AstroServer): this
+    Act on this server, `dev` (the default) or `preview` (the first word).
+  abstract protected verb(): AstroServerVerb
+    The verb after the server: `stop`, `status` or `logs`.
+  override protected subcommand(): string[]
+    The server, then the verb: `dev stop`.
+
 abstract class AstroServerSettings extends AstroProjectSettings
   The flags of the two commands that serve a project (`dev` and `preview`):
   `--host`, `--port`, `--open`, `--allowed-hosts`, `--background` and
@@ -155,6 +182,7 @@ abstract class AstroServerSettings extends AstroProjectSettings
 
     Without it the task runs until the server is stopped, so a target that
     starts a server for a later step (an e2e run, a health check) needs this.
+    `AstroTasks.status`, `logs` and `stop` then manage the running server.
   ignoreLock(): this
     Start even when another server of the project is running, neither checking
     nor writing its lock file (`--ignore-lock`). The new server is then not
@@ -191,6 +219,19 @@ abstract class AstroSettings extends ToolSettings
   override protected buildArgs(): string[]
     Assemble the `astro` argv: the subcommand, then its options.
 
+class AstroStatusSettings extends AstroServerControlSettings
+  Settings for `astro <server> status` (report whether the project's
+  background server is running, and where).
+
+  override protected verb(): AstroServerVerb
+    The verb: `status`.
+
+class AstroStopSettings extends AstroServerControlSettings
+  Settings for `astro <server> stop` (stop the project's background server).
+
+  override protected verb(): AstroServerVerb
+    The verb: `stop`.
+
 class AstroSyncSettings extends AstroProjectSettings
   Settings for `astro sync` (generate the TypeScript types for every Astro
   module, without building).
@@ -215,6 +256,18 @@ interface AstroTasksApi
     Install and configure integrations: `astro add <integrations...>`.
   info(configure?: Configure<AstroInfoSettings>): Promise<CommandOutput>
     Report the project's environment: `astro info`.
+  stop(configure?: Configure<AstroStopSettings>): Promise<CommandOutput>
+    Stop a background server: `astro dev stop` (or `preview stop`).
+  status(configure?: Configure<AstroStatusSettings>): Promise<CommandOutput>
+    Report a background server's state: `astro dev status` (or `preview status`).
+  logs(configure?: Configure<AstroLogsSettings>): Promise<CommandOutput>
+    Print a background server's output: `astro dev logs` (or `preview logs`).
+
+type AstroServer = "dev" | "preview"
+  The server a background-server subcommand acts on.
+
+type AstroServerVerb = "stop" | "status" | "logs"
+  A background-server subcommand: what is done to the server.
 
 type AstroSeverity = "error" | "warning" | "hint"
   A diagnostic severity `astro check` reports or fails on.

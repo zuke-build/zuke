@@ -18,7 +18,10 @@ import {
   AstroCheckSettings,
   AstroDevSettings,
   AstroInfoSettings,
+  AstroLogsSettings,
   AstroPreviewSettings,
+  AstroStatusSettings,
+  AstroStopSettings,
   AstroSyncSettings,
   AstroTasks,
 } from "../src/astro.ts";
@@ -210,6 +213,27 @@ test("info: bare and copied", () => {
   ]);
 });
 
+test("stop, status and logs act on the dev server by default", () => {
+  assertEquals(new AstroStopSettings().argv().slice(1), ["dev", "stop"]);
+  assertEquals(new AstroStatusSettings().argv().slice(1), ["dev", "status"]);
+  assertEquals(new AstroLogsSettings().argv().slice(1), ["dev", "logs"]);
+});
+
+test("stop, status and logs reach the preview server, with the shared flags", () => {
+  assertEquals(
+    new AstroStopSettings().server("preview").root("site").argv().slice(1),
+    ["preview", "stop", "--root", "site"],
+  );
+  assertEquals(
+    new AstroStatusSettings().server("preview").json().argv().slice(1),
+    ["preview", "status", "--json"],
+  );
+  assertEquals(
+    new AstroLogsSettings().server("preview").follow().argv().slice(1),
+    ["preview", "logs", "--follow"],
+  );
+});
+
 test("astro: resolves its binary from node_modules by default", async () => {
   await assertWrapperConformance(() => new AstroDevSettings(), "astro", {
     resolution: "node_modules",
@@ -227,4 +251,7 @@ test("every AstroTasks function reaches execution", async () => {
     ToolNotFoundError,
   );
   await assertRejects(() => AstroTasks.info(missingTool), ToolNotFoundError);
+  await assertRejects(() => AstroTasks.stop(missingTool), ToolNotFoundError);
+  await assertRejects(() => AstroTasks.status(missingTool), ToolNotFoundError);
+  await assertRejects(() => AstroTasks.logs(missingTool), ToolNotFoundError);
 });
