@@ -27,8 +27,8 @@ await AstroTasks.preview((s) => s.port(4321).background());
 <summary>Full typed API — generated from <code>deno doc</code></summary>
 
 ````text
-`@zuke/astro` — typed `AstroTasks` wrappers for the
-Astro (https://astro.build) CLI, for use in Zuke builds.
+`@zuke/astro` — typed `AstroTasks` wrappers for the Astro CLI
+(astro.build (https://astro.build)), for use in Zuke builds.
 
 ```ts
 import { AstroTasks } from "@zuke/astro";
@@ -126,12 +126,15 @@ abstract class AstroProjectSettings extends AstroSettings
     The output directory, overriding `outDir` in the config (`--outDir`).
   force(): this
     Clear the content layer cache first (`--force`).
+  protected forcing(): boolean
+    Whether {@link force} was called.
   override protected optionArgs(): string[]
     The shared flags, then these common ones.
 
 abstract class AstroServerSettings extends AstroProjectSettings
   The flags of the two commands that serve a project (`dev` and `preview`):
-  `--host`, `--port`, `--open`, `--allowed-hosts` and `--background`.
+  `--host`, `--port`, `--open`, `--allowed-hosts`, `--background` and
+  `--ignore-lock`.
 
   host(address?: string): this
     Listen beyond localhost (`--host`): on every address when called bare, or
@@ -152,13 +155,20 @@ abstract class AstroServerSettings extends AstroProjectSettings
 
     Without it the task runs until the server is stopped, so a target that
     starts a server for a later step (an e2e run, a health check) needs this.
+  ignoreLock(): this
+    Start even when another server of the project is running, neither checking
+    nor writing its lock file (`--ignore-lock`). The new server is then not
+    one `stop`, `status` or `logs` can reach.
+
+    Astro refuses it with {@link background} or {@link force}, which both rely
+    on the lock file, so the argv is refused here first.
   override protected optionArgs(): string[]
     The common flags, then the serving ones.
 
 abstract class AstroSettings extends ToolSettings
   Base for all `astro` subcommand settings: the binary is `astro`, with the
-  `--root`, `--config`, `--verbose` and `--silent` flags every subcommand
-  takes.
+  `--root`, `--config`, `--verbose`, `--silent` and `--json` flags every
+  subcommand takes.
 
   override protected defaultTool(): string
     The default binary this wrapper invokes: `astro`.
@@ -172,6 +182,8 @@ abstract class AstroSettings extends ToolSettings
     Log verbosely, for debugging (`--verbose`).
   silent(): this
     Log nothing (`--silent`).
+  json(): this
+    Log as JSON, for a machine to read (`--json`).
   abstract protected subcommand(): string[]
     The subcommand and its positional arguments (`["add", "react"]`).
   protected optionArgs(): string[]

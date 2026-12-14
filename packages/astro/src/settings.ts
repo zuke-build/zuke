@@ -21,14 +21,15 @@ import {
 
 /**
  * Base for all `astro` subcommand settings: the binary is `astro`, with the
- * `--root`, `--config`, `--verbose` and `--silent` flags every subcommand
- * takes.
+ * `--root`, `--config`, `--verbose`, `--silent` and `--json` flags every
+ * subcommand takes.
  */
 export abstract class AstroSettings extends ToolSettings {
   #root?: string;
   #config?: string;
   #verbose = false;
   #silent = false;
+  #json = false;
 
   /** The default binary this wrapper invokes: `astro`. */
   protected override defaultTool(): string {
@@ -64,6 +65,12 @@ export abstract class AstroSettings extends ToolSettings {
     return this;
   }
 
+  /** Log as JSON, for a machine to read (`--json`). */
+  json(): this {
+    this.#json = true;
+    return this;
+  }
+
   /** The subcommand and its positional arguments (`["add", "react"]`). */
   protected abstract subcommand(): string[];
 
@@ -74,6 +81,7 @@ export abstract class AstroSettings extends ToolSettings {
     if (this.#config !== undefined) argv.push("--config", this.#config);
     if (this.#verbose) argv.push("--verbose");
     if (this.#silent) argv.push("--silent");
+    if (this.#json) argv.push("--json");
     return argv;
   }
 
@@ -125,6 +133,11 @@ export abstract class AstroProjectSettings extends AstroSettings {
     return this;
   }
 
+  /** Whether {@link force} was called. */
+  protected forcing(): boolean {
+    return this.#force;
+  }
+
   /** The shared flags, then these common ones. */
   protected override optionArgs(): string[] {
     const argv = super.optionArgs();
@@ -139,7 +152,8 @@ export abstract class AstroProjectSettings extends AstroSettings {
 
 /**
  * The flags of the two commands that serve a project (`dev` and `preview`):
- * `--host`, `--port`, `--open`, `--allowed-hosts` and `--background`.
+ * `--host`, `--port`, `--open`, `--allowed-hosts`, `--background` and
+ * `--ignore-lock`.
  */
 export abstract class AstroServerSettings extends AstroProjectSettings {
   #host?: readonly string[];
@@ -147,6 +161,7 @@ export abstract class AstroServerSettings extends AstroProjectSettings {
   #open?: readonly string[];
   #allowedHosts?: string;
   #background = false;
+  #ignoreLock = false;
 
   /**
    * Listen beyond localhost (`--host`): on every address when called bare, or
@@ -199,8 +214,27 @@ export abstract class AstroServerSettings extends AstroProjectSettings {
     return this;
   }
 
+  /**
+   * Start even when another server of the project is running, neither checking
+   * nor writing its lock file (`--ignore-lock`). The new server is then not
+   * one `stop`, `status` or `logs` can reach.
+   *
+   * Astro refuses it with {@link background} or {@link force}, which both rely
+   * on the lock file, so the argv is refused here first.
+   */
+  ignoreLock(): this {
+    this.#ignoreLock = true;
+    return this;
+  }
+
   /** The common flags, then the serving ones. */
   protected override optionArgs(): string[] {
+    if (this.#ignoreLock && (this.#background || this.forcing())) {
+      throw new Error(
+        "AstroTasks: .ignoreLock() cannot be combined with .background() or " +
+          ".force(), which both rely on the lock file; drop one of them.",
+      );
+    }
     const argv = super.optionArgs();
     if (this.#host !== undefined) argv.push(...this.#host);
     if (this.#port !== undefined) argv.push("--port", String(this.#port));
@@ -209,6 +243,7 @@ export abstract class AstroServerSettings extends AstroProjectSettings {
       argv.push("--allowed-hosts", this.#allowedHosts);
     }
     if (this.#background) argv.push("--background");
+    if (this.#ignoreLock) argv.push("--ignore-lock");
     return argv;
   }
 }

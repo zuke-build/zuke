@@ -28674,7 +28674,7 @@
     },
     {
       "name": "astro",
-      "summary": "`@zuke/astro` — typed `AstroTasks` wrappers for the [Astro](https://astro.build) CLI, for use in Zuke builds.",
+      "summary": "`@zuke/astro` — typed `AstroTasks` wrappers for the Astro CLI ([astro.build](https://astro.build)), for use in Zuke builds.",
       "tasks": [
         {
           "name": "AstroTasks",
@@ -28812,7 +28812,7 @@
       "settings": [
         {
           "name": "AstroSettings",
-          "doc": "Base for all `astro` subcommand settings: the binary is `astro`, with the\n`--root`, `--config`, `--verbose` and `--silent` flags every subcommand\ntakes.",
+          "doc": "Base for all `astro` subcommand settings: the binary is `astro`, with the\n`--root`, `--config`, `--verbose`, `--silent` and `--json` flags every\nsubcommand takes.",
           "extends": "ToolSettings",
           "setters": [
             {
@@ -28860,6 +28860,14 @@
             {
               "name": "silent",
               "doc": "Log nothing (`--silent`).",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "json",
+              "doc": "Log as JSON, for a machine to read (`--json`).",
               "params": [],
               "returns": {
                 "kind": "self"
@@ -29125,7 +29133,7 @@
         },
         {
           "name": "AstroServerSettings",
-          "doc": "The flags of the two commands that serve a project (`dev` and `preview`):\n`--host`, `--port`, `--open`, `--allowed-hosts` and `--background`.",
+          "doc": "The flags of the two commands that serve a project (`dev` and `preview`):\n`--host`, `--port`, `--open`, `--allowed-hosts`, `--background` and\n`--ignore-lock`.",
           "extends": "AstroProjectSettings",
           "setters": [
             {
@@ -29215,6 +29223,14 @@
             {
               "name": "background",
               "doc": "Start a detached background server and return once it is up\n(`--background`), which also switches logging to JSON.\n\nWithout it the task runs until the server is stopped, so a target that\nstarts a server for a later step (an e2e run, a health check) needs this.",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "ignoreLock",
+              "doc": "Start even when another server of the project is running, neither checking\nnor writing its lock file (`--ignore-lock`). The new server is then not\none `stop`, `status` or `logs` can reach.\n\nAstro refuses it with background or force, which both rely\non the lock file, so the argv is refused here first.",
               "params": [],
               "returns": {
                 "kind": "self"

@@ -45,6 +45,7 @@ test("dev: bare, and every shared, common and serving flag in order", () => {
       .open("/about")
       .allowedHosts("a.test", "b.test")
       .background()
+      .json()
       .argv()
       .slice(1),
     [
@@ -55,6 +56,7 @@ test("dev: bare, and every shared, common and serving flag in order", () => {
       "astro.config.mjs",
       "--verbose",
       "--silent",
+      "--json",
       "--site",
       "https://example.com",
       "--base",
@@ -81,6 +83,26 @@ test("host and open take an optional value; allowAnyHost passes true", () => {
   assertEquals(
     new AstroDevSettings().host().open().allowAnyHost().argv().slice(1),
     ["dev", "--host", "--open", "--allowed-hosts", "true"],
+  );
+});
+
+test("ignoreLock: passed alongside the other serving flags", () => {
+  assertEquals(
+    new AstroDevSettings().port(4322).ignoreLock().argv().slice(1),
+    ["dev", "--port", "4322", "--ignore-lock"],
+  );
+});
+
+test("ignoreLock: refused with background or force, which need the lock", () => {
+  assertThrows(
+    () => new AstroDevSettings().ignoreLock().background().argv(),
+    Error,
+    ".ignoreLock()",
+  );
+  assertThrows(
+    () => new AstroPreviewSettings().force().ignoreLock().argv(),
+    Error,
+    ".ignoreLock()",
   );
 });
 
@@ -181,8 +203,9 @@ test("add: an interpolated integration stays one argv entry", () => {
 
 test("info: bare and copied", () => {
   assertEquals(new AstroInfoSettings().argv().slice(1), ["info"]);
-  assertEquals(new AstroInfoSettings().copy().argv().slice(1), [
+  assertEquals(new AstroInfoSettings().copy().json().argv().slice(1), [
     "info",
+    "--json",
     "--copy",
   ]);
 });

@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 /**
- * `@zuke/astro` — typed `AstroTasks` wrappers for the
- * [Astro](https://astro.build) CLI, for use in Zuke builds.
+ * `@zuke/astro` — typed `AstroTasks` wrappers for the Astro CLI
+ * ([astro.build](https://astro.build)), for use in Zuke builds.
  *
  * ```ts
  * import { AstroTasks } from "@zuke/astro";

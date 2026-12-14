@@ -136,7 +136,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
       {
         name: "Astro",
         pkg: "@zuke/astro",
-        desc: "dev, build, check, sync, add",
+        desc: "dev, build, preview, check, add",
       },
       {
         name: "Nest",
