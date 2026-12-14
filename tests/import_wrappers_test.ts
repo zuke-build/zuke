@@ -18,6 +18,7 @@
 
 import { FileTasks, RuntimeTasks } from "@zuke/core";
 import { ToolSettings } from "@zuke/core/tooling";
+import * as astro from "@zuke/astro";
 import * as biome from "@zuke/biome";
 import * as cspell from "@zuke/cspell";
 import * as cypress from "@zuke/cypress";
@@ -54,6 +55,7 @@ import { isRecord } from "../packages/cli/src/setup.ts";
 
 /** Each wrapper package the table names, by its name after `@zuke/`. */
 const MODULES: Readonly<Record<string, object>> = {
+  astro,
   biome,
   cspell,
   cypress,

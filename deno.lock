@@ -2410,6 +2410,11 @@
           "jsr:@zuke/core@^1.60.0"
         ]
       },
+      "packages/astro": {
+        "dependencies": [
+          "jsr:@zuke/core@^1.25.0"
+        ]
+      },
       "packages/aws": {
         "dependencies": [
           "jsr:@zuke/core@^1.74.0"

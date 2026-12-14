@@ -134,6 +134,11 @@ export const TOOL_GROUPS: ToolGroup[] = [
         desc: "analyze, test, build apps, pub",
       },
       {
+        name: "Astro",
+        pkg: "@zuke/astro",
+        desc: "dev, build, check, sync, add",
+      },
+      {
         name: "Nest",
         pkg: "@zuke/nest",
         desc: "NestJS: build, start, generate",

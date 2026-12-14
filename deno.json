@@ -33,6 +33,7 @@
     "packages/dpdm",
     "packages/jsr",
     "packages/vite",
+    "packages/astro",
     "packages/storybook",
     "packages/redocly",
     "packages/lint-staged",

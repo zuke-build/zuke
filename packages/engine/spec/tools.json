@@ -28673,6 +28673,591 @@
       ]
     },
     {
+      "name": "astro",
+      "summary": "`@zuke/astro` — typed `AstroTasks` wrappers for the [Astro](https://astro.build) CLI, for use in Zuke builds.",
+      "tasks": [
+        {
+          "name": "AstroTasks",
+          "doc": "Typed task functions for the `astro` CLI.",
+          "tasks": [
+            {
+              "name": "dev",
+              "doc": "Start the development server: `astro dev`.",
+              "params": [
+                {
+                  "name": "configure",
+                  "type": {
+                    "kind": "configure",
+                    "settings": "AstroDevSettings"
+                  },
+                  "rest": false,
+                  "optional": true
+                }
+              ],
+              "returns": {
+                "kind": "output"
+              }
+            },
+            {
+              "name": "build",
+              "doc": "Build the site for deployment: `astro build`.",
+              "params": [
+                {
+                  "name": "configure",
+                  "type": {
+                    "kind": "configure",
+                    "settings": "AstroBuildSettings"
+                  },
+                  "rest": false,
+                  "optional": true
+                }
+              ],
+              "returns": {
+                "kind": "output"
+              }
+            },
+            {
+              "name": "preview",
+              "doc": "Serve the built site locally: `astro preview`.",
+              "params": [
+                {
+                  "name": "configure",
+                  "type": {
+                    "kind": "configure",
+                    "settings": "AstroPreviewSettings"
+                  },
+                  "rest": false,
+                  "optional": true
+                }
+              ],
+              "returns": {
+                "kind": "output"
+              }
+            },
+            {
+              "name": "check",
+              "doc": "Run diagnostics, type checking included: `astro check`.",
+              "params": [
+                {
+                  "name": "configure",
+                  "type": {
+                    "kind": "configure",
+                    "settings": "AstroCheckSettings"
+                  },
+                  "rest": false,
+                  "optional": true
+                }
+              ],
+              "returns": {
+                "kind": "output"
+              }
+            },
+            {
+              "name": "sync",
+              "doc": "Generate the types for every Astro module: `astro sync`.",
+              "params": [
+                {
+                  "name": "configure",
+                  "type": {
+                    "kind": "configure",
+                    "settings": "AstroSyncSettings"
+                  },
+                  "rest": false,
+                  "optional": true
+                }
+              ],
+              "returns": {
+                "kind": "output"
+              }
+            },
+            {
+              "name": "add",
+              "doc": "Install and configure integrations: `astro add <integrations...>`.",
+              "params": [
+                {
+                  "name": "configure",
+                  "type": {
+                    "kind": "configure",
+                    "settings": "AstroAddSettings"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "output"
+              }
+            },
+            {
+              "name": "info",
+              "doc": "Report the project's environment: `astro info`.",
+              "params": [
+                {
+                  "name": "configure",
+                  "type": {
+                    "kind": "configure",
+                    "settings": "AstroInfoSettings"
+                  },
+                  "rest": false,
+                  "optional": true
+                }
+              ],
+              "returns": {
+                "kind": "output"
+              }
+            }
+          ]
+        }
+      ],
+      "settings": [
+        {
+          "name": "AstroSettings",
+          "doc": "Base for all `astro` subcommand settings: the binary is `astro`, with the\n`--root`, `--config`, `--verbose` and `--silent` flags every subcommand\ntakes.",
+          "extends": "ToolSettings",
+          "setters": [
+            {
+              "name": "root",
+              "doc": "The project root, when it is not the working directory (`--root`).",
+              "params": [
+                {
+                  "name": "path",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "config",
+              "doc": "Use an explicit config file instead of `astro.config.*` (`--config`).",
+              "params": [
+                {
+                  "name": "path",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "verbose",
+              "doc": "Log verbosely, for debugging (`--verbose`).",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "silent",
+              "doc": "Log nothing (`--silent`).",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            }
+          ]
+        },
+        {
+          "name": "AstroAddSettings",
+          "doc": "Settings for `astro add` (install and configure integrations).",
+          "extends": "AstroSettings",
+          "setters": [
+            {
+              "name": "integrations",
+              "doc": "The integrations to add, e.g. `react` or `@astrojs/tailwind` (positional).\nCalls accumulate; at least one is required.",
+              "params": [
+                {
+                  "name": "name",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                },
+                {
+                  "name": "more",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": true,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "yes",
+              "doc": "Accept every prompt (`--yes`) — a build has no one to answer them, so\nwithout it the command waits on stdin.",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            }
+          ]
+        },
+        {
+          "name": "AstroProjectSettings",
+          "doc": "The common flags of the commands that load and render a project (`dev`,\n`build`, `preview`, `sync`): `--site`, `--base`, `--mode`, `--outDir` and\n`--force`.",
+          "extends": "AstroSettings",
+          "setters": [
+            {
+              "name": "site",
+              "doc": "The deployed site's URL, overriding `site` in the config (`--site`).",
+              "params": [
+                {
+                  "name": "url",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "base",
+              "doc": "The base path the site is served under (`--base`).",
+              "params": [
+                {
+                  "name": "pathname",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "mode",
+              "doc": "The mode, e.g. `production` or `staging` (`--mode`).",
+              "params": [
+                {
+                  "name": "name",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "outDir",
+              "doc": "The output directory, overriding `outDir` in the config (`--outDir`).",
+              "params": [
+                {
+                  "name": "path",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "force",
+              "doc": "Clear the content layer cache first (`--force`).",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            }
+          ]
+        },
+        {
+          "name": "AstroBuildSettings",
+          "doc": "Settings for `astro build` (build the site for deployment).",
+          "extends": "AstroProjectSettings",
+          "setters": [
+            {
+              "name": "devOutput",
+              "doc": "Build with development-mode output, for debugging (`--devOutput`).",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "timings",
+              "doc": "Print a summary of where the build spent its time (`--timings`).",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            }
+          ]
+        },
+        {
+          "name": "AstroCheckSettings",
+          "doc": "Settings for `astro check` (diagnostics, type checking included).",
+          "extends": "AstroSettings",
+          "setters": [
+            {
+              "name": "watch",
+              "doc": "Keep checking as files change (`--watch`).",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "tsconfig",
+              "doc": "Use this `tsconfig.json` (`--tsconfig`).",
+              "params": [
+                {
+                  "name": "path",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "minimumFailingSeverity",
+              "doc": "The lowest severity that fails the check (`--minimumFailingSeverity`;\nAstro's default is `error`).",
+              "params": [
+                {
+                  "name": "severity",
+                  "type": {
+                    "kind": "union",
+                    "members": [
+                      {
+                        "kind": "literal",
+                        "value": "error"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "warning"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "hint"
+                      }
+                    ]
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "minimumSeverity",
+              "doc": "The lowest severity reported (`--minimumSeverity`; Astro's default is\n`hint`).",
+              "params": [
+                {
+                  "name": "severity",
+                  "type": {
+                    "kind": "union",
+                    "members": [
+                      {
+                        "kind": "literal",
+                        "value": "error"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "warning"
+                      },
+                      {
+                        "kind": "literal",
+                        "value": "hint"
+                      }
+                    ]
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "preserveWatchOutput",
+              "doc": "Do not clear the output between checks in watch mode (`--preserveWatchOutput`).",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "noSync",
+              "doc": "Skip the `astro sync` that runs before the check (`--noSync`).",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            }
+          ]
+        },
+        {
+          "name": "AstroServerSettings",
+          "doc": "The flags of the two commands that serve a project (`dev` and `preview`):\n`--host`, `--port`, `--open`, `--allowed-hosts` and `--background`.",
+          "extends": "AstroProjectSettings",
+          "setters": [
+            {
+              "name": "host",
+              "doc": "Listen beyond localhost (`--host`): on every address when called bare, or\non one `address` (`--host <address>`).",
+              "params": [
+                {
+                  "name": "address",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": true
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "port",
+              "doc": "Serve on a specific port (`--port`).",
+              "params": [
+                {
+                  "name": "value",
+                  "type": {
+                    "kind": "number"
+                  },
+                  "rest": false,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "open",
+              "doc": "Open the site in the browser on start (`--open`): its root when called\nbare, or a URL or pathname (`--open /about`).",
+              "params": [
+                {
+                  "name": "target",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": true
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "allowedHosts",
+              "doc": "The hostnames the server answers to beyond localhost (`--allowed-hosts`,\ncomma-separated).",
+              "params": [
+                {
+                  "name": "host",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": false,
+                  "optional": false
+                },
+                {
+                  "name": "more",
+                  "type": {
+                    "kind": "string"
+                  },
+                  "rest": true,
+                  "optional": false
+                }
+              ],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "allowAnyHost",
+              "doc": "Answer to any hostname (`--allowed-hosts true`).",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            },
+            {
+              "name": "background",
+              "doc": "Start a detached background server and return once it is up\n(`--background`), which also switches logging to JSON.\n\nWithout it the task runs until the server is stopped, so a target that\nstarts a server for a later step (an e2e run, a health check) needs this.",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            }
+          ]
+        },
+        {
+          "name": "AstroDevSettings",
+          "doc": "Settings for `astro dev` (the development server).",
+          "extends": "AstroServerSettings",
+          "setters": []
+        },
+        {
+          "name": "AstroInfoSettings",
+          "doc": "Settings for `astro info` (report the project's environment, for bug reports).",
+          "extends": "AstroSettings",
+          "setters": [
+            {
+              "name": "copy",
+              "doc": "Copy the report to the clipboard without asking (`--copy`).",
+              "params": [],
+              "returns": {
+                "kind": "self"
+              }
+            }
+          ]
+        },
+        {
+          "name": "AstroPreviewSettings",
+          "doc": "Settings for `astro preview` (serve the built site locally).",
+          "extends": "AstroServerSettings",
+          "setters": []
+        },
+        {
+          "name": "AstroSyncSettings",
+          "doc": "Settings for `astro sync` (generate the TypeScript types for every Astro\nmodule, without building).",
+          "extends": "AstroProjectSettings",
+          "setters": []
+        }
+      ]
+    },
+    {
       "name": "storybook",
       "summary": "`@zuke/storybook` — typed [Storybook](https://storybook.js.org) CLI task wrappers for Zuke builds.",
       "tasks": [

@@ -136,7 +136,7 @@ Three short recipes cover what a small project wants first:
   support — no bespoke DSL. The `$` tagged template from `@zuke/core/shell` runs
   processes with sane defaults and is injection-safe, so it also replaces the
   `scripts/*.sh` nobody dares touch.
-- **A typed wrapper for every tool.** 72 packages: a tiny core, the CLI, and a
+- **A typed wrapper for every tool.** 73 packages: a tiny core, the CLI, and a
   `*Tasks` object per tool — Deno, npm, pnpm, Bun, Docker, Kubernetes,
   Terraform, Vite, Playwright, GitHub, Claude Code, and the rest — whose
   settings lambdas mirror the real flags. See [Packages](./docs/packages.md).
@@ -238,7 +238,7 @@ supported until **October 2027**, and every run of one says so;
 [Moving to Node](./docs/moving-to-node.md) converts a project in place.
 
 > [!NOTE]
-> **Maturity.** Every one of the 72 packages is at `1.0` or past it and follows
+> **Maturity.** Every one of the 73 packages is at `1.0` or past it and follows
 > full semver — `@zuke/core`, the `@zuke/cli` command, and all the tool
 > wrappers. A minor or patch release never breaks a public symbol; a breaking
 > change bumps the major. See
@@ -276,7 +276,7 @@ refused on contributor-controlled events:
 
 ## Packages
 
-Zuke is a workspace of 72 packages, each published to
+Zuke is a workspace of 73 packages, each published to
 [JSR](https://jsr.io/@zuke) as `@zuke/<name>` and to
 [npm](https://www.npmjs.com/org/zuke-build) as `@zuke-build/<name>`, which a
 Node project imports under the alias `@zuke/<name>`. The links below go to JSR:
@@ -299,6 +299,7 @@ a typed wrapper per tool — [`@zuke/deno`](https://jsr.io/@zuke/deno),
 [`@zuke/kubectl`](https://jsr.io/@zuke/kubectl),
 [`@zuke/terraform`](https://jsr.io/@zuke/terraform),
 [`@zuke/vite`](https://jsr.io/@zuke/vite),
+[`@zuke/astro`](https://jsr.io/@zuke/astro),
 [`@zuke/flutter`](https://jsr.io/@zuke/flutter),
 [`@zuke/dart`](https://jsr.io/@zuke/dart),
 [`@zuke/playwright`](https://jsr.io/@zuke/playwright), and more.

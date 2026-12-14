@@ -98,8 +98,8 @@ methods of each):
   give it `.shell("sh")` or ShellCheck reads the shebang and checks a POSIX
   script as bash
 - `@zuke/tsc`, `@zuke/tsx`, `@zuke/tsc-alias`, `@zuke/tsup`, `@zuke/tsdown`,
-  `@zuke/vite`, `@zuke/storybook`, `@zuke/turbo`, `@zuke/nx`, `@zuke/nest`:
-  `*Tasks` — TS compile / bundle / monorepo / framework CLIs
+  `@zuke/vite`, `@zuke/storybook`, `@zuke/turbo`, `@zuke/nx`, `@zuke/nest`,
+  `@zuke/astro`: `*Tasks` — TS compile / bundle / monorepo / framework CLIs
 - `@zuke/openapi-ts`, `@zuke/orval`, `@zuke/redocly`: `*Tasks` — generate API
   clients from OpenAPI
 - `@zuke/husky`: `HuskyTasks` — git hooks

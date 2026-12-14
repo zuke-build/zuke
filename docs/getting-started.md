@@ -6,7 +6,7 @@ Deno are supported until **October 2027**; to move one, see
 [Moving to Node](./moving-to-node.md).
 
 > [!NOTE]
-> Every `@zuke/*` package — the 72-package workspace: `@zuke/core`, the
+> Every `@zuke/*` package — the 73-package workspace: `@zuke/core`, the
 > `@zuke/cli` command, a generic `@zuke/cmd` fallback, and 50+ typed tool
 > wrappers and plugins (`@zuke/npm`, `@zuke/docker`, `@zuke/ai`, …) — is
 > published from CI via release-please and OIDC (see
