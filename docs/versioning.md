@@ -1,13 +1,13 @@
 # Versioning & compatibility
 
-Zuke publishes 72 independent packages from one workspace, to JSR and npm. They
+Zuke publishes 73 independent packages from one workspace, to JSR and npm. They
 don't all move at the same speed, and knowing which promise each package makes —
 and how they interlock — is what keeps an upgrade from surprising you at runtime
 instead of at `deno check` time.
 
 ## One tier: every package follows full semver
 
-**All 72 packages are at `1.0` or past it.** `@zuke/core`, the `@zuke/cli`
+**All 73 packages are at `1.0` or past it.** `@zuke/core`, the `@zuke/cli`
 command, and every tool wrapper make the same promise: within a major, a release
 never breaks a public symbol, so a minor or patch upgrade is safe to take
 without reading the diff, and a breaking change bumps the **major** version.

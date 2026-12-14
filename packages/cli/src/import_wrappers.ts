@@ -107,6 +107,14 @@ export const WRAPPERS: readonly WrapperRow[] = [
     dev: "dev",
     build: "build",
   }),
+  ...rows("astro", "astro", "AstroTasks", "node_modules", {
+    dev: "dev",
+    build: "build",
+    preview: "preview",
+    check: "check",
+    sync: "sync",
+    info: "info",
+  }),
   ...rows("nest", "nest", "NestTasks", "node_modules", {
     build: "build",
     start: "start",

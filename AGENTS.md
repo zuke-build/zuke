@@ -41,7 +41,7 @@ Node or Deno.
 - **Node** runs the gate (`node build.ts ci`); **Deno** 2.x is the second lane.
   Formatting is dprint, linting is `deno lint` plus Oxlint, type-checking is
   `deno check` plus TypeScript 7's `tsc`; spelling is cspell.
-- **TypeScript, strict mode.** 72 packages published to JSR as `@zuke/*` and
+- **TypeScript, strict mode.** 73 packages published to JSR as `@zuke/*` and
   (all but `@zuke/engine`) to npm as `@zuke-build/*`.
 - **No runtime dependencies in published packages.** No `packages/*/deno.json`
   declares any; nothing under `packages/` may import a build-layer dependency
@@ -275,7 +275,7 @@ diff, and commits the lock **in the same change**.
 
 ## Repository layout
 
-`packages/<name>/` (72 packages: `mod.ts`, `src/`, `tests/`),
+`packages/<name>/` (73 packages: `mod.ts`, `src/`, `tests/`),
 `tests/integration/` and `tests/e2e/`, `examples/`, `build.ts` + `build/`
 (Zuke's own build), `docs/`, `skills/` (source of the agent skills) and
 `plugins/zuke/` (generated from them). The `zuke`/`zuke.ps1` launchers and

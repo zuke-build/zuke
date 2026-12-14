@@ -456,6 +456,20 @@
         }
       ]
     },
+    "packages/astro": {
+      "component": "astro",
+      "changelog-path": "CHANGELOG.md",
+      "exclude-paths": [
+        "packages/astro/tests"
+      ],
+      "extra-files": [
+        {
+          "type": "json",
+          "path": "deno.json",
+          "jsonpath": "$.version"
+        }
+      ]
+    },
     "packages/storybook": {
       "component": "storybook",
       "changelog-path": "CHANGELOG.md",

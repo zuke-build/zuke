@@ -70,5 +70,6 @@
   "packages/chocolatey": "1.1.1",
   "packages/signpath": "1.0.1",
   "packages/flutter": "1.0.0",
-  "packages/dart": "1.0.0"
+  "packages/dart": "1.0.0",
+  "packages/astro": "0.0.0"
 }

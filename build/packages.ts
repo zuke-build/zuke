@@ -40,6 +40,7 @@ export const PACKAGES = [
   "dpdm",
   "jsr",
   "vite",
+  "astro",
   "storybook",
   "redocly",
   "lint-staged",

@@ -1,0 +1,8 @@
+{
+  "name": "@zuke/astro",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./mod.ts"
+  }
+}

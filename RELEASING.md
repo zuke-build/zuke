@@ -1,6 +1,6 @@
 # Releasing
 
-Zuke publishes 72 packages to [JSR](https://jsr.io/@zuke), and all but
+Zuke publishes 73 packages to [JSR](https://jsr.io/@zuke), and all but
 `@zuke/engine` to npm as `@zuke-build/<name>`, from a single workspace —
 `@zuke/core`, the `@zuke/cli` command, a generic `@zuke/cmd` fallback, and 50+
 typed tool wrappers and plugins (`@zuke/deno`, `@zuke/npm`, `@zuke/ai`, …).
