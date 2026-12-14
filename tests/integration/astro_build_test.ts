@@ -86,7 +86,10 @@ test("astro: a failing sync fails the run before the build", async () => {
   assertEquals(calls, []);
 });
 
-/** A build that starts a background dev server, checks it, then stops it. */
+/**
+ * A build that starts a background dev server, checks it, reads the preview
+ * server's logs, then stops the dev server.
+ */
 function serverBuild(dir: string, calls: string[][]) {
   const record = (stdout: string) => calls.push(JSON.parse(stdout));
   const astro = RuntimeTasks.execPath();
@@ -104,7 +107,14 @@ function serverBuild(dir: string, calls: string[][]) {
           .stdout,
       );
     });
-    stop = target().dependsOn(this.status).executes(async () => {
+    logs = target().dependsOn(this.status).executes(async () => {
+      record(
+        (await AstroTasks.logs((s) =>
+          s.toolPath(astro).cwd(dir).server("preview").follow()
+        )).stdout,
+      );
+    });
+    stop = target().dependsOn(this.logs).executes(async () => {
       record((await AstroTasks.stop((s) => s.toolPath(astro).cwd(dir))).stdout);
     });
   };
@@ -116,12 +126,14 @@ test("astro: a build starts a background server, checks it, then stops it", asyn
   await withTemp(async (dir) => {
     // One fake `dev` script serves all three: the server is its first word.
     await FileTasks.writeText(`${dir}/dev`, fake(0));
+    await FileTasks.writeText(`${dir}/preview`, fake(0));
     ({ code } = await runCli(serverBuild(dir, calls), ["stop"]));
   });
   assertEquals(code, 0);
   assertEquals(calls, [
     ["--port", "4322", "--background"],
     ["status", "--json"],
+    ["logs", "--follow"],
     ["stop"],
   ]);
 });

@@ -29315,7 +29315,7 @@
         },
         {
           "name": "AstroServerControlSettings",
-          "doc": "Base for the background-server subcommands: which server they act on, `dev`\nunless server says otherwise.",
+          "doc": "Base for the background-server subcommands: which server they act on, `dev`\nunless `server()` names `preview`.",
           "extends": "AstroSettings",
           "setters": [
             {

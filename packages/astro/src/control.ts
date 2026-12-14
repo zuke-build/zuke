@@ -14,9 +14,12 @@ import { AstroSettings } from "./settings.ts";
 /** The server a background-server subcommand acts on. */
 export type AstroServer = "dev" | "preview";
 
+/** A background-server subcommand: what is done to the server. */
+export type AstroServerVerb = "stop" | "status" | "logs";
+
 /**
  * Base for the background-server subcommands: which server they act on, `dev`
- * unless {@link server} says otherwise.
+ * unless `server()` names `preview`.
  */
 export abstract class AstroServerControlSettings extends AstroSettings {
   #server: AstroServer = "dev";
@@ -28,7 +31,7 @@ export abstract class AstroServerControlSettings extends AstroSettings {
   }
 
   /** The verb after the server: `stop`, `status` or `logs`. */
-  protected abstract verb(): string;
+  protected abstract verb(): AstroServerVerb;
 
   /** The server, then the verb: `dev stop`. */
   protected override subcommand(): string[] {
@@ -39,7 +42,7 @@ export abstract class AstroServerControlSettings extends AstroSettings {
 /** Settings for `astro <server> stop` (stop the project's background server). */
 export class AstroStopSettings extends AstroServerControlSettings {
   /** The verb: `stop`. */
-  protected override verb(): string {
+  protected override verb(): AstroServerVerb {
     return "stop";
   }
 }
@@ -50,7 +53,7 @@ export class AstroStopSettings extends AstroServerControlSettings {
  */
 export class AstroStatusSettings extends AstroServerControlSettings {
   /** The verb: `status`. */
-  protected override verb(): string {
+  protected override verb(): AstroServerVerb {
     return "status";
   }
 }
@@ -69,7 +72,7 @@ export class AstroLogsSettings extends AstroServerControlSettings {
   }
 
   /** The verb: `logs`. */
-  protected override verb(): string {
+  protected override verb(): AstroServerVerb {
     return "logs";
   }
 

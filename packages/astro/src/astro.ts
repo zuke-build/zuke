@@ -41,6 +41,7 @@ export {
   AstroLogsSettings,
   type AstroServer,
   AstroServerControlSettings,
+  type AstroServerVerb,
   AstroStatusSettings,
   AstroStopSettings,
 } from "./control.ts";

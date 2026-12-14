@@ -27,6 +27,7 @@ export {
   type AstroServer,
   AstroServerControlSettings,
   AstroServerSettings,
+  type AstroServerVerb,
   AstroSettings,
   type AstroSeverity,
   AstroStatusSettings,
