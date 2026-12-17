@@ -20,6 +20,7 @@
  */
 
 import { asObject } from "./json_shape.ts";
+import { messageOf } from "./internal.ts";
 import { askRegistry } from "./outdated_registry.ts";
 import type { LockedSpecifier } from "./outdated.ts";
 
@@ -77,9 +78,8 @@ export function lockedNpmPackages(
     parsed = JSON.parse(lockText);
   } catch (error) {
     throw new Error(
-      `outdated: package-lock.json is not valid JSON (${
-        error instanceof Error ? error.message : String(error)
-      }). Run \`npm install\` to rewrite it.`,
+      `outdated: package-lock.json is not valid JSON (${messageOf(error)}). ` +
+        "Run `npm install` to rewrite it.",
     );
   }
   const packages = asObject(asObject(parsed)?.packages);
