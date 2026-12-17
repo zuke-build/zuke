@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.21.0](https://github.com/zuke-build/zuke/compare/cli-v2.20.0...cli-v2.21.0) (2026-12-17)
+
+
+### Features
+
+* **core:** read package-lock.json for outdated on Node ([#1332](https://github.com/zuke-build/zuke/issues/1332)) ([2680386](https://github.com/zuke-build/zuke/commit/26803863e9a3f0940c3d7e7e13e1acc0cdb5ca34))
+
 ## [2.20.0](https://github.com/zuke-build/zuke/compare/cli-v2.19.0...cli-v2.20.0) (2026-12-14)
 
 
