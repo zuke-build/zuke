@@ -67,15 +67,24 @@ test("lockedNpmPackages reads the dependencies package.json declares", () => {
         version: "1.80.0",
         resolved: `${NPMJS}/@zuke-build/core/-/core-1.80.0.tgz`,
       },
-      "node_modules/typescript": { version: "7.0.2" },
+      "node_modules/typescript": {
+        version: "7.0.2",
+        resolved: `${NPMJS}/typescript/-/typescript-7.0.2.tgz`,
+      },
       // An alias is asked about under the package it really is.
       "node_modules/yaml": {
         name: "@jsr/std__yaml",
         version: "1.2.0",
         resolved: `${NPMJS}/@jsr/std__yaml/-/std__yaml-1.2.0.tgz`,
       },
-      "node_modules/fsevents": { version: "2.3.3" },
-      "node_modules/react": { version: "19.0.0" },
+      "node_modules/fsevents": {
+        version: "2.3.3",
+        resolved: `${NPMJS}/fsevents/-/fsevents-2.3.3.tgz`,
+      },
+      "node_modules/react": {
+        version: "19.0.0",
+        resolved: `${NPMJS}/react/-/react-19.0.0.tgz`,
+      },
       // Transitive: not the project's own, so not reported.
       "node_modules/semver": { version: "7.0.0" },
     },
@@ -163,27 +172,32 @@ test("lockedNpmPackages marks a dependency installed from elsewhere", () => {
   );
 });
 
-test("lockedNpmPackages never offers a scoped package with no recorded source", () => {
-  // npm omits `resolved` under omit-lockfile-registry-resolved. A scoped
-  // package may then come from a private registry mapped in .npmrc, so its
-  // name must not be sent to the public one. An unscoped package has no
-  // scope to map, and is still asked about.
+test("lockedNpmPackages never offers a package with no recorded source", () => {
+  // npm omits `resolved` under omit-lockfile-registry-resolved. `.npmrc` may
+  // then map the package's scope, or the whole project, to a private
+  // registry, so the name must not be sent to the public one, scoped or not.
   const text = npmLock(
-    { dependencies: { "@corp/internal": "^1", leftpad: "^1" } },
+    { dependencies: { "@corp/internal": "^1", "corp-billing-sdk": "^1" } },
     {
       "node_modules/@corp/internal": { version: "1.0.0" },
-      "node_modules/leftpad": { version: "1.0.0" },
+      "node_modules/corp-billing-sdk": { version: "2.0.0" },
     },
   );
+  const reason = "the lock records no source for it, so it may come from a " +
+    "private registry";
   assertEquals(lockedNpmPackages(text, NPMJS), [
     {
       specifier: "@corp/internal@^1",
       name: "@corp/internal",
       resolved: "1.0.0",
-      unreachable: "the lock records no source for this scoped package, " +
-        "which may come from a private registry",
+      unreachable: reason,
     },
-    { specifier: "leftpad@^1", name: "leftpad", resolved: "1.0.0" },
+    {
+      specifier: "corp-billing-sdk@^1",
+      name: "corp-billing-sdk",
+      resolved: "2.0.0",
+      unreachable: reason,
+    },
   ]);
 });
 

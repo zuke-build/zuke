@@ -445,9 +445,9 @@ dependency your `package.json` declares (transitive ones are left to whatever
 declares them) with the `latest` tag on the npm registry, with the same report,
 the same `--exit-code`, and the same list of packages it could not check. A
 package served from another registry, such as a JSR package installed through
-`npm.jsr.io`, is listed as one it could not check, and so is a scoped package
-whose lock entry records no source: its scope may point at a private registry,
-so its name is never sent to the public one. `--update` and `--min-dep-age` are
+`npm.jsr.io`, is listed as one it could not check, and so is a package whose
+lock entry records no source: `.npmrc` may point it at a private registry, so
+its name is never sent to the public one. `--update` and `--min-dep-age` are
 Deno-only and are refused on Node: `zuke relock` re-resolves `package-lock.json`
 to the newest versions `package.json` allows.
 
