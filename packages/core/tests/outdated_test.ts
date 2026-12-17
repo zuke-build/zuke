@@ -127,6 +127,7 @@ test("findOutdated reports only the packages that are behind", async () => {
     });
     const seen: string[] = [];
     const report = await findOutdated({
+      ecosystem: "jsr",
       lockPath,
       registry: "https://registry.test",
       fetch: registryFetch(
@@ -159,6 +160,7 @@ test("findOutdated asks the registry once per package name", async () => {
     });
     const seen: string[] = [];
     const { behind } = await findOutdated({
+      ecosystem: "jsr",
       lockPath,
       registry: "https://registry.test",
       fetch: registryFetch({ "@std/yaml": "1.3.0" }, seen),
@@ -180,6 +182,7 @@ test("findOutdated lists a package once however many ranges resolve it to one ve
       "jsr:@zuke/core@^1.60.0": "1.66.0",
     });
     const report = await findOutdated({
+      ecosystem: "jsr",
       lockPath,
       registry: "https://registry.test",
       fetch: registryFetch({
@@ -213,6 +216,7 @@ test("findOutdated reports a package it could not check, and still checks the re
       "jsr:@zuke/git@^1": "1.5.0",
     });
     const report = await findOutdated({
+      ecosystem: "jsr",
       lockPath,
       registry: "https://registry.test",
       fetch: registryFetch({ "@zuke/git": "1.11.0" }),
@@ -233,6 +237,7 @@ test("a transport failure is reported as unchecked, not as current", async () =>
       "jsr:@zuke/core@^1": "1.42.1",
     });
     const report = await findOutdated({
+      ecosystem: "jsr",
       lockPath,
       registry: "https://registry.test",
       fetch: () => Promise.reject(new TypeError("error sending request")),
@@ -253,6 +258,7 @@ test("a thrown non-Error still yields a readable reason", async () => {
   await withTemp(async (dir) => {
     const lockPath = await lockWith(dir, { "jsr:@zuke/git@^1": "1.5.0" });
     const report = await findOutdated({
+      ecosystem: "jsr",
       lockPath,
       registry: "https://registry.test",
       fetch: () => Promise.reject("just a string"),
@@ -267,6 +273,7 @@ test("findOutdated reports a meta document with no usable latest", async () => {
     const bodies = ["null", "{}", JSON.stringify({ latest: 7 })];
     for (const body of bodies) {
       const report = await findOutdated({
+        ecosystem: "jsr",
         lockPath,
         registry: "https://registry.test",
         fetch: () => Promise.resolve(new Response(body)),
@@ -289,6 +296,7 @@ test("an unreachable package is reported once, not once per specifier", async ()
       "jsr:@private/thing@^1.0.0": "1.0.0",
     });
     const report = await findOutdated({
+      ecosystem: "jsr",
       lockPath,
       registry: "https://registry.test",
       fetch: registryFetch({}),
@@ -301,7 +309,7 @@ test("findOutdated names the missing lock rather than reporting nothing", async 
   await withTemp(async (dir) => {
     // "Nothing is behind" and "I never read a lock" must not look the same.
     await assertRejects(
-      () => findOutdated({ lockPath: `${dir}/absent.lock` }),
+      () => findOutdated({ ecosystem: "jsr", lockPath: `${dir}/absent.lock` }),
       Error,
       "no lock file at",
     );
@@ -310,10 +318,11 @@ test("findOutdated names the missing lock rather than reporting nothing", async 
 
 test("formatOutdated aligns the report and says how to refresh", () => {
   assertEquals(
-    formatOutdated({ behind: [], unchecked: [] }),
+    formatOutdated({ ecosystem: "jsr", behind: [], unchecked: [] }),
     "Every JSR package the lock resolves is at its latest release.",
   );
   const one = formatOutdated({
+    ecosystem: "jsr",
     behind: [
       {
         name: "@zuke/git",
@@ -339,6 +348,7 @@ test("formatOutdated aligns the report and says how to refresh", () => {
   assertEquals(one.includes("deno outdated"), false);
 
   const two = formatOutdated({
+    ecosystem: "jsr",
     behind: [
       {
         name: "@zuke/git",
@@ -368,7 +378,7 @@ test("formatOutdated names what it could not check, however the run went", () =>
   }];
   // Nothing behind, but nothing answered either: the current-everything line
   // must not appear, because it would be a confident wrong answer.
-  const offline = formatOutdated({ behind: [], unchecked });
+  const offline = formatOutdated({ ecosystem: "jsr", behind: [], unchecked });
   assertEquals(offline.includes("at its latest release"), false);
   assertEquals(offline.includes("1 package could not be checked:"), true);
   assertEquals(
@@ -378,6 +388,7 @@ test("formatOutdated names what it could not check, however the run went", () =>
 
   // Both sections, in order, separated by a blank line.
   const mixed = formatOutdated({
+    ecosystem: "jsr",
     behind: [{
       name: "@zuke/git",
       specifier: "jsr:@zuke/git@^1",
@@ -394,6 +405,7 @@ test("formatOutdated names what it could not check, however the run went", () =>
   );
 
   const many = formatOutdated({
+    ecosystem: "jsr",
     behind: [],
     unchecked: [
       ...unchecked,
@@ -420,6 +432,7 @@ test("findOutdated targets the newest release Deno would install", async () => {
     // `latest` (1.3.0, an hour old) is not one a lock can move to — and
     // neither is a yanked release, a prerelease, or one of unknown age.
     const { behind, unchecked } = await findOutdated({
+      ecosystem: "jsr",
       lockPath,
       registry: "https://registry.test",
       fetch: metaFetch({
@@ -444,6 +457,7 @@ test("findOutdated is silent when every newer release is too young", async () =>
   await withTemp(async (dir) => {
     const lockPath = await lockWith(dir, { "jsr:@zuke/core@1.66.0": "1.66.0" });
     const report = await findOutdated({
+      ecosystem: "jsr",
       lockPath,
       registry: "https://registry.test",
       fetch: metaFetch({
@@ -454,7 +468,7 @@ test("findOutdated is silent when every newer release is too young", async () =>
         },
       }),
     });
-    assertEquals(report, { behind: [], unchecked: [] });
+    assertEquals(report, { ecosystem: "jsr", behind: [], unchecked: [] });
   });
 });
 
@@ -462,6 +476,7 @@ test("findOutdated still compares a prerelease-only package", async () => {
   await withTemp(async (dir) => {
     const lockPath = await lockWith(dir, { "jsr:@x/alpha@*": "0.1.0-alpha.1" });
     const { behind } = await findOutdated({
+      ecosystem: "jsr",
       lockPath,
       registry: "https://registry.test",
       fetch: metaFetch({
@@ -527,6 +542,7 @@ test("findOutdated honours a --min-dep-age of 0", async () => {
   await withTemp(async (dir) => {
     const lockPath = await lockWith(dir, { "jsr:@zuke/core@^1": "1.66.0" });
     const { behind } = await findOutdated({
+      ecosystem: "jsr",
       lockPath,
       registry: "https://registry.test",
       minDepAge: "0",

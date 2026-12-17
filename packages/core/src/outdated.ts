@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 /**
- * The `outdated` command: which JSR packages the lock resolves are behind
- * their latest release.
+ * The `outdated` command: which packages the lock resolves are behind their
+ * latest release — the JSR packages `deno.lock` resolves on Deno, and the
+ * dependencies `package-lock.json` resolves on Node (see `outdated_npm.ts`).
  *
  * It exists because nothing else answers that question for a build whose
  * specifiers are written inline (`jsr:@zuke/git@^1` in `zuke.ts`) rather than
@@ -23,16 +24,35 @@
  * @module
  */
 
-import { httpJson } from "./http.ts";
+import { askRegistry } from "./outdated_registry.ts";
 import { messageOf, readTextOrNull } from "./internal.ts";
+import { ON_DENO } from "./runtime.ts";
+import {
+  type LockedNpmPackage,
+  lockedNpmPackages,
+  NPM_LOCK_PATH,
+  NPM_REGISTRY,
+  npmLatest,
+} from "./outdated_npm.ts";
 
 /** The default JSR registry origin; overridden in tests. */
 export const JSR_REGISTRY = "https://jsr.io";
 
-/** The lock file an unqualified run reads. */
+/** The lock file an unqualified run on Deno reads. */
 export const DEFAULT_LOCK_PATH = "deno.lock";
 
-/** A JSR package whose resolved version is behind the registry's latest. */
+/**
+ * Which lock and registry `outdated` reads: `jsr` is `deno.lock` and JSR,
+ * `npm` is `package-lock.json` and the npm registry.
+ */
+export type OutdatedEcosystem = "jsr" | "npm";
+
+/** The ecosystem of the runtime the build runs on: JSR on Deno, npm on Node. */
+export function runtimeEcosystem(): OutdatedEcosystem {
+  return ON_DENO ? "jsr" : "npm";
+}
+
+/** A package whose resolved version is behind the registry's latest. */
 export interface OutdatedPackage {
   /** The package name, e.g. `@zuke/git`. */
   name: string;
@@ -40,7 +60,10 @@ export interface OutdatedPackage {
   specifier: string;
   /** The version the lock resolves that specifier to. */
   resolved: string;
-  /** The newest version the registry publishes that Deno would install. */
+  /**
+   * The newest version the registry publishes that would install: for JSR,
+   * the newest Deno's release age allows; for npm, the `latest` tag.
+   */
   latest: string;
 }
 
@@ -50,12 +73,14 @@ export interface UncheckedPackage {
   name: string;
   /** The version the lock resolves — reported so the line is still useful. */
   resolved: string;
-  /** Why there is no answer: the transport error, or a meta document with no `latest`. */
+  /** Why there is no answer: the transport error, a document with no version, or a source other than the registry. */
   reason: string;
 }
 
 /** What {@link findOutdated} found: the stale packages, and the unanswered ones. */
 export interface OutdatedReport {
+  /** The lock and registry the report read, which words its summary. */
+  ecosystem: OutdatedEcosystem;
   /** Packages resolved to a version older than the registry's latest. */
   behind: OutdatedPackage[];
   /**
@@ -72,21 +97,33 @@ export interface OutdatedReport {
 
 /** Options for {@link findOutdated}. */
 export interface OutdatedOptions {
-  /** The lock file to read (default {@link DEFAULT_LOCK_PATH}). */
+  /**
+   * Which lock and registry to read (default {@link runtimeEcosystem}, so a
+   * build on Node reads `package-lock.json`).
+   */
+  ecosystem?: OutdatedEcosystem;
+  /**
+   * The lock file to read (default {@link DEFAULT_LOCK_PATH} for JSR,
+   * `package-lock.json` for npm).
+   */
   lockPath?: string;
-  /** The registry origin to query (default {@link JSR_REGISTRY}). */
+  /** The registry origin to query (default JSR's or npm's). */
   registry?: string;
   /** The `fetch` to use; injected so the command is testable without network. */
   fetch?: typeof fetch;
   /**
    * How old a release must be to count, in any form Deno's `--min-dep-age`
    * takes (see {@link minDepAgeCutoff}); Deno's 24-hour default when omitted.
-   * `--update` passes it on to `deno install` as well.
+   * `--update` passes it on to `deno install` as well. JSR only: npm has no
+   * such default, and the npm reading refuses the option.
    */
   minDepAge?: string;
 }
 
-/** One `jsr:` entry of a lock file's `specifiers` map. */
+/**
+ * One package a lock resolves: a `jsr:` entry of `deno.lock`'s `specifiers`
+ * map, or a dependency `package-lock.json` resolves.
+ */
 export interface LockedSpecifier {
   /** The specifier as written, e.g. `jsr:@zuke/git@^1`. */
   specifier: string;
@@ -253,8 +290,8 @@ function installableLatest(
 }
 
 /**
- * The JSR packages the lock at `lockPath` resolves to a version older than the
- * registry's latest, and the ones the registry could not answer for.
+ * The packages the lock at `lockPath` resolves to a version older than the
+ * registry's latest — JSR's for `deno.lock`, npm's for `package-lock.json` — and the ones the registry could not answer for.
  *
  * One registry request, and one reported line, per distinct package name
  * (per resolved version, where ranges split it), whatever the number of
@@ -266,25 +303,28 @@ function installableLatest(
 export async function findOutdated(
   options: OutdatedOptions = {},
 ): Promise<OutdatedReport> {
-  // First, so a malformed value fails before the lock or the network is read.
-  const cutoff = minDepAgeCutoff(options.minDepAge, Date.now());
-  const lockPath = options.lockPath ?? DEFAULT_LOCK_PATH;
-  const lockText = await readTextOrNull(lockPath);
+  const ecosystem = options.ecosystem ?? runtimeEcosystem();
+  // First, so a bad value fails before the lock or the network is read.
+  const source = ecosystem === "jsr" ? jsrSource(options) : npmSource(options);
+  const lockText = await readTextOrNull(source.lockPath);
   if (lockText === null) {
     throw new Error(
-      `outdated: no lock file at "${lockPath}", so there are no resolved ` +
-        "versions to compare. Run the build once, or `deno install`, to " +
-        "write one.",
+      `outdated: no lock file at "${source.lockPath}", so there are no ` +
+        `resolved versions to compare. ${source.writeLock}`,
     );
   }
-  const registry = options.registry ?? JSR_REGISTRY;
   const behind: OutdatedPackage[] = [];
   const unchecked: UncheckedPackage[] = [];
   const answers = new Map<string, string | null | Error>();
-  for (const entry of lockedJsrSpecifiers(lockText)) {
-    let answer = answers.get(entry.name);
+  for (const entry of source.entries(lockText)) {
+    // A dependency installed from elsewhere (git, a tarball, a scoped
+    // registry) is not asked about: the registry's package of that name is
+    // not the one the project runs.
+    let answer = entry.unreachable === undefined
+      ? answers.get(entry.name)
+      : new Error(entry.unreachable);
     if (answer === undefined) {
-      answer = await readLatest(registry, entry.name, cutoff, options.fetch);
+      answer = await source.latest(entry.name);
       answers.set(entry.name, answer);
     }
     if (answer instanceof Error) {
@@ -298,7 +338,7 @@ export async function findOutdated(
       }
       continue;
     }
-    // `null`: every newer release is still too young for Deno to install.
+    // `null`: every newer JSR release is still too young for Deno to install.
     if (answer === null || !isBehind(entry.resolved, answer)) continue;
     // Once per package and resolved version: every wrapper depends on its
     // own range of core, and a dozen ranges resolving one version are one
@@ -314,38 +354,76 @@ export async function findOutdated(
       latest: answer,
     });
   }
-  return { behind, unchecked };
+  return { ecosystem, behind, unchecked };
+}
+
+/** Where one ecosystem's lock is, how to read it, and how to ask its registry. */
+interface OutdatedSource {
+  /** The lock file to read. */
+  lockPath: string;
+  /** The sentence telling a person how to write a missing lock. */
+  writeLock: string;
+  /** The packages the lock resolves, each saying if its registry can be asked. */
+  entries: (lockText: string) => LockedNpmPackage[];
+  /** The registry's latest for a package, `null` when none is old enough. */
+  latest: (name: string) => Promise<string | null | Error>;
+}
+
+/** The JSR reading: `deno.lock`, and `meta.json` filtered by release age. */
+function jsrSource(options: OutdatedOptions): OutdatedSource {
+  const cutoff = minDepAgeCutoff(options.minDepAge, Date.now());
+  const registry = options.registry ?? JSR_REGISTRY;
+  return {
+    lockPath: options.lockPath ?? DEFAULT_LOCK_PATH,
+    writeLock: "Run the build once, or `deno install`, to write one.",
+    // Every JSR package comes from JSR, so every one can be asked about.
+    entries: (lockText) =>
+      lockedJsrSpecifiers(lockText).map((entry) => ({
+        ...entry,
+        unreachable: undefined,
+      })),
+    latest: (name) => readLatest(registry, name, cutoff, options.fetch),
+  };
+}
+
+/**
+ * The npm reading: `package-lock.json`, and the registry's `latest` tag.
+ *
+ * @throws If `--min-dep-age` was given: it is Deno's setting, and a cutoff
+ * applied here would be one npm itself never uses.
+ */
+function npmSource(options: OutdatedOptions): OutdatedSource {
+  if (options.minDepAge !== undefined) {
+    throw new Error(
+      "outdated: --min-dep-age applies to JSR packages only; a Node " +
+        "project's report compares against the npm registry's latest tag.",
+    );
+  }
+  const registry = options.registry ?? NPM_REGISTRY;
+  return {
+    lockPath: options.lockPath ?? NPM_LOCK_PATH,
+    writeLock: "Run `npm install` to write one.",
+    entries: (lockText) => lockedNpmPackages(lockText, registry),
+    latest: (name) => npmLatest(registry, name, options.fetch),
+  };
 }
 
 /**
  * The newest version of `name` Deno would install, `null` when every release
  * is still too young, or the reason there is no answer.
- *
- * An `Error` rather than `undefined`: a transport failure and a 404 are both
- * "no answer", and the difference between them is exactly what the caller has
- * to print — an offline runner reported as an up-to-date one is the failure
- * this command exists to prevent.
  */
-async function readLatest(
+function readLatest(
   registry: string,
   name: string,
   cutoff: number,
   fetchImpl?: typeof fetch,
 ): Promise<string | null | Error> {
-  try {
-    const meta = await httpJson<unknown>(
-      `${registry}/${name}/meta.json`,
-      fetchImpl === undefined ? {} : { fetch: fetchImpl },
-    );
-    const latest = installableLatest(meta, cutoff);
-    return latest !== undefined ? latest : new Error(
-      "the registry's meta.json carries no latest version",
-    );
-  } catch (error) {
-    // A 404, a rename, a private scope, or an offline runner — each of which
-    // the caller reports as unchecked, with this as the reason.
-    return error instanceof Error ? error : new Error(String(error));
-  }
+  return askRegistry(
+    `${registry}/${name}/meta.json`,
+    fetchImpl,
+    (meta) => installableLatest(meta, cutoff),
+    "the registry's meta.json carries no latest version",
+  );
 }
 
 /**
@@ -354,7 +432,7 @@ async function readLatest(
  * everything is current when there is neither.
  */
 export function formatOutdated(report: OutdatedReport): string {
-  const { behind, unchecked } = report;
+  const { ecosystem, behind, unchecked } = report;
   const lines: string[] = [];
   if (behind.length > 0) {
     const width = Math.max(...behind.map((p) => p.name.length));
@@ -370,12 +448,18 @@ export function formatOutdated(report: OutdatedReport): string {
       // route is still the only alternative: neither `--reload` flavour
       // re-resolves a locked version on its own, and `deno outdated --update`
       // reads manifests, so it cannot see an inline `jsr:` specifier — which
-      // is the case this command exists for.
-      `${count} behind. Run \`outdated --update\` to move them, or name ` +
-        "packages to move only those.",
+      // is the case this command exists for. On npm, `relock` re-resolves the
+      // whole lock within package.json's ranges.
+      ecosystem === "jsr"
+        ? `${count} behind. Run \`outdated --update\` to move them, or name ` +
+          "packages to move only those."
+        : `${count} behind. Run \`zuke relock\` to move them within ` +
+          "package.json's ranges, or widen a range to go past it.",
     );
   } else if (unchecked.length === 0) {
-    return "Every JSR package the lock resolves is at its latest release.";
+    return ecosystem === "jsr"
+      ? "Every JSR package the lock resolves is at its latest release."
+      : "Every dependency package.json declares is at its latest release.";
   }
   if (unchecked.length > 0) {
     if (lines.length > 0) lines.push("");

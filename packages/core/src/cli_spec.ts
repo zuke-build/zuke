@@ -73,7 +73,7 @@ export const REGISTER_COMMAND = "register";
 /** The `doc` command: print a package's API docs, isolated from the repo. */
 export const DOC_COMMAND = "doc";
 
-/** The `outdated` command: report JSR packages the lock resolves behind. */
+/** The `outdated` command: report packages the lock resolves behind. */
 export const OUTDATED_COMMAND = "outdated";
 
 /** Every reserved command, in help and completion order. */
@@ -166,10 +166,10 @@ export const RESERVED_COMMANDS: readonly ReservedCommand[] = [
   {
     name: OUTDATED_COMMAND,
     description:
-      "Report JSR packages the deno.lock resolves behind their latest (Deno builds)",
+      "Report the packages the lock resolves behind their latest (deno.lock or package-lock.json)",
     usage: ["outdated [--update [<package>...]] [--exit-code]"],
     detail:
-      "Compares what the lock resolves against each package's latest release, and with --update moves them up.\n\nIt needs the network, which is why it is a command rather than a line in --list: those stay offline and instant. It exists because a build whose specifiers are written inline, such as jsr:@zuke/git@^1, gets no signal from deno outdated at all — that reads manifests, and an inline specifier is in no manifest.",
+      "Compares what the lock resolves against each package's latest release, and with --update moves them up. On Deno it reads deno.lock and asks JSR; on Node it reads package-lock.json for the dependencies package.json declares and asks the npm registry, and --update and --min-dep-age do not apply (zuke relock re-resolves package-lock.json).\n\nIt needs the network, which is why it is a command rather than a line in --list: those stay offline and instant. It exists because a build whose specifiers are written inline, such as jsr:@zuke/git@^1, gets no signal from deno outdated at all — that reads manifests, and an inline specifier is in no manifest.",
   },
 ];
 

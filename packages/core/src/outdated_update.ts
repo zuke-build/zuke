@@ -32,6 +32,7 @@ import {
   findOutdated,
   lockedJsrSpecifiers,
   type OutdatedOptions,
+  runtimeEcosystem,
 } from "./outdated.ts";
 
 /** A package whose resolved version moved. */
@@ -325,6 +326,14 @@ function specifierByName(lockText: string): Map<string, string> {
 export async function updateOutdated(
   options: UpdateOptions = {},
 ): Promise<UpdateReport> {
+  if ((options.ecosystem ?? runtimeEcosystem()) === "npm") {
+    // Moving entries is a deno.lock edit; npm re-resolves its whole lock.
+    throw new Error(
+      "outdated: --update does not apply to package-lock.json. Run " +
+        "`zuke relock`, which re-resolves it to the newest versions " +
+        "package.json allows.",
+    );
+  }
   const lockPath = options.lockPath ?? DEFAULT_LOCK_PATH;
   // Before anything is read or written, so a bad value changes nothing.
   const entrypoints = (options.entrypoints ?? []).map(entrypointPath);

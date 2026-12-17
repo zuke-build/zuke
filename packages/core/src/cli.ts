@@ -251,7 +251,7 @@ export interface ParsedArgs {
   doc: boolean;
   /** The spec to document (the positional after `doc`): a `jsr:`/`npm:` URL or a path. */
   docSpec?: string;
-  /** The `outdated` command was requested (report JSR packages behind their latest). */
+  /** The `outdated` command was requested (report packages behind their latest). */
   outdated: boolean;
   /** Exit non-zero when `outdated` found something (`--exit-code`). */
   exitCode: boolean;

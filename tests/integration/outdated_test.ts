@@ -58,6 +58,7 @@ async function runOutdated(
     );
     return await runCli(OutdatedBuild, ["outdated", ...args], {
       outdatedOptions: {
+        ecosystem: "jsr",
         lockPath,
         registry: "https://registry.test",
         fetch: registryFetch(latest),
@@ -105,7 +106,9 @@ test("an offline run is reported as unchecked, and --exit-code fails on it", asy
       lockPath,
       JSON.stringify({ specifiers: { "jsr:@zuke/git@^1": "1.5.0" } }),
     );
+    const ecosystem: "jsr" | "npm" = "jsr";
     const options = {
+      ecosystem,
       lockPath,
       registry: "https://registry.test",
       fetch: () => Promise.reject(new TypeError("error sending request")),
@@ -134,7 +137,7 @@ test("outdated names a missing lock and fails", async () => {
   const dir = await FileTasks.makeTempDirectory();
   try {
     const { code, err } = await runCli(OutdatedBuild, ["outdated"], {
-      outdatedOptions: { lockPath: `${dir}/absent.lock` },
+      outdatedOptions: { ecosystem: "jsr", lockPath: `${dir}/absent.lock` },
     });
     // "Nothing is behind" and "I never read a lock" must not look the same.
     assertEquals(code, 1);
@@ -196,6 +199,7 @@ async function runUpdate(
       ...args,
     ], {
       outdatedOptions: {
+        ecosystem: "jsr",
         lockPath,
         registry: "https://registry.test",
         fetch: registryFetch(latest),
@@ -343,6 +347,7 @@ test("outdated does not offer a release Deno is still too young to install", asy
       "--exit-code",
     ], {
       outdatedOptions: {
+        ecosystem: "jsr",
         lockPath,
         registry: "https://registry.test",
         fetch: () => Promise.resolve(new Response(JSON.stringify(meta))),
@@ -385,6 +390,7 @@ test("outdated --update --min-dep-age passes the age on to the resolver", async 
       "--entrypoint=b/zuke.ts",
     ], {
       outdatedOptions: {
+        ecosystem: "jsr",
         lockPath,
         registry: "https://registry.test",
         fetch: () => Promise.resolve(new Response(JSON.stringify(meta))),
@@ -418,6 +424,7 @@ test("outdated rejects a --min-dep-age it cannot read, before asking the registr
     "--min-dep-age=soon",
   ], {
     outdatedOptions: {
+      ecosystem: "jsr",
       lockPath: "/nonexistent/deno.lock",
       fetch: () => {
         asked = true;
@@ -445,7 +452,91 @@ test("outdated refuses an empty --min-dep-age rather than defaulting", async () 
     "outdated",
     "--min-dep-age",
     "",
-  ], { outdatedOptions: { lockPath: "/nonexistent/deno.lock" } });
+  ], {
+    outdatedOptions: { ecosystem: "jsr", lockPath: "/nonexistent/deno.lock" },
+  });
   assertEquals(code, 1);
   assertEquals(err.includes('--min-dep-age ""'), true, err);
+});
+
+/** Run `outdated` against a temp `package-lock.json` and an npm-shaped registry. */
+async function runNpmOutdated(
+  args: string[],
+  latest: Record<string, string>,
+  lock: unknown = {
+    lockfileVersion: 3,
+    packages: {
+      "": { dependencies: { "@zuke-build/core": "^1" } },
+      "node_modules/@zuke-build/core": { version: "1.80.0" },
+    },
+  },
+) {
+  const dir = await FileTasks.makeTempDirectory();
+  try {
+    const lockPath = `${dir}/package-lock.json`;
+    await FileTasks.writeText(lockPath, JSON.stringify(lock));
+    const ecosystem: "jsr" | "npm" = "npm";
+    return await runCli(OutdatedBuild, ["outdated", ...args], {
+      outdatedOptions: {
+        ecosystem,
+        lockPath,
+        registry: "https://registry.test",
+        fetch: (input: string | URL | Request) => {
+          const url = String(input instanceof Request ? input.url : input);
+          const match = /^https:\/\/registry\.test\/(.+)\/latest$/.exec(url);
+          const version = match === null ? undefined : latest[match[1]];
+          return Promise.resolve(
+            version === undefined
+              ? new Response("nope", { status: 404 })
+              : new Response(JSON.stringify({ version })),
+          );
+        },
+      },
+    });
+  } finally {
+    await FileTasks.remove(dir, { recursive: true });
+  }
+}
+
+test("outdated reads package-lock.json on npm and gates on --exit-code", async () => {
+  const stale = await runNpmOutdated([], { "@zuke-build/core": "1.93.0" });
+  assertEquals(stale.code, 0);
+  assertEquals(stale.out.includes("@zuke-build/core  1.80.0  →  1.93.0"), true);
+  assertEquals(stale.out.includes("zuke relock"), true);
+
+  const gated = await runNpmOutdated(["--exit-code"], {
+    "@zuke-build/core": "1.93.0",
+  });
+  assertEquals(gated.code, 1);
+
+  const current = await runNpmOutdated(["--exit-code"], {
+    "@zuke-build/core": "1.80.0",
+  });
+  assertEquals(current.code, 0);
+  assertEquals(
+    current.out.includes("Every dependency package.json declares"),
+    true,
+  );
+});
+
+test("outdated refuses --update and --min-dep-age on npm with exit 1", async () => {
+  const update = await runNpmOutdated(["--update"], {});
+  assertEquals(update.code, 1);
+  assertEquals(update.err.includes("zuke relock"), true);
+
+  const age = await runNpmOutdated(["--min-dep-age", "0"], {});
+  assertEquals(age.code, 1);
+  assertEquals(age.err.includes("--min-dep-age applies to JSR"), true);
+});
+
+test("outdated fails on an npm lock it cannot read, rather than reporting none", async () => {
+  // Lockfile version 1 (npm 6): no `packages` map, so nothing it could compare.
+  const { code, out, err } = await runNpmOutdated(
+    [],
+    {},
+    { lockfileVersion: 1, dependencies: { lodash: { version: "1.0.0" } } },
+  );
+  assertEquals(code, 1);
+  assertEquals(err.includes("npm 7 or later"), true);
+  assertEquals(out.includes("at its latest release"), false);
 });
