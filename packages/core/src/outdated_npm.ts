@@ -61,7 +61,9 @@ export const NPM_WORDING: OutdatedWording = {
  * `package.json` writes it. An entry the lock records with no version (a
  * workspace link, a `file:` directory) is skipped: it is the project's own
  * source. One whose `resolved` is not under `registry` is kept, marked
- * `unreachable`.
+ * `unreachable`, and so is a scoped one with no `resolved` at all: its scope
+ * may be mapped to a private registry, whose package names must not be sent
+ * to `registry`.
  *
  * @throws If the text is not a lock this can read — not JSON, or lockfile
  * version 1 (npm 6), which has no `packages` map. Reporting no packages
@@ -105,10 +107,17 @@ export function lockedNpmPackages(
         resolved: version,
       };
       const resolved = locked.resolved;
-      if (
-        typeof resolved === "string" && !resolved.startsWith(`${registry}/`)
-      ) {
-        entry.unreachable = `installed from ${resolved}, not ${registry}`;
+      if (typeof resolved === "string") {
+        if (!resolved.startsWith(`${registry}/`)) {
+          entry.unreachable = `installed from ${resolved}, not ${registry}`;
+        }
+      } else if (entry.name.startsWith("@")) {
+        // npm leaves `resolved` out under `omit-lockfile-registry-resolved`,
+        // and a scope can be mapped to a private registry in `.npmrc`. Asking
+        // the public registry would then send a private package's name there,
+        // and could report a stranger's same-named package as its latest.
+        entry.unreachable = "the lock records no source for this scoped " +
+          "package, which may come from a private registry";
       }
       entries.push(entry);
     }

@@ -69,7 +69,11 @@ test("lockedNpmPackages reads the dependencies package.json declares", () => {
       },
       "node_modules/typescript": { version: "7.0.2" },
       // An alias is asked about under the package it really is.
-      "node_modules/yaml": { name: "@jsr/std__yaml", version: "1.2.0" },
+      "node_modules/yaml": {
+        name: "@jsr/std__yaml",
+        version: "1.2.0",
+        resolved: `${NPMJS}/@jsr/std__yaml/-/std__yaml-1.2.0.tgz`,
+      },
       "node_modules/fsevents": { version: "2.3.3" },
       "node_modules/react": { version: "19.0.0" },
       // Transitive: not the project's own, so not reported.
@@ -159,6 +163,30 @@ test("lockedNpmPackages marks a dependency installed from elsewhere", () => {
   );
 });
 
+test("lockedNpmPackages never offers a scoped package with no recorded source", () => {
+  // npm omits `resolved` under omit-lockfile-registry-resolved. A scoped
+  // package may then come from a private registry mapped in .npmrc, so its
+  // name must not be sent to the public one. An unscoped package has no
+  // scope to map, and is still asked about.
+  const text = npmLock(
+    { dependencies: { "@corp/internal": "^1", leftpad: "^1" } },
+    {
+      "node_modules/@corp/internal": { version: "1.0.0" },
+      "node_modules/leftpad": { version: "1.0.0" },
+    },
+  );
+  assertEquals(lockedNpmPackages(text, NPMJS), [
+    {
+      specifier: "@corp/internal@^1",
+      name: "@corp/internal",
+      resolved: "1.0.0",
+      unreachable: "the lock records no source for this scoped package, " +
+        "which may come from a private registry",
+    },
+    { specifier: "leftpad@^1", name: "leftpad", resolved: "1.0.0" },
+  ]);
+});
+
 test("lockedNpmPackages refuses a lock it cannot read, rather than reporting none", () => {
   assertThrows(
     () => lockedNpmPackages("{ not json", NPMJS),
@@ -234,13 +262,23 @@ test("findOutdated reads package-lock.json for the npm ecosystem", async () => {
           devDependencies: { "@private/x": "^1", forked: "github:me/forked" },
         },
         {
-          "node_modules/@zuke-build/core": { version: "1.80.0" },
+          "node_modules/@zuke-build/core": {
+            version: "1.80.0",
+            resolved:
+              "https://registry.test/@zuke-build/core/-/core-1.80.0.tgz",
+          },
           "node_modules/forked": {
             version: "1.0.0",
             resolved: "git+ssh://git@github.com/me/forked.git#abc",
           },
-          "node_modules/@zuke-build/git": { version: "1.9.0" },
-          "node_modules/@private/x": { version: "1.0.0" },
+          "node_modules/@zuke-build/git": {
+            version: "1.9.0",
+            resolved: "https://registry.test/@zuke-build/git/-/git-1.9.0.tgz",
+          },
+          "node_modules/@private/x": {
+            version: "1.0.0",
+            resolved: "https://registry.test/@private/x/-/x-1.0.0.tgz",
+          },
         },
       ),
     );

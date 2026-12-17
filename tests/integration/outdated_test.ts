@@ -465,7 +465,10 @@ async function runNpmOutdated(
     lockfileVersion: 3,
     packages: {
       "": { dependencies: { "@zuke-build/core": "^1" } },
-      "node_modules/@zuke-build/core": { version: "1.80.0" },
+      "node_modules/@zuke-build/core": {
+        version: "1.80.0",
+        resolved: "https://registry.test/@zuke-build/core/-/core-1.80.0.tgz",
+      },
     },
   },
 ) {
