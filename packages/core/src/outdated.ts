@@ -115,13 +115,8 @@ export interface OutdatedReport {
   unchecked: UncheckedPackage[];
 }
 
-/** Options for {@link findOutdated}. */
+/** Options for {@link jsrSource} and {@link npmSource}. */
 export interface OutdatedOptions {
-  /**
-   * Which lock and registry to read (default {@link runtimeEcosystem}, so a
-   * build on Node reads `package-lock.json`).
-   */
-  ecosystem?: OutdatedEcosystem;
   /**
    * The lock file to read (default {@link DEFAULT_LOCK_PATH} for JSR,
    * `package-lock.json` for npm).
@@ -135,7 +130,7 @@ export interface OutdatedOptions {
    * How old a release must be to count, in any form Deno's `--min-dep-age`
    * takes (see {@link minDepAgeCutoff}); Deno's 24-hour default when omitted.
    * `--update` passes it on to `deno install` as well. JSR only: npm has no
-   * such default, and the npm reading refuses the option.
+   * such default, so {@link npmSource} does not take it.
    */
   minDepAge?: string;
 }
@@ -307,8 +302,10 @@ function installableLatest(
 }
 
 /**
- * The packages the lock at `lockPath` resolves to a version older than the
- * registry's latest — JSR's for `deno.lock`, npm's for `package-lock.json` — and the ones the registry could not answer for.
+ * The packages `source`'s lock resolves to a version older than its
+ * registry's latest, and the ones the registry could not answer for. Which
+ * source to read — {@link jsrSource} or {@link npmSource} — is the caller's
+ * choice, made once where the command is dispatched.
  *
  * One registry request, and one reported line, per distinct package name
  * (per resolved version, where ranges split it), whatever the number of
@@ -318,11 +315,8 @@ function installableLatest(
  * nothing at all must not read as "everything is current".
  */
 export async function findOutdated(
-  options: OutdatedOptions = {},
+  source: OutdatedSource,
 ): Promise<OutdatedReport> {
-  const ecosystem = options.ecosystem ?? runtimeEcosystem();
-  // First, so a bad value fails before the lock or the network is read.
-  const source = ecosystem === "jsr" ? jsrSource(options) : npmSource(options);
   const lockText = await readTextOrNull(source.lockPath);
   if (lockText === null) {
     throw new Error(
@@ -386,7 +380,7 @@ export interface LockedEntry extends LockedSpecifier {
 }
 
 /** Where one ecosystem's lock is, how to read it, and how to ask its registry. */
-interface OutdatedSource {
+export interface OutdatedSource {
   /** The lock file to read. */
   lockPath: string;
   /** The sentence telling a person how to write a missing lock. */
@@ -399,8 +393,13 @@ interface OutdatedSource {
   latest: (name: string) => Promise<string | null | Error>;
 }
 
-/** The JSR reading: `deno.lock`, and `meta.json` filtered by release age. */
-function jsrSource(options: OutdatedOptions): OutdatedSource {
+/**
+ * The JSR reading: `deno.lock`, and `meta.json` filtered by release age.
+ *
+ * @throws If `minDepAge` is not a form Deno takes — before the lock or the
+ * network is read.
+ */
+export function jsrSource(options: OutdatedOptions = {}): OutdatedSource {
   const cutoff = minDepAgeCutoff(options.minDepAge, Date.now());
   const registry = options.registry ?? JSR_REGISTRY;
   return {
@@ -414,18 +413,12 @@ function jsrSource(options: OutdatedOptions): OutdatedSource {
 }
 
 /**
- * The npm reading: `package-lock.json`, and the registry's `latest` tag.
- *
- * @throws If `--min-dep-age` was given: it is Deno's setting, and a cutoff
- * applied here would be one npm itself never uses.
+ * The npm reading: `package-lock.json`, and the registry's `latest` tag. It
+ * takes no release age: that is Deno's setting, and npm has no such default.
  */
-function npmSource(options: OutdatedOptions): OutdatedSource {
-  if (options.minDepAge !== undefined) {
-    throw new Error(
-      "outdated: --min-dep-age applies to JSR packages only; a Node " +
-        "project's report compares against the npm registry's latest tag.",
-    );
-  }
+export function npmSource(
+  options: Omit<OutdatedOptions, "minDepAge"> = {},
+): OutdatedSource {
   const registry = options.registry ?? NPM_REGISTRY;
   return {
     lockPath: options.lockPath ?? NPM_LOCK_PATH,

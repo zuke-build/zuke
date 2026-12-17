@@ -30,9 +30,9 @@ import { messageOf, readTextOrNull, writeTextEnsuringDir } from "./internal.ts";
 import {
   DEFAULT_LOCK_PATH,
   findOutdated,
+  jsrSource,
   lockedJsrSpecifiers,
   type OutdatedOptions,
-  runtimeEcosystem,
 } from "./outdated.ts";
 
 /** A package whose resolved version moved. */
@@ -326,18 +326,10 @@ function specifierByName(lockText: string): Map<string, string> {
 export async function updateOutdated(
   options: UpdateOptions = {},
 ): Promise<UpdateReport> {
-  if ((options.ecosystem ?? runtimeEcosystem()) === "npm") {
-    // Moving entries is a deno.lock edit; npm re-resolves its whole lock.
-    throw new Error(
-      "outdated: --update does not apply to package-lock.json. Run " +
-        "`zuke relock`, which re-resolves it to the newest versions " +
-        "package.json allows.",
-    );
-  }
   const lockPath = options.lockPath ?? DEFAULT_LOCK_PATH;
   // Before anything is read or written, so a bad value changes nothing.
   const entrypoints = (options.entrypoints ?? []).map(entrypointPath);
-  const report = await findOutdated(options);
+  const report = await findOutdated(jsrSource(options));
   const before = await readTextOrNull(lockPath);
   if (before === null) {
     throw new Error(`outdated: no lock file at "${lockPath}".`);

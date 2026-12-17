@@ -12,6 +12,7 @@ import {
 import {
   findOutdated,
   formatOutdated,
+  npmSource,
   runtimeEcosystem,
 } from "../src/outdated.ts";
 import {
@@ -19,7 +20,6 @@ import {
   NPM_WORDING,
   npmLatest,
 } from "../src/outdated_npm.ts";
-import { updateOutdated } from "../src/outdated_update.ts";
 import { withTemp } from "../../../tests/_temp.ts";
 
 /** A `fetch` answering `<name>/latest` from a name → latest-version map. */
@@ -296,8 +296,7 @@ test("findOutdated reads package-lock.json for the npm ecosystem", async () => {
         },
       ),
     );
-    const report = await findOutdated({
-      ecosystem: "npm",
+    const report = await findOutdated(npmSource({
       lockPath,
       registry: "https://registry.test",
       fetch: npmFetch(
@@ -309,7 +308,7 @@ test("findOutdated reads package-lock.json for the npm ecosystem", async () => {
         },
         seen,
       ),
-    });
+    }));
     assertEquals(report.wording, NPM_WORDING);
     assertEquals(report.behind, [{
       name: "@zuke-build/core",
@@ -338,7 +337,7 @@ test("findOutdated fails on an npm lock it cannot read", async () => {
       JSON.stringify({ lockfileVersion: 1, dependencies: {} }),
     );
     await assertRejects(
-      () => findOutdated({ ecosystem: "npm", lockPath, fetch: npmFetch({}) }),
+      () => findOutdated(npmSource({ lockPath, fetch: npmFetch({}) })),
       Error,
       "npm 7 or later",
     );
@@ -348,35 +347,13 @@ test("findOutdated fails on an npm lock it cannot read", async () => {
 test("findOutdated names npm's lock and how to write it when it is missing", async () => {
   await withTemp(async (dir) => {
     const error = await assertRejects(() =>
-      findOutdated({ ecosystem: "npm", lockPath: `${dir}/package-lock.json` })
+      findOutdated(npmSource({ lockPath: `${dir}/package-lock.json` }))
     );
     assertStringIncludes(error.message, "package-lock.json");
     assertStringIncludes(error.message, "npm install");
     // A Node user is not sent to a Deno command.
     assertEquals(error.message.includes("deno"), false);
   });
-});
-
-test("findOutdated refuses --min-dep-age on npm before reading anything", async () => {
-  const error = await assertRejects(() =>
-    findOutdated({
-      ecosystem: "npm",
-      lockPath: "/nonexistent/package-lock.json",
-      minDepAge: "0",
-    })
-  );
-  assertStringIncludes(error.message, "--min-dep-age applies to JSR");
-});
-
-test("updateOutdated refuses npm and points at relock", async () => {
-  const error = await assertRejects(() =>
-    updateOutdated({
-      ecosystem: "npm",
-      lockPath: "/nonexistent/package-lock.json",
-    })
-  );
-  assertStringIncludes(error.message, "zuke relock");
-  assertStringIncludes(error.message, "package-lock.json");
 });
 
 test("formatOutdated words an npm report for package.json", () => {

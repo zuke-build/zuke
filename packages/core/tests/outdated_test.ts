@@ -9,6 +9,7 @@ import {
   formatOutdated,
   isBehind,
   JSR_WORDING,
+  jsrSource,
   lockedJsrSpecifiers,
   minDepAgeCutoff,
 } from "../src/outdated.ts";
@@ -127,15 +128,14 @@ test("findOutdated reports only the packages that are behind", async () => {
       "npm:typescript@^5": "5.9.2",
     });
     const seen: string[] = [];
-    const report = await findOutdated({
-      ecosystem: "jsr",
+    const report = await findOutdated(jsrSource({
       lockPath,
       registry: "https://registry.test",
       fetch: registryFetch(
         { "@zuke/git": "1.11.0", "@zuke/core": "1.42.1" },
         seen,
       ),
-    });
+    }));
     assertEquals(report.behind, [{
       name: "@zuke/git",
       specifier: "jsr:@zuke/git@^1",
@@ -160,12 +160,11 @@ test("findOutdated asks the registry once per package name", async () => {
       "jsr:@std/yaml@^1.2.0": "1.2.0",
     });
     const seen: string[] = [];
-    const { behind } = await findOutdated({
-      ecosystem: "jsr",
+    const { behind } = await findOutdated(jsrSource({
       lockPath,
       registry: "https://registry.test",
       fetch: registryFetch({ "@std/yaml": "1.3.0" }, seen),
-    });
+    }));
     assertEquals(seen.length, 1);
     assertEquals(behind.map((p) => p.resolved), ["1.1.1", "1.2.0"]);
     assertEquals(behind.every((p) => p.latest === "1.3.0"), true);
@@ -182,15 +181,14 @@ test("findOutdated lists a package once however many ranges resolve it to one ve
       "jsr:@zuke/core@^1.40.0": "1.66.0",
       "jsr:@zuke/core@^1.60.0": "1.66.0",
     });
-    const report = await findOutdated({
-      ecosystem: "jsr",
+    const report = await findOutdated(jsrSource({
       lockPath,
       registry: "https://registry.test",
       fetch: registryFetch({
         "@zuke/console": "1.5.0",
         "@zuke/core": "1.67.0",
       }),
-    });
+    }));
     assertEquals(
       report.behind.map((p) => [p.name, p.specifier, p.resolved]),
       [
@@ -216,12 +214,11 @@ test("findOutdated reports a package it could not check, and still checks the re
       "jsr:@private/thing@^1": "1.0.0",
       "jsr:@zuke/git@^1": "1.5.0",
     });
-    const report = await findOutdated({
-      ecosystem: "jsr",
+    const report = await findOutdated(jsrSource({
       lockPath,
       registry: "https://registry.test",
       fetch: registryFetch({ "@zuke/git": "1.11.0" }),
-    });
+    }));
     assertEquals(report.behind.map((p) => p.name), ["@zuke/git"]);
     assertEquals(report.unchecked.map((p) => p.name), ["@private/thing"]);
     assertEquals(report.unchecked[0].resolved, "1.0.0");
@@ -237,12 +234,11 @@ test("a transport failure is reported as unchecked, not as current", async () =>
       "jsr:@zuke/git@^1": "1.5.0",
       "jsr:@zuke/core@^1": "1.42.1",
     });
-    const report = await findOutdated({
-      ecosystem: "jsr",
+    const report = await findOutdated(jsrSource({
       lockPath,
       registry: "https://registry.test",
       fetch: () => Promise.reject(new TypeError("error sending request")),
-    });
+    }));
     assertEquals(report.behind, []);
     assertEquals(report.unchecked.map((p) => p.name), [
       "@zuke/git",
@@ -258,12 +254,11 @@ test("a transport failure is reported as unchecked, not as current", async () =>
 test("a thrown non-Error still yields a readable reason", async () => {
   await withTemp(async (dir) => {
     const lockPath = await lockWith(dir, { "jsr:@zuke/git@^1": "1.5.0" });
-    const report = await findOutdated({
-      ecosystem: "jsr",
+    const report = await findOutdated(jsrSource({
       lockPath,
       registry: "https://registry.test",
       fetch: () => Promise.reject("just a string"),
-    });
+    }));
     assertEquals(report.unchecked[0].reason, "just a string");
   });
 });
@@ -273,12 +268,11 @@ test("findOutdated reports a meta document with no usable latest", async () => {
     const lockPath = await lockWith(dir, { "jsr:@zuke/git@^1": "1.5.0" });
     const bodies = ["null", "{}", JSON.stringify({ latest: 7 })];
     for (const body of bodies) {
-      const report = await findOutdated({
-        ecosystem: "jsr",
+      const report = await findOutdated(jsrSource({
         lockPath,
         registry: "https://registry.test",
         fetch: () => Promise.resolve(new Response(body)),
-      });
+      }));
       assertEquals(report.behind, [], body);
       assertEquals(report.unchecked.length, 1, body);
       assertEquals(
@@ -296,12 +290,11 @@ test("an unreachable package is reported once, not once per specifier", async ()
       "jsr:@private/thing@*": "1.0.0",
       "jsr:@private/thing@^1.0.0": "1.0.0",
     });
-    const report = await findOutdated({
-      ecosystem: "jsr",
+    const report = await findOutdated(jsrSource({
       lockPath,
       registry: "https://registry.test",
       fetch: registryFetch({}),
-    });
+    }));
     assertEquals(report.unchecked.length, 1);
   });
 });
@@ -310,7 +303,7 @@ test("findOutdated names the missing lock rather than reporting nothing", async 
   await withTemp(async (dir) => {
     // "Nothing is behind" and "I never read a lock" must not look the same.
     await assertRejects(
-      () => findOutdated({ ecosystem: "jsr", lockPath: `${dir}/absent.lock` }),
+      () => findOutdated(jsrSource({ lockPath: `${dir}/absent.lock` })),
       Error,
       "no lock file at",
     );
@@ -436,8 +429,7 @@ test("findOutdated targets the newest release Deno would install", async () => {
     // Deno refuses releases younger than 24h by default, so the registry's
     // `latest` (1.3.0, an hour old) is not one a lock can move to — and
     // neither is a yanked release, a prerelease, or one of unknown age.
-    const { behind, unchecked } = await findOutdated({
-      ecosystem: "jsr",
+    const { behind, unchecked } = await findOutdated(jsrSource({
       lockPath,
       registry: "https://registry.test",
       fetch: metaFetch({
@@ -452,7 +444,7 @@ test("findOutdated targets the newest release Deno would install", async () => {
           "1.7.0": null,
         },
       }),
-    });
+    }));
     assertEquals(unchecked, []);
     assertEquals(behind.map((p) => p.latest), ["1.2.0"]);
   });
@@ -461,8 +453,7 @@ test("findOutdated targets the newest release Deno would install", async () => {
 test("findOutdated is silent when every newer release is too young", async () => {
   await withTemp(async (dir) => {
     const lockPath = await lockWith(dir, { "jsr:@zuke/core@1.66.0": "1.66.0" });
-    const report = await findOutdated({
-      ecosystem: "jsr",
+    const report = await findOutdated(jsrSource({
       lockPath,
       registry: "https://registry.test",
       fetch: metaFetch({
@@ -472,7 +463,7 @@ test("findOutdated is silent when every newer release is too young", async () =>
           "1.67.0": { createdAt: hoursAgo(7) },
         },
       }),
-    });
+    }));
     assertEquals(report, { wording: JSR_WORDING, behind: [], unchecked: [] });
   });
 });
@@ -480,8 +471,7 @@ test("findOutdated is silent when every newer release is too young", async () =>
 test("findOutdated still compares a prerelease-only package", async () => {
   await withTemp(async (dir) => {
     const lockPath = await lockWith(dir, { "jsr:@x/alpha@*": "0.1.0-alpha.1" });
-    const { behind } = await findOutdated({
-      ecosystem: "jsr",
+    const { behind } = await findOutdated(jsrSource({
       lockPath,
       registry: "https://registry.test",
       fetch: metaFetch({
@@ -491,7 +481,7 @@ test("findOutdated still compares a prerelease-only package", async () => {
           "0.2.0-alpha.1": { createdAt: hoursAgo(48) },
         },
       }),
-    });
+    }));
     assertEquals(behind.map((p) => p.latest), ["0.2.0-alpha.1"]);
   });
 });
@@ -546,8 +536,7 @@ test("minDepAgeCutoff refuses what it cannot read as an age", () => {
 test("findOutdated honours a --min-dep-age of 0", async () => {
   await withTemp(async (dir) => {
     const lockPath = await lockWith(dir, { "jsr:@zuke/core@^1": "1.66.0" });
-    const { behind } = await findOutdated({
-      ecosystem: "jsr",
+    const { behind } = await findOutdated(jsrSource({
       lockPath,
       registry: "https://registry.test",
       minDepAge: "0",
@@ -558,7 +547,7 @@ test("findOutdated honours a --min-dep-age of 0", async () => {
           "1.67.0": { createdAt: hoursAgo(1) },
         },
       }),
-    });
+    }));
     assertEquals(behind.map((p) => p.latest), ["1.67.0"]);
   });
 });

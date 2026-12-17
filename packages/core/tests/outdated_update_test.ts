@@ -111,7 +111,6 @@ test("dropLockEntries refuses a lock it did not understand", () => {
 test("updateOutdated moves a package whose range admits the release", async () => {
   const final = await withLock(lockText(), async (path) => {
     const report = await updateOutdated({
-      ecosystem: "jsr",
       lockPath: path,
       registry: "https://registry.test",
       fetch: registryFetch({ "@zuke/git": "1.9.0", "@std/yaml": "1.0.5" }),
@@ -133,7 +132,6 @@ test("updateOutdated moves a package whose range admits the release", async () =
 test("updateOutdated reports a package its specifier pins as held", async () => {
   await withLock(lockText(), async (path) => {
     const report = await updateOutdated({
-      ecosystem: "jsr",
       lockPath: path,
       registry: "https://registry.test",
       fetch: registryFetch({ "@zuke/git": "1.2.0", "@std/yaml": "1.3.0" }),
@@ -163,7 +161,6 @@ test("updateOutdated restores the lock when re-resolution fails", async () => {
   const final = await withLock(before, async (path) => {
     try {
       await updateOutdated({
-        ecosystem: "jsr",
         lockPath: path,
         registry: "https://registry.test",
         fetch: registryFetch({ "@zuke/git": "1.9.0", "@std/yaml": "1.0.5" }),
@@ -181,7 +178,6 @@ test("updateOutdated restores the lock when re-resolution fails", async () => {
 test("updateOutdated narrows to the named packages", async () => {
   await withLock(lockText(), async (path) => {
     const report = await updateOutdated({
-      ecosystem: "jsr",
       lockPath: path,
       registry: "https://registry.test",
       fetch: registryFetch({ "@zuke/git": "1.9.0", "@std/yaml": "1.3.0" }),
@@ -203,7 +199,6 @@ test("updateOutdated rejects a name the lock does not resolve", async () => {
     let message = "";
     try {
       await updateOutdated({
-        ecosystem: "jsr",
         lockPath: path,
         registry: "https://registry.test",
         fetch: registryFetch({ "@zuke/git": "1.9.0", "@std/yaml": "1.0.5" }),
@@ -221,7 +216,6 @@ test("updateOutdated does nothing when nothing is behind", async () => {
   const before = lockText();
   const final = await withLock(before, async (path) => {
     const report = await updateOutdated({
-      ecosystem: "jsr",
       lockPath: path,
       registry: "https://registry.test",
       fetch: registryFetch({ "@zuke/git": "1.2.0", "@std/yaml": "1.0.5" }),
@@ -276,7 +270,6 @@ test("updateOutdated restores the lock if re-resolution loses an entry", async (
   const final = await withLock(before, async (path) => {
     try {
       await updateOutdated({
-        ecosystem: "jsr",
         lockPath: path,
         registry: "https://registry.test",
         fetch: registryFetch({ "@zuke/git": "1.9.0", "@std/yaml": "1.0.5" }),
@@ -303,7 +296,6 @@ test("updateOutdated accepts a resolver that normalises the specifier", async ()
   });
   await withLock(text, async (path) => {
     const report = await updateOutdated({
-      ecosystem: "jsr",
       lockPath: path,
       registry: "https://registry.test",
       fetch: registryFetch({ "@zuke/git": "1.9.0" }),
@@ -375,7 +367,6 @@ function gitResolver(relink: boolean) {
 test("updateOutdated keeps an update whose dependants were relinked", async () => {
   await withLock(dependantLock, async (path) => {
     const report = await updateOutdated({
-      ecosystem: "jsr",
       lockPath: path,
       registry: "https://registry.test",
       fetch: registryFetch({ "@zuke/git": "1.9.0", "@zuke/cmd": "1.0.1" }),
@@ -397,7 +388,6 @@ test("updateOutdated restores the lock when a dependant was not relinked", async
   const final = await withLock(dependantLock, async (path) => {
     try {
       await updateOutdated({
-        ecosystem: "jsr",
         lockPath: path,
         registry: "https://registry.test",
         fetch: registryFetch({ "@zuke/git": "1.9.0", "@zuke/cmd": "1.0.1" }),
@@ -417,7 +407,6 @@ test("updateOutdated restores the lock when the resolver writes something unread
   const final = await withLock(dependantLock, async (path) => {
     try {
       await updateOutdated({
-        ecosystem: "jsr",
         lockPath: path,
         registry: "https://registry.test",
         fetch: registryFetch({ "@zuke/git": "1.9.0", "@zuke/cmd": "1.0.1" }),
@@ -462,7 +451,6 @@ test("updateOutdated notices a bare-form dependant that was not relinked", async
   await withLock(text, async (path) => {
     try {
       await updateOutdated({
-        ecosystem: "jsr",
         lockPath: path,
         registry: "https://registry.test",
         fetch: registryFetch({ "@zuke/git": "1.9.0", "@zuke/cmd": "1.0.1" }),
@@ -480,7 +468,6 @@ test("updateOutdated passes a URL entrypoint through and refuses an empty one", 
   const seen: unknown[] = [];
   await withLock(lockText(), async (path) => {
     await updateOutdated({
-      ecosystem: "jsr",
       lockPath: path,
       registry: "https://registry.test",
       fetch: registryFetch({ "@zuke/git": "1.9.0", "@std/yaml": "1.0.5" }),
@@ -497,7 +484,6 @@ test("updateOutdated passes a URL entrypoint through and refuses an empty one", 
   const final = await withLock(lockText(), async (path) => {
     try {
       await updateOutdated({
-        ecosystem: "jsr",
         lockPath: path,
         registry: "https://registry.test",
         fetch: () => Promise.reject(new Error("must not be asked")),

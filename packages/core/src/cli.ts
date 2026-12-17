@@ -30,7 +30,14 @@ import {
   graphCommand,
   type GraphHost,
 } from "./graph_view.ts";
-import { findOutdated, formatOutdated } from "./outdated.ts";
+import {
+  findOutdated,
+  formatOutdated,
+  jsrSource,
+  npmSource,
+  type OutdatedEcosystem,
+  runtimeEcosystem,
+} from "./outdated.ts";
 import {
   type AnyParameter,
   discoverParameters,
@@ -964,6 +971,18 @@ export async function syncCiConfig(
   return 0;
 }
 
+/**
+ * The `outdated` command's seams: {@link UpdateOptions}, plus which lock and
+ * registry to read, which the runtime decides when it is not given.
+ */
+export interface OutdatedCommandOptions extends UpdateOptions {
+  /**
+   * `jsr` reads `deno.lock` and asks JSR; `npm` reads `package-lock.json` and
+   * asks the npm registry. Defaults to the runtime the build runs on.
+   */
+  ecosystem?: OutdatedEcosystem;
+}
+
 /** Optional inputs for {@link main} beyond the build class and argv. */
 export interface MainOptions {
   /** Host used to render and open the HTML graph (injected in tests). */
@@ -975,7 +994,7 @@ export interface MainOptions {
    * the re-resolution seam `--update` drives (injected in tests, which have
    * neither a lock, a network, nor a `deno` to spawn).
    */
-  outdatedOptions?: UpdateOptions;
+  outdatedOptions?: OutdatedCommandOptions;
   /** Lifecycle observers to run alongside the build's own hooks. */
   plugins?: Plugin[];
   /** Overrides for `completions install` (home/config dir), injected in tests. */
@@ -1360,8 +1379,16 @@ async function runDoc(
  */
 async function runOutdated(
   parsed: ParsedArgs,
-  options: UpdateOptions = {},
+  options: OutdatedCommandOptions = {},
 ): Promise<number> {
+  // The one place the lock and registry are chosen: everything below reads
+  // the source it is handed.
+  const npm = (options.ecosystem ?? runtimeEcosystem()) === "npm";
+  const refusal = npm ? npmRefusal(parsed) : undefined;
+  if (refusal !== undefined) {
+    cliReporter.error(refusal);
+    return 1;
+  }
   try {
     if (parsed.update) return await runOutdatedUpdate(parsed, options);
     if (parsed.updateOnly.length > 0) {
@@ -1378,7 +1405,9 @@ async function runOutdated(
       cliReporter.error("outdated: --entrypoint only applies with --update.");
       return 1;
     }
-    const report = await findOutdated(withMinDepAge(parsed, options));
+    const report = await findOutdated(
+      npm ? npmSource(options) : jsrSource(withMinDepAge(parsed, options)),
+    );
     cliReporter.info(formatOutdated(report));
     // A package that could not be checked counts as a failure under
     // --exit-code: a gate asking "are we current?" has not been told yes, and
@@ -1390,6 +1419,24 @@ async function runOutdated(
     cliReporter.error(messageOf(error));
     return 1;
   }
+}
+
+/**
+ * Why `outdated` cannot do what `parsed` asks on npm, or `undefined` when it
+ * can. Both flags are Deno's: `--update` edits `deno.lock` entries, which npm
+ * has no counterpart of, and `--min-dep-age` is Deno's release-age guard.
+ */
+function npmRefusal(parsed: ParsedArgs): string | undefined {
+  if (parsed.update) {
+    return "outdated: --update does not apply to package-lock.json. Run " +
+      "`zuke relock`, which re-resolves it to the newest versions " +
+      "package.json allows.";
+  }
+  if (parsed.minDepAge !== undefined) {
+    return "outdated: --min-dep-age applies to JSR packages only; a Node " +
+      "project's report compares against the npm registry's latest tag.";
+  }
+  return undefined;
 }
 
 /** `options` with `--min-dep-age` applied, when it was given. */
