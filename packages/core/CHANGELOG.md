@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.94.0](https://github.com/zuke-build/zuke/compare/core-v1.93.0...core-v1.94.0) (2026-12-17)
+
+
+### Features
+
+* **core:** read package-lock.json for outdated on Node ([#1332](https://github.com/zuke-build/zuke/issues/1332)) ([2680386](https://github.com/zuke-build/zuke/commit/26803863e9a3f0940c3d7e7e13e1acc0cdb5ca34))
+
 ## [1.93.0](https://github.com/zuke-build/zuke/compare/core-v1.92.1...core-v1.93.0) (2026-12-12)
 
 
