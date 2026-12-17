@@ -22,7 +22,7 @@
 import { asObject } from "./json_shape.ts";
 import { messageOf } from "./internal.ts";
 import { askRegistry } from "./outdated_registry.ts";
-import type { LockedSpecifier } from "./outdated.ts";
+import type { LockedEntry, OutdatedWording } from "./outdated.ts";
 
 /** The npm registry origin; overridden in tests. */
 export const NPM_REGISTRY = "https://registry.npmjs.org";
@@ -41,16 +41,15 @@ const DEPENDENCY_FIELDS = [
   "peerDependencies",
 ] as const;
 
-/** A dependency `package-lock.json` resolves, and whether npm can be asked. */
-export interface LockedNpmPackage extends LockedSpecifier {
-  /**
-   * Why the registry cannot be asked about it, when it was installed from
-   * somewhere else — a git repository, a tarball URL, a scoped registry —
-   * whose versions the npm registry's package of the same name says nothing
-   * about. `undefined` when it came from the registry.
-   */
-  unreachable: string | undefined;
-}
+/**
+ * The npm reading's wording: `relock` re-resolves the whole lock within
+ * `package.json`'s ranges, and nothing moves a version past one.
+ */
+export const NPM_WORDING: OutdatedWording = {
+  current: "Every dependency package.json declares is at its latest release.",
+  refresh: "Run `zuke relock` to move them within package.json's ranges, " +
+    "or widen a range to go past it.",
+};
 
 /**
  * The dependencies a `package-lock.json` (lockfile version 2 or 3) resolves
@@ -62,7 +61,7 @@ export interface LockedNpmPackage extends LockedSpecifier {
  * `package.json` writes it. An entry the lock records with no version (a
  * workspace link, a `file:` directory) is skipped: it is the project's own
  * source. One whose `resolved` is not under `registry` is kept, marked
- * {@link LockedNpmPackage.unreachable}.
+ * `unreachable`.
  *
  * @throws If the text is not a lock this can read — not JSON, or lockfile
  * version 1 (npm 6), which has no `packages` map. Reporting no packages
@@ -72,7 +71,7 @@ export interface LockedNpmPackage extends LockedSpecifier {
 export function lockedNpmPackages(
   lockText: string,
   registry: string,
-): LockedNpmPackage[] {
+): LockedEntry[] {
   let parsed: unknown;
   try {
     parsed = JSON.parse(lockText);
@@ -91,7 +90,7 @@ export function lockedNpmPackages(
         "Run `npm install` with npm 7 or later to rewrite it.",
     );
   }
-  const entries: LockedNpmPackage[] = [];
+  const entries: LockedEntry[] = [];
   for (const field of DEPENDENCY_FIELDS) {
     for (
       const [dependency, range] of Object.entries(asObject(root[field]) ?? {})
@@ -100,16 +99,18 @@ export function lockedNpmPackages(
       const version = locked?.version;
       if (locked === null || typeof version !== "string") continue;
       const published = locked.name;
-      const resolved = locked.resolved;
-      entries.push({
+      const entry: LockedEntry = {
         specifier: `${dependency}@${String(range)}`,
         name: typeof published === "string" ? published : dependency,
         resolved: version,
-        unreachable: typeof resolved === "string" &&
-            !resolved.startsWith(`${registry}/`)
-          ? `installed from ${resolved}, not ${registry}`
-          : undefined,
-      });
+      };
+      const resolved = locked.resolved;
+      if (
+        typeof resolved === "string" && !resolved.startsWith(`${registry}/`)
+      ) {
+        entry.unreachable = `installed from ${resolved}, not ${registry}`;
+      }
+      entries.push(entry);
     }
   }
   return entries;

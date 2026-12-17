@@ -14,7 +14,11 @@ import {
   formatOutdated,
   runtimeEcosystem,
 } from "../src/outdated.ts";
-import { lockedNpmPackages, npmLatest } from "../src/outdated_npm.ts";
+import {
+  lockedNpmPackages,
+  NPM_WORDING,
+  npmLatest,
+} from "../src/outdated_npm.ts";
 import { updateOutdated } from "../src/outdated_update.ts";
 import { withTemp } from "../../../tests/_temp.ts";
 
@@ -77,31 +81,26 @@ test("lockedNpmPackages reads the dependencies package.json declares", () => {
       specifier: "@zuke-build/core@^1",
       name: "@zuke-build/core",
       resolved: "1.80.0",
-      unreachable: undefined,
     },
     {
       specifier: "typescript@~7.0.0",
       name: "typescript",
       resolved: "7.0.2",
-      unreachable: undefined,
     },
     {
       specifier: "yaml@npm:@jsr/std__yaml@1",
       name: "@jsr/std__yaml",
       resolved: "1.2.0",
-      unreachable: undefined,
     },
     {
       specifier: "fsevents@^2",
       name: "fsevents",
       resolved: "2.3.3",
-      unreachable: undefined,
     },
     {
       specifier: "react@^19",
       name: "react",
       resolved: "19.0.0",
-      unreachable: undefined,
     },
   ]);
 });
@@ -259,7 +258,7 @@ test("findOutdated reads package-lock.json for the npm ecosystem", async () => {
         seen,
       ),
     });
-    assertEquals(report.ecosystem, "npm");
+    assertEquals(report.wording, NPM_WORDING);
     assertEquals(report.behind, [{
       name: "@zuke-build/core",
       specifier: "@zuke-build/core@^1",
@@ -330,11 +329,11 @@ test("updateOutdated refuses npm and points at relock", async () => {
 
 test("formatOutdated words an npm report for package.json", () => {
   assertEquals(
-    formatOutdated({ ecosystem: "npm", behind: [], unchecked: [] }),
+    formatOutdated({ wording: NPM_WORDING, behind: [], unchecked: [] }),
     "Every dependency package.json declares is at its latest release.",
   );
   const one = formatOutdated({
-    ecosystem: "npm",
+    wording: NPM_WORDING,
     behind: [{
       name: "@zuke-build/core",
       specifier: "@zuke-build/core@^1",

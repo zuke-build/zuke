@@ -106,27 +106,25 @@ test("an offline run is reported as unchecked, and --exit-code fails on it", asy
       lockPath,
       JSON.stringify({ specifiers: { "jsr:@zuke/git@^1": "1.5.0" } }),
     );
-    const ecosystem: "jsr" | "npm" = "jsr";
-    const options = {
-      ecosystem,
-      lockPath,
-      registry: "https://registry.test",
-      fetch: () => Promise.reject(new TypeError("error sending request")),
+    // Typed by the harness, so the literal stays narrow without a copied union.
+    const cli: Parameters<typeof runCli>[2] = {
+      outdatedOptions: {
+        ecosystem: "jsr",
+        lockPath,
+        registry: "https://registry.test",
+        fetch: () => Promise.reject(new TypeError("error sending request")),
+      },
     };
     // A runner that reached nothing must not be told every pin is current —
     // that confident wrong answer is the silence this command exists to break.
-    const report = await runCli(OutdatedBuild, ["outdated"], {
-      outdatedOptions: options,
-    });
+    const report = await runCli(OutdatedBuild, ["outdated"], cli);
     assertEquals(report.code, 0);
     assertEquals(report.out.includes("at its latest release"), false);
     assertEquals(report.out.includes("could not be checked"), true);
     assertEquals(report.out.includes("error sending request"), true);
 
     // Under --exit-code an unanswered question is not a "yes".
-    const gated = await runCli(OutdatedBuild, ["outdated", "--exit-code"], {
-      outdatedOptions: options,
-    });
+    const gated = await runCli(OutdatedBuild, ["outdated", "--exit-code"], cli);
     assertEquals(gated.code, 1);
   } finally {
     await FileTasks.remove(dir, { recursive: true });
@@ -475,10 +473,9 @@ async function runNpmOutdated(
   try {
     const lockPath = `${dir}/package-lock.json`;
     await FileTasks.writeText(lockPath, JSON.stringify(lock));
-    const ecosystem: "jsr" | "npm" = "npm";
     return await runCli(OutdatedBuild, ["outdated", ...args], {
       outdatedOptions: {
-        ecosystem,
+        ecosystem: "npm",
         lockPath,
         registry: "https://registry.test",
         fetch: (input: string | URL | Request) => {

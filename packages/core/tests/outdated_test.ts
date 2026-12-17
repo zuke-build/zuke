@@ -8,6 +8,7 @@ import {
   findOutdated,
   formatOutdated,
   isBehind,
+  JSR_WORDING,
   lockedJsrSpecifiers,
   minDepAgeCutoff,
 } from "../src/outdated.ts";
@@ -318,11 +319,11 @@ test("findOutdated names the missing lock rather than reporting nothing", async 
 
 test("formatOutdated aligns the report and says how to refresh", () => {
   assertEquals(
-    formatOutdated({ ecosystem: "jsr", behind: [], unchecked: [] }),
+    formatOutdated({ wording: JSR_WORDING, behind: [], unchecked: [] }),
     "Every JSR package the lock resolves is at its latest release.",
   );
   const one = formatOutdated({
-    ecosystem: "jsr",
+    wording: JSR_WORDING,
     behind: [
       {
         name: "@zuke/git",
@@ -348,7 +349,7 @@ test("formatOutdated aligns the report and says how to refresh", () => {
   assertEquals(one.includes("deno outdated"), false);
 
   const two = formatOutdated({
-    ecosystem: "jsr",
+    wording: JSR_WORDING,
     behind: [
       {
         name: "@zuke/git",
@@ -378,7 +379,11 @@ test("formatOutdated names what it could not check, however the run went", () =>
   }];
   // Nothing behind, but nothing answered either: the current-everything line
   // must not appear, because it would be a confident wrong answer.
-  const offline = formatOutdated({ ecosystem: "jsr", behind: [], unchecked });
+  const offline = formatOutdated({
+    wording: JSR_WORDING,
+    behind: [],
+    unchecked,
+  });
   assertEquals(offline.includes("at its latest release"), false);
   assertEquals(offline.includes("1 package could not be checked:"), true);
   assertEquals(
@@ -388,7 +393,7 @@ test("formatOutdated names what it could not check, however the run went", () =>
 
   // Both sections, in order, separated by a blank line.
   const mixed = formatOutdated({
-    ecosystem: "jsr",
+    wording: JSR_WORDING,
     behind: [{
       name: "@zuke/git",
       specifier: "jsr:@zuke/git@^1",
@@ -405,7 +410,7 @@ test("formatOutdated names what it could not check, however the run went", () =>
   );
 
   const many = formatOutdated({
-    ecosystem: "jsr",
+    wording: JSR_WORDING,
     behind: [],
     unchecked: [
       ...unchecked,
@@ -468,7 +473,7 @@ test("findOutdated is silent when every newer release is too young", async () =>
         },
       }),
     });
-    assertEquals(report, { ecosystem: "jsr", behind: [], unchecked: [] });
+    assertEquals(report, { wording: JSR_WORDING, behind: [], unchecked: [] });
   });
 });
 

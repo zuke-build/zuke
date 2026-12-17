@@ -4649,8 +4649,7 @@ interface LockHolder
     A link to the holding run (e.g. its CI job), when known.
 
 interface LockedSpecifier
-  One package a lock resolves: a `jsr:` entry of `deno.lock`'s `specifiers`
-  map, or a dependency `package-lock.json` resolves.
+  One `jsr:` entry of a lock file's `specifiers` map.
 
   specifier: string
     The specifier as written, e.g. `jsr:@zuke/git@^1`.

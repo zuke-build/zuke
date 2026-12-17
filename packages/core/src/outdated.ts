@@ -28,10 +28,10 @@ import { askRegistry } from "./outdated_registry.ts";
 import { messageOf, readTextOrNull } from "./internal.ts";
 import { ON_DENO } from "./runtime.ts";
 import {
-  type LockedNpmPackage,
   lockedNpmPackages,
   NPM_LOCK_PATH,
   NPM_REGISTRY,
+  NPM_WORDING,
   npmLatest,
 } from "./outdated_npm.ts";
 
@@ -77,10 +77,30 @@ export interface UncheckedPackage {
   reason: string;
 }
 
+/** How a report words what only its own lock and registry can say. */
+export interface OutdatedWording {
+  /** The whole report when nothing is behind and everything was checked. */
+  current: string;
+  /** The sentence after "N packages are behind." saying how to move them. */
+  refresh: string;
+}
+
+/** The JSR reading's wording: `--update` moves what `deno.lock` resolves. */
+export const JSR_WORDING: OutdatedWording = {
+  current: "Every JSR package the lock resolves is at its latest release.",
+  // `--update` automates what this used to ask for by hand. The manual route
+  // is still the only alternative: neither `--reload` flavour re-resolves a
+  // locked version on its own, and `deno outdated --update` reads manifests,
+  // so it cannot see an inline `jsr:` specifier — which is the case this
+  // command exists for.
+  refresh:
+    "Run `outdated --update` to move them, or name packages to move only those.",
+};
+
 /** What {@link findOutdated} found: the stale packages, and the unanswered ones. */
 export interface OutdatedReport {
-  /** The lock and registry the report read, which words its summary. */
-  ecosystem: OutdatedEcosystem;
+  /** The wording of the lock and registry the report read. */
+  wording: OutdatedWording;
   /** Packages resolved to a version older than the registry's latest. */
   behind: OutdatedPackage[];
   /**
@@ -120,10 +140,7 @@ export interface OutdatedOptions {
   minDepAge?: string;
 }
 
-/**
- * One package a lock resolves: a `jsr:` entry of `deno.lock`'s `specifiers`
- * map, or a dependency `package-lock.json` resolves.
- */
+/** One `jsr:` entry of a lock file's `specifiers` map. */
 export interface LockedSpecifier {
   /** The specifier as written, e.g. `jsr:@zuke/git@^1`. */
   specifier: string;
@@ -354,7 +371,18 @@ export async function findOutdated(
       latest: answer,
     });
   }
-  return { ecosystem, behind, unchecked };
+  return { wording: source.wording, behind, unchecked };
+}
+
+/** A package a lock resolves, and why its registry cannot be asked, if so. */
+export interface LockedEntry extends LockedSpecifier {
+  /**
+   * Why the registry cannot be asked about it, when it was installed from
+   * somewhere else — a git repository, a tarball URL, a scoped registry —
+   * whose versions the registry's package of the same name says nothing
+   * about. Absent when the registry can be asked.
+   */
+  unreachable?: string;
 }
 
 /** Where one ecosystem's lock is, how to read it, and how to ask its registry. */
@@ -363,8 +391,10 @@ interface OutdatedSource {
   lockPath: string;
   /** The sentence telling a person how to write a missing lock. */
   writeLock: string;
+  /** How the report words what is particular to this source. */
+  wording: OutdatedWording;
   /** The packages the lock resolves, each saying if its registry can be asked. */
-  entries: (lockText: string) => LockedNpmPackage[];
+  entries: (lockText: string) => LockedEntry[];
   /** The registry's latest for a package, `null` when none is old enough. */
   latest: (name: string) => Promise<string | null | Error>;
 }
@@ -376,12 +406,9 @@ function jsrSource(options: OutdatedOptions): OutdatedSource {
   return {
     lockPath: options.lockPath ?? DEFAULT_LOCK_PATH,
     writeLock: "Run the build once, or `deno install`, to write one.",
+    wording: JSR_WORDING,
     // Every JSR package comes from JSR, so every one can be asked about.
-    entries: (lockText) =>
-      lockedJsrSpecifiers(lockText).map((entry) => ({
-        ...entry,
-        unreachable: undefined,
-      })),
+    entries: lockedJsrSpecifiers,
     latest: (name) => readLatest(registry, name, cutoff, options.fetch),
   };
 }
@@ -403,6 +430,7 @@ function npmSource(options: OutdatedOptions): OutdatedSource {
   return {
     lockPath: options.lockPath ?? NPM_LOCK_PATH,
     writeLock: "Run `npm install` to write one.",
+    wording: NPM_WORDING,
     entries: (lockText) => lockedNpmPackages(lockText, registry),
     latest: (name) => npmLatest(registry, name, options.fetch),
   };
@@ -432,7 +460,7 @@ function readLatest(
  * everything is current when there is neither.
  */
 export function formatOutdated(report: OutdatedReport): string {
-  const { ecosystem, behind, unchecked } = report;
+  const { wording, behind, unchecked } = report;
   const lines: string[] = [];
   if (behind.length > 0) {
     const width = Math.max(...behind.map((p) => p.name.length));
@@ -442,24 +470,9 @@ export function formatOutdated(report: OutdatedReport): string {
     const count = behind.length === 1
       ? "1 package is"
       : `${behind.length} packages are`;
-    lines.push(
-      "",
-      // `--update` automates what this used to ask for by hand. The manual
-      // route is still the only alternative: neither `--reload` flavour
-      // re-resolves a locked version on its own, and `deno outdated --update`
-      // reads manifests, so it cannot see an inline `jsr:` specifier — which
-      // is the case this command exists for. On npm, `relock` re-resolves the
-      // whole lock within package.json's ranges.
-      ecosystem === "jsr"
-        ? `${count} behind. Run \`outdated --update\` to move them, or name ` +
-          "packages to move only those."
-        : `${count} behind. Run \`zuke relock\` to move them within ` +
-          "package.json's ranges, or widen a range to go past it.",
-    );
+    lines.push("", `${count} behind. ${wording.refresh}`);
   } else if (unchecked.length === 0) {
-    return ecosystem === "jsr"
-      ? "Every JSR package the lock resolves is at its latest release."
-      : "Every dependency package.json declares is at its latest release.";
+    return wording.current;
   }
   if (unchecked.length > 0) {
     if (lines.length > 0) lines.push("");
