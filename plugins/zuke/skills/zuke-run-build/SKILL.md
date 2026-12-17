@@ -123,8 +123,10 @@ zuke --version                # the CLI's version, then the build's Zuke version
 zuke -- --version             # only the Zuke version this build runs on, bare
 zuke <command> --help         # a command's own usage, detail and flags
                               # (--help alone lists what exists, one line each)
-zuke outdated [--exit-code]   # jsr packages the lock resolves behind their latest (network)
-zuke outdated --update        # ...and move them up; name packages to narrow it.
+zuke outdated [--exit-code]   # packages the lock resolves behind their latest (network):
+                              # deno.lock + JSR on Deno, package-lock.json + npm on Node
+zuke outdated --update        # ...and move them up; name packages to narrow it. Deno only:
+                              # on Node, zuke relock re-resolves package-lock.json
 zuke outdated --min-dep-age 0
                               # count releases Deno's 24h age guard would refuse (also passed to --update)
 zuke outdated --update --entrypoint other/build.ts

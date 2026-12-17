@@ -294,8 +294,8 @@ below) attach to whichever launcher word you install them for.
 | `zuke register [--actor <name>] [--json]`                                                           | Register this build in the build registry (`--json` prints the written descriptor).                                                               |
 | `zuke -- doc <spec>`                                                                                | Print a package's API docs (`deno doc <spec>`) from an isolated empty directory.                                                                  |
 | `zuke -- --version` / `zuke -- -V`                                                                  | Print the Zuke version this build runs on, bare, so a script can read it.                                                                         |
-| `zuke outdated [--exit-code] [--min-dep-age <age>] [--entrypoint <file>]`                           | Report the JSR packages the lock resolves behind their latest release (needs the network).                                                        |
-| `zuke outdated --update [<package>...]`                                                             | Move those packages' locked versions up to the latest, or only the ones named.                                                                    |
+| `zuke outdated [--exit-code] [--min-dep-age <age>] [--entrypoint <file>]`                           | Report the packages the lock (`deno.lock`, or `package-lock.json` on Node) resolves behind their latest release (needs the network).              |
+| `zuke outdated --update [<package>...]`                                                             | Move those packages' locked versions up to the latest, or only the ones named (Deno only).                                                        |
 | `zuke --help` / `-h`                                                                                | Usage.                                                                                                                                            |
 | `zuke` (no target)                                                                                  | Run the `default` target if defined, else print `--list`.                                                                                         |
 
@@ -439,7 +439,17 @@ while the global `zuke doc core` printed the API.
 
 ## `zuke outdated`
 
-Deno projects only: it reads `deno.lock`; on Node use `npm outdated`.
+On Deno it reads `deno.lock` and asks JSR, as described below. On Node it reads
+`package-lock.json` instead: it compares the version the lock resolves for each
+dependency your `package.json` declares (transitive ones are left to whatever
+declares them) with the `latest` tag on the npm registry, with the same report,
+the same `--exit-code`, and the same list of packages it could not check. A
+package served from another registry, such as a JSR package installed through
+`npm.jsr.io`, is listed as one it could not check, and so is a package whose
+lock entry records no source: `.npmrc` may point it at a private registry, so
+its name is never sent to the public one. `--update` and `--min-dep-age` are
+Deno-only and are refused on Node: `zuke relock` re-resolves `package-lock.json`
+to the newest versions `package.json` allows.
 
 `zuke outdated` compares the versions your `deno.lock` resolves for every `jsr:`
 specifier against the latest each package publishes, and prints the ones that

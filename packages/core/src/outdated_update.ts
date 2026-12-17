@@ -30,6 +30,7 @@ import { messageOf, readTextOrNull, writeTextEnsuringDir } from "./internal.ts";
 import {
   DEFAULT_LOCK_PATH,
   findOutdated,
+  jsrSource,
   lockedJsrSpecifiers,
   type OutdatedOptions,
 } from "./outdated.ts";
@@ -328,7 +329,7 @@ export async function updateOutdated(
   const lockPath = options.lockPath ?? DEFAULT_LOCK_PATH;
   // Before anything is read or written, so a bad value changes nothing.
   const entrypoints = (options.entrypoints ?? []).map(entrypointPath);
-  const report = await findOutdated(options);
+  const report = await findOutdated(jsrSource(options));
   const before = await readTextOrNull(lockPath);
   if (before === null) {
     throw new Error(`outdated: no lock file at "${lockPath}".`);
