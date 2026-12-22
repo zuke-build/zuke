@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.19.1](https://github.com/zuke-build/zuke/compare/ai-v2.19.0...ai-v2.19.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **ai:** show the reviewer nested generics as written ([#1335](https://github.com/zuke-build/zuke/issues/1335)) ([f338b4a](https://github.com/zuke-build/zuke/commit/f338b4ab07d51a4979368c5a01cea50cb41b5ccb))
+
 ## [2.19.0](https://github.com/zuke-build/zuke/compare/ai-v2.18.1...ai-v2.19.0) (2026-12-12)
 
 
