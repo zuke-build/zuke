@@ -127,8 +127,8 @@ test("a fenced block cannot open a foreign fence label", () => {
 
 test("fencing leaves a git conflict marker alone", () => {
   // A diff is the most common fenced content and routinely carries `<<<<<<<`.
-  // The marker grammar requires an uppercase letter straight after `<<<`, so a
-  // conflict marker is not mangled into unreadability.
+  // Only Zuke's own labels are markers, so a conflict marker is not mangled
+  // into unreadability.
   const diff = "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\n";
   const user = fixUserPrompt({ target: "t", output: "o", diff });
   assertStringIncludes(user, "<<<<<<< HEAD");
