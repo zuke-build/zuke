@@ -20,7 +20,7 @@ jobs:
       security-events: write
     steps:
       - name: Harden and check out with Zuke
-        uses: zuke-build/zuke@56412809d64582a6eaf4722ba54a35785a9808f6 # v1.0.13
+        uses: zuke-build/zuke@bad66f6647ef479c775073b61251981337edbfb7 # v1.0.14
         with:
           egress-policy: audit
           persist-credentials: "false"
