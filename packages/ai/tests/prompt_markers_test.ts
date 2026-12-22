@@ -9,6 +9,7 @@ import {
   buildPrompt,
   buildVerifyPrompt,
 } from "../src/prompt.ts";
+import { FENCE_LABELS } from "../src/prompts/fence.ts";
 import { rebuttalComment } from "../src/prompts/templates.ts";
 import { fixSystemPrompt, fixUserPrompt } from "../src/prompts/fix.ts";
 import { agentPrompt } from "../src/prompts/agent.ts";
@@ -103,19 +104,10 @@ test("announced injection-guard markers match the emitted fences", () => {
     "UNTRUSTED",
     "PROJECT_CONVENTIONS",
   ]);
+  // The defanged labels are exactly the ones the prompts use: a label missing
+  // from the list could be forged, and a stale one would alter innocent code.
+  assertEquals([...new Set(announced)].sort(), [...FENCE_LABELS].sort());
 });
-
-/** Every fence label any prompt in this package emits. */
-const LABELS = [
-  "UNTRUSTED",
-  "UNTRUSTED_DIFF",
-  "UNTRUSTED_FILES",
-  "UNTRUSTED_COMMENT",
-  "UNTRUSTED_PAIR",
-  "PROJECT_CONVENTIONS",
-  "DISMISSED_FINDINGS",
-  "PRIOR_FINDINGS",
-];
 
 /**
  * Count the markers in `prompt` that are still *live* — i.e. that name a real
@@ -126,7 +118,7 @@ function liveMarkers(prompt: string): number {
   let live = 0;
   for (const re of [/<<<([A-Z][A-Z_]*)/g, /([A-Z][A-Z_]*)>>>/g]) {
     for (const m of prompt.matchAll(re)) {
-      if (LABELS.includes(m[1])) live++;
+      if (FENCE_LABELS.some((label) => label === m[1])) live++;
     }
   }
   return live;
@@ -151,7 +143,9 @@ function liveMarkers(prompt: string): number {
  */
 test("no fenced content can add a live marker to any prompt", () => {
   // Content that tries every label in both directions at once.
-  const hostile = LABELS.flatMap((l) => [`<<<${l}`, `${l}>>>`]).join("\n");
+  const hostile = FENCE_LABELS.flatMap((l) => [`<<<${l}`, `${l}>>>`]).join(
+    "\n",
+  );
   const benign = "ordinary text";
 
   const build = (payload: string) => {
@@ -159,6 +153,7 @@ test("no fenced content can add a live marker to any prompt", () => {
       conventions: payload,
       files: payload,
       dismissed: [payload],
+      refuted: [payload],
       prior: [payload],
     };
     return [

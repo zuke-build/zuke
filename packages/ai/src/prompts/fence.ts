@@ -9,10 +9,33 @@
  */
 
 /**
+ * Every label a prompt in this package fences under: the only names whose
+ * markers mean anything to a model, and so the only ones {@link defangMarkers}
+ * rewrites.
+ *
+ * {@link fenceUntrusted} takes nothing else, so a new fence cannot be added
+ * without its label being defanged in every other block as well.
+ */
+export const FENCE_LABELS = [
+  "UNTRUSTED",
+  "UNTRUSTED_DIFF",
+  "UNTRUSTED_FILES",
+  "UNTRUSTED_COMMENT",
+  "UNTRUSTED_PAIR",
+  "PROJECT_CONVENTIONS",
+  "DISMISSED_FINDINGS",
+  "REFUTED_FINDINGS",
+  "PRIOR_FINDINGS",
+] as const;
+
+/** One of the {@link FENCE_LABELS}. */
+export type FenceLabel = typeof FENCE_LABELS[number];
+
+/**
  * Wrap `content` between `<<<LABEL` and `LABEL>>>` markers, first neutralizing
- * every marker-shaped sequence the content itself contains — so a payload
- * cannot terminate the block early and smuggle instructions into the trusted
- * context around it.
+ * every fence marker the content itself contains — so a payload cannot
+ * terminate the block early and smuggle instructions into the trusted context
+ * around it.
  *
  * Neutralizing *any* marker, not just this block's own label, is what makes it
  * hold in a prompt that carries several fences. Content that opens a foreign
@@ -22,30 +45,38 @@
  * data around them. Restricting the rewrite to this block's own label would
  * reopen exactly that.
  *
- * **The contract, since it applies to every call site.** A marker is three
- * angle brackets followed by an uppercase letter, then any run of uppercase
- * letters and underscores — and the mirror of that before three closing
- * brackets. Every such sequence in `content` gains a trailing underscore, so it
- * survives as legible text but matches no label. The cost is that content
- * legitimately shaped like a marker is altered; that is accepted, because the
- * content is data being shown to a model rather than anything parsed, and an
- * added underscore cannot change what the surrounding prompt instructs. Since a
- * defanged marker always ends in `_` and no label does, defanging can never
- * produce a live label. A git conflict marker is outside the grammar — nothing
- * uppercase follows its brackets — so a diff, the most common fenced content
- * there is, passes through untouched.
+ * **The contract, since it applies to every call site.** A marker is one of the
+ * {@link FENCE_LABELS} straight after three opening angle brackets or straight
+ * before three closing ones, whatever else it is attached to. Every such
+ * sequence in `content` gains an underscore between the label and the brackets
+ * (after any uppercase run that extends an opener), so it survives as legible
+ * text but matches no label: none ends in `_`, so defanging can never produce a
+ * live one.
+ *
+ * Nothing else is touched, and that half matters as much. The content is mostly
+ * code, where an uppercase name before three closing brackets is an ordinary
+ * nested generic: rewriting `Promise<Array<Set<T>>>` shows a reviewer a type
+ * `T_` that does not exist, and it reports the error it was shown. A git
+ * conflict marker, a heredoc and an unsigned shift pass through for the same
+ * reason.
  *
  * This is defense-in-depth alongside the system-prompt clause, not a hard
  * structural guarantee (an LLM can still be coaxed); it removes the one
  * deterministic breakout — forging a delimiter.
  */
-export function fenceUntrusted(label: string, content: string): string {
+export function fenceUntrusted(label: FenceLabel, content: string): string {
   return `<<<${label}\n${defangMarkers(content)}\n${label}>>>`;
 }
 
+/** A label before its closing brackets, wherever the label starts. */
+const CLOSER = new RegExp(`(${FENCE_LABELS.join("|")})>>>`, "g");
+
+/** A label after its opening brackets, with any uppercase run extending it. */
+const OPENER = new RegExp(`(<<<(?:${FENCE_LABELS.join("|")})[A-Z_]*)`, "g");
+
 /**
- * Neutralise every marker-shaped sequence in `text`, for untrusted text that is
- * **not** inside a fence.
+ * Neutralise every fence marker in `text`, for untrusted text that is **not**
+ * inside a fence.
  *
  * The grammar and its consequences are the contract documented on
  * {@link fenceUntrusted}; this is that step on its own, so the two kinds of
@@ -63,9 +94,7 @@ export function fenceUntrusted(label: string, content: string): string {
  * reported title has to stay exactly as the model wrote it.
  */
 export function defangMarkers(text: string): string {
-  return text
-    .replace(/([A-Z][A-Z_]*)>>>/g, "$1_>>>")
-    .replace(/<<<([A-Z][A-Z_]*)/g, "<<<$1_");
+  return text.replace(CLOSER, "$1_>>>").replace(OPENER, "$1_");
 }
 
 /**
